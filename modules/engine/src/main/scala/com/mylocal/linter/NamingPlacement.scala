@@ -1,0 +1,891 @@
+package com.mylocal.linter
+
+import cats.syntax.all.*
+import com.github.javaparser.ast.`type`.ClassOrInterfaceType
+import com.github.javaparser.ast.body.{
+  ClassOrInterfaceDeclaration,
+  EnumConstantDeclaration,
+  FieldDeclaration,
+  TypeDeclaration,
+  VariableDeclarator
+}
+import com.github.javaparser.ast.expr.{
+  AnnotationExpr,
+  ClassExpr,
+  Expression,
+  FieldAccessExpr,
+  IntegerLiteralExpr,
+  LambdaExpr,
+  LiteralStringValueExpr,
+  MethodCallExpr,
+  MethodReferenceExpr,
+  NameExpr,
+  ObjectCreationExpr,
+  StringLiteralExpr,
+  TextBlockLiteralExpr,
+  UnaryExpr,
+  VariableDeclarationExpr
+}
+import com.github.javaparser.ast.stmt.{BlockStmt, ExpressionStmt, ReturnStmt, SwitchStmt}
+import com.github.javaparser.ast.{CompilationUnit, Modifier, Node}
+import com.mylocal.tooling.LintFinding
+
+import java.nio.file.Files
+import scala.collection.mutable
+import scala.jdk.CollectionConverters.*
+import scala.jdk.OptionConverters.*
+import scala.util.Try
+
+enum ContainerNamingKind:
+  case Optional, Map, Collection
+
+final case class ContainerNamingMatch(
+    lineNode: Node,
+    variableName: String,
+    typeDescription: String,
+    kind: ContainerNamingKind,
+    ownerLabel: String,
+    expectation: String
+)
+
+final case class MapKeyDimension(words: Seq[String]):
+  private def capitalize(word: String): String =
+    if word.isEmpty then word
+    else if word.forall(_.isUpper) then word
+    else s"${word.head.toUpper}${word.tail}"
+
+  def compactName: String =
+    words.map(capitalize).mkString
+
+  def displayName: String =
+    compactName.headOption.map(head => s"${head.toLower}${compactName.tail}").getOrElse(compactName)
+
+val mapKeyDimensionTokens =
+  Set("id", "key", "code", "uuid", "guid", "name", "type", "status", "number", "no", "time", "date")
+
+val accessorLikePrefixes = Seq("get", "find", "load", "list", "fetch", "select")
+
+object NamingPlacementRules:
+  val scanDeterministicSchemaStyle: RuleScan = (context, fileIndex, _) =>
+    val hits = mutable.ArrayBuffer.empty[LintFinding]
+    def report(node: Node, invariant: String): Unit =
+      hits += LintFinding(context.displayPath, lineOf(node), "deterministic-schema-style", invariant)
+    def snake(name: String): Boolean = name.matches("[a-z][a-z0-9]*(?:_[a-z0-9]+)*")
+    val unit                         = fileIndex.compilationUnit
+    unit.findAll(classOf[ClassOrInterfaceDeclaration]).asScala.foreach { owner =>
+      owner.getAnnotations.asScala.filter(frameworkAnnotation(_, "core.framework.mongo.Collection")).foreach {
+        annotation =>
+          annotationStringValue(annotation)
+            .filterNot(snake)
+            .foreach(_ =>
+              report(annotation, "Mongo collection name must be snake_case; plural meaning requires review")
+            )
+      }
+      val ownedSchemaPath = !context.displayPath.contains("/client/") &&
+        (context.displayPath.contains("/api/") || context.displayPath.contains("/ajax/") ||
+          owner.getAnnotations.asScala.exists(frameworkAnnotation(_, "core.framework.mongo.Collection")))
+      if ownedSchemaPath && isKnownSchema(owner) then
+        val fields = schemaFields(owner)
+        fields.foreach { field =>
+          val temporal = isInstantField(field)
+          if temporal then
+            field.getVariables.asScala
+              .filterNot(_.getNameAsString.endsWith("Time"))
+              .foreach(variable => report(variable, "instant-bearing schema field must end with Time"))
+            if fields.dropWhile(_ ne field).drop(1).exists(!isInstantField(_)) then
+              report(field, "instant-bearing schema fields must form the final instance-field block")
+          field.getAnnotations.asScala.foreach { annotation =>
+            val property   = frameworkAnnotation(annotation, "core.framework.api.json.Property")
+            val mongoField = frameworkAnnotation(annotation, "core.framework.mongo.Field")
+            if property || mongoField then
+              annotationStringValue(annotation).foreach { name =>
+                if property && !snake(name) then report(annotation, "DTO @Property name must be snake_case")
+                if temporal && !name.endsWith("_time") then
+                  report(annotation, "instant-bearing serialized field name must end with _time")
+              }
+          }
+        }
+      end if
+      owner.getFields.asScala.toSeq.sliding(2).foreach {
+        case Seq(previous, next)
+            if owner.getMembers.indexOf(next) == owner.getMembers.indexOf(
+              previous
+            ) + 1 && previous.getAnnotations.asScala.exists(frameworkAnnotation(_, "core.framework.inject.Inject")) &&
+              next.getAnnotations.asScala.exists(frameworkAnnotation(_, "core.framework.inject.Inject")) =>
+          val between = for
+            end   <- previous.getEnd.toScala
+            begin <- next.getBegin.toScala
+          yield Files
+            .readString(context.absolutePath)
+            .linesIterator
+            .slice(end.line, begin.line - 1)
+            .exists(_.trim.isEmpty)
+          if between.contains(true) then report(next, "consecutive @Inject fields must have no blank line between them")
+        case _ => ()
+      }
+    }
+    unit.findAll(classOf[EnumConstantDeclaration]).asScala.foreach { constant =>
+      val annotations = constant.getAnnotations.asScala.toSeq
+      val nameLine = constant.getTokenRange.toScala.toSeq
+        .flatMap(_.iterator().asScala.toSeq)
+        .find(token => token.getText == constant.getNameAsString)
+        .flatMap(_.getRange.toScala)
+        .map(_.begin.line)
+      annotations.zipWithIndex.foreach { (annotation, index) =>
+        val nextLine = annotations.lift(index + 1).flatMap(_.getBegin.toScala).map(_.line).orElse(nameLine)
+        val endLine  = annotation.getEnd.toScala.map(_.line)
+        if endLine.zip(nextLine).exists((end, next) => next != end + 1) then
+          report(annotation, "enum annotation must occupy its own line directly above the next annotation or constant")
+      }
+    }
+    fileIndex.methodDeclarations.foreach { method =>
+      method.getBody.toScala.foreach { body =>
+        body.getBegin.toScala.foreach { begin =>
+          val line =
+            Files.readString(context.absolutePath).linesIterator.drop(begin.line - 1).nextOption().getOrElse("")
+          if line.trim.matches("\\)\\s*\\{\\s*") then
+            report(method, "method declaration must keep ) { on the last parameter line")
+        }
+      }
+    }
+    hits.toSeq
+
+  val scanNoNarrativeClassJavadoc: RuleScan = (context, fileIndex, _) =>
+    fileIndex.compilationUnit.findAll(classOf[ClassOrInterfaceDeclaration]).asScala.toSeq.flatMap { classDecl =>
+      for
+        comment <- classDecl.getJavadocComment.toScala.toSeq
+        if narrativeJavadocRestates(comment.getContent, classDecl.getNameAsString)
+      yield LintFinding(
+        file = context.displayPath,
+        line = lineOf(classDecl),
+        rule = "no-narrative-class-javadoc",
+        message =
+          s"class Javadoc for '${classDecl.getNameAsString}' only restates its own name. Decision question: which invariant, ownership boundary, lifecycle or failure behaviour does a reader need that the name cannot carry? State that, or drop the comment",
+        severity = "warning"
+      )
+    }
+
+  val scanClosedSetStringState: RuleScan = (context, fileIndex, _) =>
+    literalComparisonTargets(fileIndex.compilationUnit).toSeq
+      .filter { case (_, literals) => literals.size >= 3 }
+      .sortBy(_._1)
+      .map { case (name, literals) =>
+        val sample = literals.toSeq.sorted.take(4).map(literal => s"\"$literal\"").mkString(", ")
+        LintFinding(
+          file = context.displayPath,
+          line = lineOf(fileIndex.compilationUnit),
+          rule = "advisory-closed-set-string-state",
+          message =
+            s"'$name' is compared against ${literals.size} literal values ($sample). Decision question: is this set closed and owned here, so an enum would make the alternatives typed and exhaustive, or is it genuinely open/extensible external input whose contract belongs in documentation and validation?",
+          severity = "warning"
+        )
+      }
+
+  val scanFullyQualifiedNames: RuleScan = (context, fileIndex, _) =>
+    val typeFindings = fileIndex.compilationUnit.findAll(classOf[ClassOrInterfaceType]).asScala.toSeq.collect {
+      case classOrInterfaceType
+          if classOrInterfaceType.getScope.isPresent &&
+            !isMethodReferenceScopeType(classOrInterfaceType) &&
+            looksLikeFullyQualifiedTypeOwnerText(classOrInterfaceType.getNameWithScope) =>
+        LintFinding(
+          file = context.displayPath,
+          line = lineOf(classOrInterfaceType),
+          rule = "no-fully-qualified-names-in-code",
+          message = s"use imports instead of fully-qualified type '${classOrInterfaceType.getNameWithScope}'"
+        )
+    }
+
+    val methodOwnerFindings = fileIndex.compilationUnit.findAll(classOf[MethodCallExpr]).asScala.toSeq.collect {
+      case methodCallExpr
+          if methodCallExpr.getScope.toScala.exists(scope => looksLikeFullyQualifiedTypeOwnerText(scope.toString)) =>
+        LintFinding(
+          file = context.displayPath,
+          line = lineOf(methodCallExpr),
+          rule = "no-fully-qualified-names-in-code",
+          message =
+            s"use imports instead of fully-qualified owner '${methodCallExpr.getScope.get}' in '${methodCallExpr.getNameAsString}(...)'"
+        )
+    }
+
+    val methodReferenceFindings =
+      fileIndex.compilationUnit.findAll(classOf[MethodReferenceExpr]).asScala.toSeq.collect {
+        case methodReferenceExpr if looksLikeFullyQualifiedTypeOwnerText(methodReferenceExpr.getScope.toString) =>
+          LintFinding(
+            file = context.displayPath,
+            line = lineOf(methodReferenceExpr),
+            rule = "no-fully-qualified-names-in-code",
+            message =
+              s"use imports instead of fully-qualified owner '${methodReferenceExpr.getScope}' in method reference"
+          )
+      }
+
+    val fieldAccessFindings = fileIndex.compilationUnit.findAll(classOf[FieldAccessExpr]).asScala.toSeq.collect {
+      case fieldAccessExpr
+          if !isMethodScope(fieldAccessExpr) &&
+            fieldAccessExpr.getParentNode.toScala.forall(!_.isInstanceOf[FieldAccessExpr]) &&
+            looksLikeFullyQualifiedMemberAccessText(fieldAccessExpr.toString) =>
+        LintFinding(
+          file = context.displayPath,
+          line = lineOf(fieldAccessExpr),
+          rule = "no-fully-qualified-names-in-code",
+          message = s"use imports instead of fully-qualified member access '${fieldAccessExpr}'"
+        )
+    }
+
+    (typeFindings ++ methodOwnerFindings ++ methodReferenceFindings ++ fieldAccessFindings)
+      .groupBy(finding => (finding.line, finding.message))
+      .values
+      .flatMap(_.headOption)
+      .toSeq
+      .sortBy(finding => (finding.line, finding.message))
+
+  val fullyQualifiedNamesApplicable: JavaLintContext => Boolean = context =>
+    isProductionJavaOrFixturePath(context.displayPath)
+
+  val scanContainerTypePostfixNaming: RuleScan = (context, fileIndex, _) =>
+    val privateFieldMatches =
+      fileIndex.compilationUnit.findAll(classOf[FieldDeclaration]).asScala.toSeq.flatMap { fieldDeclaration =>
+        Option
+          .when(fieldDeclaration.isPrivate) {
+            fieldDeclaration.getVariables.asScala.toSeq
+              .flatMap(variable => containerNamingMatch(variable, "private field"))
+          }
+          .getOrElse(Nil)
+      }
+
+    val localVariableMatches =
+      fileIndex.compilationUnit.findAll(classOf[VariableDeclarationExpr]).asScala.toSeq.flatMap {
+        variableDeclarationExpr =>
+          variableDeclarationExpr.getVariables.asScala.toSeq
+            .flatMap(variable => containerNamingMatch(variable, "local variable"))
+      }
+
+    (privateFieldMatches ++ localVariableMatches).map(containerNamingFinding(context, _))
+
+  val containerTypePostfixNamingApplicable: JavaLintContext => Boolean = context =>
+    isProductionJavaOrFixturePath(context.displayPath) && !context.displayPath.contains("/src/test/java/")
+
+  val scanNoRawJdkConcurrency: RuleScan = (context, fileIndex, _) =>
+    val methodFindings = fileIndex.compilationUnit.findAll(classOf[MethodCallExpr]).asScala.toSeq.flatMap { call =>
+      val scopeText = call.getScope.toScala.map(_.toString).getOrElse("")
+      val isRaw =
+        rawJdkConcurrencyMethodNames.contains(call.getNameAsString) ||
+          (rawJdkExecutorFactoryNames.contains(call.getNameAsString) && scopeText.endsWith("Executors")) ||
+          (call.getNameAsString == "mapConcurrent" && scopeText.contains("Gatherers"))
+      Option
+        .when(isRaw)(
+          LintFinding(
+            file = context.displayPath,
+            line = lineOf(call),
+            rule = "no-raw-jdk-concurrency",
+            message =
+              s"raw JDK concurrency '${call.getNameAsString}' runs outside core-ng's Executor and loses ScopedValue ActionLogContext (structured Kibana logs); inject core.framework.async.Executor and use executor.submit(...)"
+          )
+        )
+        .toSeq
+    }
+    val creationFindings =
+      fileIndex.compilationUnit.findAll(classOf[ObjectCreationExpr]).asScala.toSeq.flatMap { creation =>
+        val simpleName = creation.getType.getNameAsString
+        Option
+          .when(rawJdkConcurrencyTypeNames.contains(simpleName))(
+            LintFinding(
+              file = context.displayPath,
+              line = lineOf(creation),
+              rule = "no-raw-jdk-concurrency",
+              message =
+                s"'new $simpleName' runs outside core-ng's Executor and loses ScopedValue ActionLogContext (structured Kibana logs); inject core.framework.async.Executor and use executor.submit(...)"
+            )
+          )
+          .toSeq
+      }
+    methodFindings ++ creationFindings
+
+  val noRawJdkConcurrencyApplicable: JavaLintContext => Boolean = context => isPlacementGatePath(context.displayPath)
+
+  val scanLoggerFieldShape: RuleScan = (context, fileIndex, _) =>
+    fileIndex.fieldDeclarations.flatMap { field =>
+      field.getElementType match
+        case classType: ClassOrInterfaceType if classType.getNameAsString == "Logger" =>
+          val enclosingType = field.findAncestor(classOf[TypeDeclaration[?]]).toScala.collectFirst {
+            case classDecl: ClassOrInterfaceDeclaration => classDecl
+          }
+          val staticAllowed = enclosingType.exists(
+            ServiceTopologyRules.ownerShapeOf(_, context) == ServiceTopologyRules.OwnerShape.StaticNamespace
+          )
+          val expectedFieldName = if staticAllowed then "LOGGER" else "logger"
+          val violations =
+            (if !staticAllowed && field.getModifiers.asScala.exists(_.getKeyword == Modifier.Keyword.STATIC) then
+               Seq("static")
+             else Nil) ++
+              field.getVariables.asScala.toSeq
+                .filterNot(_.getNameAsString == expectedFieldName)
+                .map(variable => s"misnamed '${variable.getNameAsString}'") ++
+              foreignLoggerClassLiteral(field).toSeq
+          if violations.nonEmpty then
+            val violationText = violations.mkString(", ")
+            Seq(
+              LintFinding(
+                file = context.displayPath,
+                line = lineOf(field),
+                rule = "logger-field-shape",
+                message =
+                  if staticAllowed then
+                    s"logger field violates core-ng shape ($violationText); static-only namespace owners use 'private static final Logger LOGGER = LoggerFactory.getLogger(<EnclosingClass>.class)'"
+                  else
+                    s"logger field violates core-ng shape ($violationText); use 'private final Logger logger = LoggerFactory.getLogger(<EnclosingClass>.class)'"
+              )
+            )
+          else Nil
+        case _ => Nil
+    }
+
+  val loggerFieldShapeApplicable: JavaLintContext => Boolean = context => isPlacementGatePath(context.displayPath)
+
+  val scanServiceOwnerNamingGrammar: RuleScan = (context, fileIndex, _) =>
+    if !ServiceTopologyRules.isServicePackageName(fileIndex.packageName) then Nil
+    else
+      fileIndex.compilationUnit.getTypes.asScala.toSeq
+        .collect {
+          case classDecl: ClassOrInterfaceDeclaration if !classDecl.isInterface => classDecl
+        }
+        .flatMap { classDecl =>
+          val name = classDecl.getNameAsString
+          if name.endsWith("Exception") then Nil
+          else
+            ServiceTopologyRules.ownerShapeOf(classDecl, context) match
+              case ServiceTopologyRules.OwnerShape.ManagedOwner if !name.endsWith("Service") =>
+                Seq(
+                  LintFinding(
+                    file = context.displayPath,
+                    line = lineOf(classDecl),
+                    rule = "service-owner-naming-grammar",
+                    message =
+                      s"managed core-ng owner '$name' under a service package is proven managed by @Inject/bind evidence but does not end with 'Service'; under service/** the Service postfix is the ownership signal separating managed application objects from static namespaces"
+                  )
+                )
+              case ServiceTopologyRules.OwnerShape.StaticNamespace if name.endsWith("Service") =>
+                Seq(
+                  LintFinding(
+                    file = context.displayPath,
+                    line = lineOf(classDecl),
+                    rule = "service-owner-naming-grammar",
+                    message =
+                      s"static-only namespace '$name' under a service package ends with 'Service'; the Service postfix is reserved for managed core-ng application objects, so the name misstates its ownership - rename with an approved semantic postfix (e.g. Parser, Converter, Helper)"
+                  )
+                )
+              case ServiceTopologyRules.OwnerShape.StaticNamespace if !hasApprovedNamespacePostfix(name) =>
+                Seq(
+                  LintFinding(
+                    file = context.displayPath,
+                    line = lineOf(classDecl),
+                    rule = "service-owner-naming-grammar",
+                    message =
+                      s"static-only namespace '$name' under a service package lacks an approved semantic postfix; approved vocabulary: ${approvedStaticNamespacePostfixes.toSeq.sorted.mkString(", ")}"
+                  )
+                )
+              case _ => Nil
+          end if
+        }
+
+  val serviceOwnerNamingGrammarApplicable: JavaLintContext => Boolean = context =>
+    isPlacementGatePath(context.displayPath)
+
+  val scanPreferCorengCollectionConstructors: RuleScan = (context, fileIndex, _) =>
+    fileIndex.compilationUnit.findAll(classOf[ObjectCreationExpr]).asScala.toSeq.flatMap { creation =>
+      val classType = creation.getType
+      val replacement = (classType.getNameAsString, creation.getArguments.size()) match
+        case ("ArrayList", 0)                              => Some("Lists.newArrayList()")
+        case ("HashMap", 0)                                => Some("Maps.newHashMap()")
+        case ("HashMap", 1) if isIntLiteralSized(creation) => Some("Maps.newHashMapWithExpectedSize(n)")
+        case _                                             => None
+      replacement.toSeq.map(replacementText =>
+        LintFinding(
+          file = context.displayPath,
+          line = lineOf(creation),
+          rule = "prefer-coreng-collection-constructors",
+          message =
+            s"'new ${classType.getNameAsString}' bypasses core-ng collection utilities; use $replacementText instead"
+        )
+      )
+    }
+
+  val preferCorengCollectionConstructorsApplicable: JavaLintContext => Boolean = context =>
+    isPlacementGatePath(context.displayPath)
+
+  val scanPreferStringsFormat: RuleScan = (context, fileIndex, _) =>
+    fileIndex.compilationUnit.findAll(classOf[MethodCallExpr]).asScala.toSeq.flatMap { call =>
+      val scopeText = call.getScope.toScala.map(_.toString).getOrElse("")
+      val firstArgIsLiteral = call.getArguments.size() > 0 && (call.getArgument(0) match
+        case _: LiteralStringValueExpr => true
+        case _                         => false)
+      Option
+        .when(call.getNameAsString == "format" && scopeText == "String" && firstArgIsLiteral)(
+          LintFinding(
+            file = context.displayPath,
+            line = lineOf(call),
+            rule = "prefer-strings-format",
+            message =
+              "String.format uses %-style placeholders; prefer core-ng Strings.format(\"... {} ...\", args) for SLF4J-style consistency"
+          )
+        )
+        .toSeq
+    }
+
+  val preferStringsFormatApplicable: JavaLintContext => Boolean = context => isPlacementGatePath(context.displayPath)
+
+  private def isPluralLikeName(name: String): Boolean =
+    val normalizedName = name.toLowerCase
+    normalizedName.endsWith("s") || irregularPluralNames.contains(normalizedName)
+
+  private def identifierStartsLower(value: String): Boolean =
+    value.headOption.exists(_.isLower)
+
+  private def identifierStartsUpper(value: String): Boolean =
+    value.headOption.exists(_.isUpper)
+
+  private def identifierSegments(value: String): Seq[String] =
+    value.split("\\.").toSeq.filter(_.nonEmpty)
+
+  private def isIdentifier(value: String): Boolean =
+    value.nonEmpty &&
+      (value.head.isLetter || value.head == '_') &&
+      value.forall(ch => ch.isLetterOrDigit || ch == '_' || ch == '$')
+
+  private def looksLikeFullyQualifiedTypeOwnerText(value: String): Boolean =
+    val segments       = identifierSegments(value)
+    val firstTypeIndex = segments.indexWhere(identifierStartsUpper)
+
+    segments.size >= 2 &&
+    firstTypeIndex >= 1 &&
+    segments.take(firstTypeIndex).forall(identifierStartsLower) &&
+    segments.drop(firstTypeIndex).forall(isIdentifier)
+
+  private def looksLikeFullyQualifiedMemberAccessText(value: String): Boolean =
+    val segments = identifierSegments(value)
+    segments.size >= 3 &&
+    looksLikeFullyQualifiedTypeOwnerText(segments.dropRight(1).mkString(".")) &&
+    isIdentifier(segments.last)
+
+  private def isMethodScope(node: Node): Boolean =
+    node.getParentNode.toScala.exists {
+      case parentMethodCall: MethodCallExpr =>
+        parentMethodCall.getScope.toScala.contains(node)
+      case parentMethodReference: MethodReferenceExpr =>
+        parentMethodReference.getScope == node
+      case _ =>
+        false
+    }
+
+  private def isMethodReferenceScopeType(node: Node): Boolean =
+    node.getParentNode.toScala.exists(_.getParentNode.toScala.exists(_.isInstanceOf[MethodReferenceExpr]))
+
+  private def containerNamingKind(typeDescription: String): Option[ContainerNamingKind] =
+    rawTypeName(typeDescription) match
+      case rawType if rawType.endsWith("Optional") => Some(ContainerNamingKind.Optional)
+      case rawType if rawType.endsWith("Map")      => Some(ContainerNamingKind.Map)
+      case rawType if rawType.endsWith("List") || rawType.endsWith("Set") || rawType.endsWith("Collection") =>
+        Some(ContainerNamingKind.Collection)
+      case _ =>
+        None
+
+  private def normalizedCamelWords(value: String): Seq[String] =
+    camelWords(value).map(word =>
+      if word.isEmpty then word
+      else if word.forall(_.isUpper) then word
+      else s"${word.head.toUpper}${word.tail}"
+    )
+
+  private def stripKnownAccessorPrefix(name: String): String =
+    accessorLikePrefixes.find(prefix =>
+      name.startsWith(prefix) && name.length > prefix.length && name(prefix.length).isUpper
+    ) match
+      case Some(prefix) => name.drop(prefix.length)
+      case None         => name
+
+  private def mapNameCoreWords(name: String): Seq[String] =
+    normalizedCamelWords(name.stripSuffix("Map"))
+
+  private def hasByKeyDimension(words: Seq[String]): Boolean =
+    words.indexWhere(_.equalsIgnoreCase("By")) match
+      case index if index >= 0 && index < words.size - 1 => true
+      case _                                             => false
+
+  private def hasExplicitMapKeyDimensionShape(name: String): Boolean =
+    val words = mapNameCoreWords(name)
+    hasByKeyDimension(words) || words.exists(word => mapKeyDimensionTokens.contains(word.toLowerCase))
+
+  private def inferredMapKeyDimension(variable: VariableDeclarator): Option[MapKeyDimension] =
+    variable.getInitializer.toScala.flatMap(inferMapKeyDimensionFromExpression)
+
+  private def inferMapKeyDimensionFromExpression(expression: Expression): Option[MapKeyDimension] =
+    unwrapExpression(expression) match
+      case methodCall: MethodCallExpr =>
+        inferMapKeyDimensionFromMethodName(methodCall.getNameAsString)
+          .orElse(inferMapKeyDimensionFromCollectCall(methodCall))
+      case _ =>
+        None
+
+  private def inferMapKeyDimensionFromMethodName(methodName: String): Option[MapKeyDimension] =
+    val words = normalizedCamelWords(stripKnownAccessorPrefix(methodName))
+    val wordsWithoutMap =
+      if words.lastOption.contains("Map") then words.dropRight(1)
+      else words
+
+    wordsWithoutMap.indexWhere(_.equalsIgnoreCase("By")) match
+      case index if index >= 0 && index < wordsWithoutMap.size - 1 =>
+        Some(MapKeyDimension(wordsWithoutMap.drop(index + 1)))
+      case _ =>
+        val explicitIndex = wordsWithoutMap.lastIndexWhere(word => mapKeyDimensionTokens.contains(word.toLowerCase))
+        Option.when(explicitIndex >= 0) {
+          val startIndex = math.max(0, explicitIndex - 1)
+          MapKeyDimension(wordsWithoutMap.slice(startIndex, explicitIndex + 1))
+        }
+
+  private def inferMapKeyDimensionFromCollectCall(collectCall: MethodCallExpr): Option[MapKeyDimension] =
+    Option
+      .when(collectCall.getNameAsString == "collect" && collectCall.getArguments.size() == 1) {
+        unwrapExpression(collectCall.getArgument(0))
+      }
+      .collect {
+        case collectorFactory: MethodCallExpr if isCollectorsMapFactoryCall(collectorFactory) => collectorFactory
+      }
+      .flatMap(collectorFactory =>
+        Option
+          .when(collectorFactory.getArguments.size() >= 1)(collectorFactory.getArgument(0))
+          .flatMap(inferMapKeyDimensionFromKeyExtractor)
+      )
+
+  private def isCollectorsMapFactoryCall(methodCall: MethodCallExpr): Boolean =
+    Set("toMap", "groupingBy").contains(methodCall.getNameAsString) &&
+      methodCall.getScope.toScala.exists(scope =>
+        scope.toString == "Collectors" || scope.toString.endsWith(".Collectors")
+      )
+
+  private def inferMapKeyDimensionFromKeyExtractor(expression: Expression): Option[MapKeyDimension] =
+    unwrapExpression(expression) match
+      case lambdaExpr: LambdaExpr =>
+        lambdaReturnExpression(lambdaExpr).flatMap(inferMapKeyDimensionFromKeyExtractor)
+      case methodReferenceExpr: MethodReferenceExpr =>
+        inferMapKeyDimensionFromMemberName(methodReferenceExpr.getIdentifier)
+      case fieldAccessExpr: FieldAccessExpr =>
+        inferMapKeyDimensionFromMemberName(fieldAccessExpr.getNameAsString)
+      case methodCallExpr: MethodCallExpr =>
+        inferMapKeyDimensionFromMemberName(methodCallExpr.getNameAsString)
+      case nameExpr: NameExpr =>
+        inferMapKeyDimensionFromMemberName(nameExpr.getNameAsString)
+      case _ =>
+        None
+
+  private def lambdaReturnExpression(lambdaExpr: LambdaExpr): Option[Expression] =
+    lambdaExpr.getBody match
+      case expressionStmt: ExpressionStmt =>
+        Some(expressionStmt.getExpression)
+      case blockStmt: BlockStmt =>
+        blockStmt.getStatements.asScala.toSeq match
+          case Seq(returnStmt: ReturnStmt) => returnStmt.getExpression.toScala
+          case _                           => None
+      case _ =>
+        None
+
+  private def inferMapKeyDimensionFromMemberName(memberName: String): Option[MapKeyDimension] =
+    val words = normalizedCamelWords(stripKnownAccessorPrefix(memberName))
+    Option.when(words.nonEmpty && words.exists(word => mapKeyDimensionTokens.contains(word.toLowerCase))) {
+      MapKeyDimension(words)
+    }
+
+  private def variableNameContainsMapKeyDimension(variableName: String, keyDimension: MapKeyDimension): Boolean =
+    val normalizedName   = variableName.stripSuffix("Map").toLowerCase
+    val compactDimension = keyDimension.compactName.toLowerCase
+    normalizedName.contains(compactDimension) || normalizedName.contains(s"by$compactDimension")
+
+  private def suggestedMapVariableName(variableName: String, keyDimensionOpt: Option[MapKeyDimension]): Option[String] =
+    val hasMapSuffix     = variableName.endsWith("Map")
+    val inferredFromName = hasExplicitMapKeyDimensionShape(variableName)
+    keyDimensionOpt match
+      case Some(keyDimension) if !variableNameContainsMapKeyDimension(variableName, keyDimension) =>
+        val baseName         = variableName.stripSuffix("Map")
+        val explicitBaseName = if inferredFromName then baseName else s"$baseName${keyDimension.compactName}"
+        Some(s"${explicitBaseName}Map")
+      case None if !hasMapSuffix =>
+        Some(s"${variableName}Map")
+      case _ =>
+        None
+
+  private def mapNamingExpectation(variableName: String, keyDimensionOpt: Option[MapKeyDimension]): String =
+    val missingMapSuffix = !variableName.endsWith("Map")
+    val missingKeyDimension = !hasExplicitMapKeyDimensionShape(variableName) ||
+      keyDimensionOpt.exists(keyDimension => !variableNameContainsMapKeyDimension(variableName, keyDimension))
+    val guidance = suggestedMapVariableName(variableName, keyDimensionOpt)
+      .map(suggestedName => s"; prefer '$suggestedName'-style naming")
+      .getOrElse("")
+    val dimensionDetail = keyDimensionOpt
+      .filter(keyDimension => !variableNameContainsMapKeyDimension(variableName, keyDimension))
+      .map(keyDimension => s" for the ${keyDimension.displayName} lookup")
+      .getOrElse("")
+
+    (missingMapSuffix, missingKeyDimension) match
+      case (true, true) =>
+        s"rename with a Map suffix and explicit lookup dimension$dimensionDetail$guidance"
+      case (true, false) =>
+        s"rename with a Map suffix$guidance"
+      case (false, true) =>
+        s"rename with an explicit lookup dimension$dimensionDetail$guidance"
+      case (false, false) =>
+        "rename with a Map suffix and explicit lookup dimension"
+  end mapNamingExpectation
+
+  private def resolvedTypeDescription(variable: VariableDeclarator): Option[String] =
+    Try(variable.getType.resolve()).toOption.map(resolvedType =>
+      Try(resolvedType.describe()).toOption.getOrElse(resolvedType.toString)
+    )
+
+  private def containerNamingMatch(variable: VariableDeclarator, ownerLabel: String): Option[ContainerNamingMatch] =
+    val variableName = variable.getNameAsString
+
+    Option
+      .when(!isAllCapsConstant(variableName)) {
+        resolvedTypeDescription(variable)
+          .flatMap(typeDescription =>
+            containerNamingKind(typeDescription).flatMap { kind =>
+              kind match
+                case ContainerNamingKind.Optional =>
+                  Option.when(!variableName.endsWith("Opt")) {
+                    ContainerNamingMatch(
+                      variable,
+                      variableName,
+                      typeDescription,
+                      kind,
+                      ownerLabel,
+                      "rename with an Opt suffix"
+                    )
+                  }
+                case ContainerNamingKind.Map =>
+                  val keyDimensionOpt = inferredMapKeyDimension(variable)
+                  val conforms = variableName.endsWith("Map") &&
+                    hasExplicitMapKeyDimensionShape(variableName) &&
+                    keyDimensionOpt
+                      .forall(keyDimension => variableNameContainsMapKeyDimension(variableName, keyDimension))
+
+                  Option.when(!conforms) {
+                    ContainerNamingMatch(
+                      variable,
+                      variableName,
+                      typeDescription,
+                      kind,
+                      ownerLabel,
+                      mapNamingExpectation(variableName, keyDimensionOpt)
+                    )
+                  }
+                case ContainerNamingKind.Collection =>
+                  Option.when(!isPluralLikeName(variableName)) {
+                    ContainerNamingMatch(
+                      variable,
+                      variableName,
+                      typeDescription,
+                      kind,
+                      ownerLabel,
+                      "rename to a plural-like collection name"
+                    )
+                  }
+            }
+          )
+      }
+      .flatten
+  end containerNamingMatch
+
+  private def containerNamingFinding(context: JavaLintContext, matchResult: ContainerNamingMatch): LintFinding =
+    LintFinding(
+      file = context.displayPath,
+      line = lineOf(matchResult.lineNode),
+      rule = "container-type-postfix-naming",
+      message =
+        s"${matchResult.ownerLabel} '${matchResult.variableName}' has type '${matchResult.typeDescription}'; ${matchResult.expectation}"
+    )
+
+  private val narrativeDocStopWords = Set(
+    "the",
+    "a",
+    "an",
+    "this",
+    "that",
+    "of",
+    "for",
+    "and",
+    "or",
+    "is",
+    "are",
+    "be",
+    "to",
+    "in",
+    "on",
+    "with",
+    "by",
+    "class",
+    "interface",
+    "record",
+    "represents",
+    "represent",
+    "holds",
+    "hold",
+    "contains",
+    "contain",
+    "wraps",
+    "wrap",
+    "simple",
+    "basic",
+    "plain",
+    "general",
+    "model",
+    "data",
+    "object",
+    "wrapper",
+    "holder",
+    "entry",
+    "item"
+  )
+
+  private def narrativeJavadocRestates(content: String, className: String): Boolean =
+    val withoutTags = content.linesIterator.filterNot(_.trim.startsWith("@")).mkString(" ")
+    val withoutHtml = withoutTags.replaceAll("<[^>]*>", " ")
+    val words       = """\b[a-zA-Z]{2,}\b""".r.findAllIn(withoutHtml).map(_.toLowerCase).toSet
+    words.nonEmpty && words.subsetOf(camelWords(className).map(_.toLowerCase).toSet ++ narrativeDocStopWords)
+
+  private def stringLiteralValue(expression: Expression): Option[String] =
+    expression match
+      case literal: StringLiteralExpr    => Some(literal.getValue)
+      case literal: TextBlockLiteralExpr => Some(literal.getValue)
+      case _                             => None
+
+  private val stringComparisonMethodNames = Set("equals", "equalsIgnoreCase")
+
+  private def literalComparisonTargets(compilationUnit: CompilationUnit): Map[String, Set[String]] =
+    val comparisons = compilationUnit
+      .findAll(classOf[MethodCallExpr])
+      .asScala
+      .toSeq
+      .filter(call => stringComparisonMethodNames.contains(call.getNameAsString))
+      .flatMap { call =>
+        val argument = call.getArguments.asScala.headOption
+        val scope    = call.getScope.toScala
+        val literalOnRight = for
+          value    <- argument.flatMap(stringLiteralValue).toSeq
+          receiver <- scope.flatMap(directReceiverName).toSeq
+        yield receiver -> value
+        val literalOnLeft = for
+          value    <- scope.flatMap(stringLiteralValue).toSeq
+          receiver <- argument.flatMap(directReceiverName).toSeq
+        yield receiver -> value
+        literalOnRight ++ literalOnLeft
+      }
+    val switchCases = compilationUnit.findAll(classOf[SwitchStmt]).asScala.toSeq.flatMap { switchStmt =>
+      directReceiverName(switchStmt.getSelector).toSeq.flatMap { name =>
+        switchStmt.getEntries.asScala.toSeq.flatMap { entry =>
+          entry.getLabels.asScala.toSeq.flatMap(stringLiteralValue).map(literal => name -> literal)
+        }
+      }
+    }
+    (comparisons ++ switchCases).groupMap(_._1)(_._2).view.mapValues(_.toSet).toMap
+  end literalComparisonTargets
+
+  private def qualifiedSyntaxName(node: Node, writtenName: String): Option[String] =
+    if writtenName.contains(".") then Some(writtenName)
+    else
+      node.findCompilationUnit().toScala.flatMap { unit =>
+        val shadowed = unit.findAll(classOf[TypeDeclaration[?]]).asScala.exists(_.getNameAsString == writtenName)
+        Option
+          .unless(shadowed) {
+            unit.getImports.asScala
+              .filterNot(_.isAsterisk)
+              .map(_.getNameAsString)
+              .find(_.endsWith(s".$writtenName"))
+          }
+          .flatten
+      }
+
+  private def frameworkAnnotation(annotation: AnnotationExpr, qualifiedName: String): Boolean =
+    qualifiedSyntaxName(annotation, annotation.getNameAsString).contains(qualifiedName)
+
+  private def schemaFields(owner: ClassOrInterfaceDeclaration): Seq[FieldDeclaration] =
+    owner.getFields.asScala.toSeq.filterNot(_.isStatic)
+
+  private def isKnownSchema(owner: ClassOrInterfaceDeclaration): Boolean =
+    owner.getAnnotations.asScala.exists(frameworkAnnotation(_, "core.framework.mongo.Collection")) ||
+      schemaFields(owner).exists(
+        _.getAnnotations.asScala.exists(frameworkAnnotation(_, "core.framework.api.json.Property"))
+      )
+
+  private def isInstantField(field: FieldDeclaration): Boolean =
+    val temporalTypes =
+      Set("java.time.Instant", "java.time.ZonedDateTime", "java.time.OffsetDateTime", "java.time.LocalDateTime")
+    field.getElementType.isClassOrInterfaceType &&
+    field.getElementType.asClassOrInterfaceType().getTypeArguments.isEmpty &&
+    field.getVariables.asScala.forall(!_.getType.isArrayType) &&
+    qualifiedSyntaxName(field, field.getElementType.asString).exists(temporalTypes.contains)
+
+  private val rawJdkConcurrencyMethodNames = Set("supplyAsync", "runAsync", "parallelStream")
+
+  private val rawJdkExecutorFactoryNames = Set(
+    "newFixedThreadPool",
+    "newCachedThreadPool",
+    "newSingleThreadExecutor",
+    "newScheduledThreadPool",
+    "newWorkStealingPool",
+    "newVirtualThreadPerTaskExecutor"
+  )
+
+  private val rawJdkConcurrencyTypeNames =
+    Set("Thread", "ForkJoinPool", "ThreadPoolExecutor", "ScheduledThreadPoolExecutor")
+
+  private def foreignLoggerClassLiteral(field: FieldDeclaration): Option[String] =
+    val enclosingName = field.findAncestor(classOf[TypeDeclaration[?]]).toScala.map(_.getNameAsString)
+    field.getVariables.asScala.toSeq
+      .flatMap(_.getInitializer.toScala)
+      .collectFirst {
+        case call: MethodCallExpr if call.getNameAsString == "getLogger" && call.getArguments.size() == 1 =>
+          call.getArgument(0) match
+            case classExpr: ClassExpr =>
+              classExpr.getType match
+                case classType: ClassOrInterfaceType =>
+                  val ownerName = classType.getNameAsString
+                  enclosingName
+                    .filter(_ != ownerName)
+                    .map(name => s"getLogger(${ownerName}.class) does not reference enclosing '$name'")
+                case _ => None
+            case _ => None
+      }
+      .flatten
+
+  private val approvedStaticNamespacePostfixes = Set(
+    "Parser",
+    "Classifier",
+    "Converter",
+    "Mapper",
+    "Factory",
+    "Resolver",
+    "Formatter",
+    "Validator",
+    "Normalizer",
+    "Matcher",
+    "Extractor",
+    "Calculator",
+    "Capturer",
+    "Preparer",
+    "Codec",
+    "Helper",
+    "Util",
+    "Utils"
+  )
+
+  private def hasApprovedNamespacePostfix(name: String): Boolean =
+    approvedStaticNamespacePostfixes.exists(name.endsWith)
+
+  private def isIntLiteralSized(creation: ObjectCreationExpr): Boolean =
+    creation.getArgument(0) match
+      case _: IntegerLiteralExpr => true
+      case unaryExpr: UnaryExpr =>
+        unaryExpr.getExpression match
+          case _: IntegerLiteralExpr => true
+          case _                     => false
+      case _ => false
+end NamingPlacementRules

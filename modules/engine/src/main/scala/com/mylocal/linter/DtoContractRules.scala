@@ -1,0 +1,467 @@
+package com.mylocal.linter
+
+import com.github.javaparser.ast.Node
+import com.github.javaparser.ast.`type`.Type
+import com.github.javaparser.ast.body.{
+  ClassOrInterfaceDeclaration,
+  EnumConstantDeclaration,
+  EnumDeclaration,
+  FieldDeclaration,
+  MethodDeclaration,
+  RecordDeclaration
+}
+import com.github.javaparser.ast.expr.AnnotationExpr
+import com.mylocal.tooling.LintFinding
+
+import scala.jdk.CollectionConverters.*
+import scala.jdk.OptionConverters.*
+
+final case class BoundaryDtoTypeMatch(
+    lineNode: Node,
+    dtoTypeName: String,
+    boundaryLabel: String,
+    expectation: String
+)
+
+final case class SerializedContractName(
+    lineNode: Node,
+    ownerName: String,
+    javaName: String,
+    serializedName: String,
+    annotationName: String
+)
+
+val irregularPluralNames = Set("people", "children", "men", "women", "teeth", "feet", "data", "media", "criteria")
+
+val singularSWordAllowlist = Set("business", "status", "bonus", "glass", "class", "address")
+
+val listContractDtoSuffixes = Seq("AJAXRequest", "AJAXResponse", "Request", "Response", "View")
+
+val dtoContractSuffixes = listContractDtoSuffixes ++ Seq("Message")
+
+val requestResponseContractSuffixes = Seq("AJAXRequest", "AJAXResponse", "Request", "Response")
+
+object DtoContractRules:
+  val scanDtoApiFieldNoRawArray: RuleScan = (context, fileIndex, _) =>
+    fileIndex.fieldDeclarations.flatMap {
+      case fieldDeclaration
+          if fieldDeclaration.getVariables.asScala.exists(_.getType.isArrayType) &&
+            enclosingDtoContractClass(fieldDeclaration).nonEmpty =>
+        fieldDeclaration.getVariables.asScala.toSeq.filter(_.getType.isArrayType).map { variable =>
+          LintFinding(
+            file = context.displayPath,
+            line = lineOf(fieldDeclaration),
+            rule = "dto-api-field-no-raw-array",
+            message =
+              s"DTO/API field '${variable.getNameAsString}' uses raw array type '${variable.getType}'; use List<T> or Set<T> for boundary contracts"
+          )
+        }
+      case _ =>
+        Nil
+    }
+
+  val dtoApiFieldNoRawArrayApplicable: JavaLintContext => Boolean = context => isApiContractPath(context.displayPath)
+
+  val scanNoDtoRecordContract: RuleScan = (context, fileIndex, _) =>
+    fileIndex.compilationUnit.findAll(classOf[RecordDeclaration]).asScala.toSeq.collect {
+      case recordDeclaration if isDtoContractName(recordDeclaration.getNameAsString) =>
+        LintFinding(
+          file = context.displayPath,
+          line = lineOf(recordDeclaration),
+          rule = "no-dto-record-contract",
+          message =
+            s"DTO/API contract '${recordDeclaration.getNameAsString}' is a record; use a POJO with public fields"
+        )
+    }
+
+  val noDtoRecordContractApplicable: JavaLintContext => Boolean = context => isApiContractPath(context.displayPath)
+
+  val scanDtoRequestResponsePublicFieldsOnly: RuleScan = (context, fileIndex, _) =>
+    val fieldFindings = fileIndex.fieldDeclarations.collect {
+      case fieldDeclaration
+          if !fieldDeclaration.isStatic &&
+            !fieldDeclaration.isPublic &&
+            enclosingDtoContractClass(fieldDeclaration).nonEmpty =>
+        val fieldNames = fieldDeclaration.getVariables.asScala.toSeq.map(_.getNameAsString).mkString(", ")
+        LintFinding(
+          file = context.displayPath,
+          line = lineOf(fieldDeclaration),
+          rule = "dto-request-response-public-fields-only",
+          message = s"DTO/API contract field '$fieldNames' is not public; request/response/view DTOs use public fields"
+        )
+    }
+
+    val accessorFindings = fileIndex.methodDeclarations.collect {
+      case methodDeclaration
+          if enclosingDtoContractClass(methodDeclaration).nonEmpty &&
+            (
+              (methodDeclaration.getNameAsString.startsWith("get") && methodDeclaration.getParameters.isEmpty) ||
+                (methodDeclaration.getNameAsString.startsWith("is") && methodDeclaration.getParameters.isEmpty) ||
+                (methodDeclaration.getNameAsString.startsWith("set") && methodDeclaration.getParameters.size() == 1)
+            ) =>
+        LintFinding(
+          file = context.displayPath,
+          line = lineOf(methodDeclaration),
+          rule = "dto-request-response-public-fields-only",
+          message =
+            s"DTO/API contract method '${methodDeclaration.getNameAsString}' looks like an accessor; use direct public field access"
+        )
+    }
+
+    fieldFindings ++ accessorFindings
+
+  val dtoRequestResponsePublicFieldsOnlyApplicable: JavaLintContext => Boolean = context =>
+    isApiContractPath(context.displayPath)
+
+  val scanDtoNoInlineDefaultForOptionalObject: RuleScan = (context, fileIndex, _) =>
+    fileIndex.fieldDeclarations.collect {
+      case fieldDeclaration
+          if !fieldDeclaration.isStatic &&
+            !isNotNullAnnotated(fieldDeclaration) &&
+            isNonContainerObjectType(fieldDeclaration.getElementType) &&
+            enclosingDtoContractClass(fieldDeclaration).nonEmpty &&
+            fieldDeclaration.getVariables.asScala.exists(_.getInitializer.isPresent) =>
+        val fieldNames = fieldDeclaration.getVariables.asScala.toSeq.map(_.getNameAsString).mkString(", ")
+        LintFinding(
+          file = context.displayPath,
+          line = lineOf(fieldDeclaration),
+          rule = "dto-no-inline-default-for-optional-object",
+          message =
+            s"optional DTO/API object field '$fieldNames' has an inline default; leave it null unless @NotNull requires a real value"
+        )
+    }
+
+  val dtoNoInlineDefaultForOptionalObjectApplicable: JavaLintContext => Boolean = context =>
+    isApiContractPath(context.displayPath)
+
+  val scanBoBoundaryDtoSeparation: RuleScan = (context, fileIndex, _) =>
+    fileIndex.methodDeclarations
+      .flatMap(boundaryDtoTypeMatches)
+      .map(boundaryDtoTypeFinding(context, _))
+
+  val boBoundaryDtoSeparationApplicable: JavaLintContext => Boolean = context => isApiContractPath(context.displayPath)
+
+  val scanDtoFieldRequiresPropertyOrQueryParam: RuleScan = (context, fileIndex, _) =>
+    fileIndex.fieldDeclarations.collect {
+      case fieldDeclaration
+          if fieldDeclaration.isPublic &&
+            !fieldDeclaration.isStatic &&
+            enclosingDtoContractClass(fieldDeclaration).nonEmpty &&
+            !hasSerializedContractAnnotation(fieldDeclaration) =>
+        val fieldNames = fieldDeclaration.getVariables.asScala.toSeq.map(_.getNameAsString).mkString(", ")
+        LintFinding(
+          file = context.displayPath,
+          line = lineOf(fieldDeclaration),
+          rule = "dto-field-requires-property-or-queryparam",
+          message = s"DTO/API contract field '$fieldNames' is missing @Property or @QueryParam"
+        )
+    }
+
+  val dtoFieldRequiresPropertyOrQueryParamApplicable: JavaLintContext => Boolean = context =>
+    isApiContractPath(context.displayPath)
+
+  val scanDtoEnumValueRequiresProperty: RuleScan = (context, fileIndex, _) =>
+    fileIndex.compilationUnit
+      .findAll(classOf[EnumDeclaration])
+      .asScala
+      .toSeq
+      .filter(enumDeclaration =>
+        enumDeclaration.getNameAsString.endsWith("View") ||
+          enumDeclaration.getEntries.asScala.exists(hasAnnotation(_, "Property"))
+      )
+      .flatMap { enumDeclaration =>
+        enumDeclaration.getEntries.asScala.toSeq.collect {
+          case enumConstant if !hasAnnotation(enumConstant, "Property") =>
+            LintFinding(
+              file = context.displayPath,
+              line = lineOf(enumConstant),
+              rule = "dto-enum-value-requires-property",
+              message =
+                s"API enum '${enumDeclaration.getNameAsString}.${enumConstant.getNameAsString}' is missing @Property(name = \"...\")"
+            )
+        }
+      }
+
+  val dtoEnumValueRequiresPropertyApplicable: JavaLintContext => Boolean = context =>
+    isApiContractPath(context.displayPath)
+
+  val scanDtoNoDuplicatePropertyName: RuleScan = (context, fileIndex, _) =>
+    val fieldNames = fileIndex.compilationUnit
+      .findAll(classOf[ClassOrInterfaceDeclaration])
+      .asScala
+      .toSeq
+      .filter(isDtoContractClassOrNestedBean)
+      .flatMap(owner => owner.getFields.asScala.toSeq.flatMap(serializedNamesFromField(_, owner.getNameAsString)))
+
+    val enumNames = fileIndex.compilationUnit
+      .findAll(classOf[EnumDeclaration])
+      .asScala
+      .toSeq
+      .flatMap(enumDeclaration =>
+        enumDeclaration.getEntries.asScala.toSeq
+          .flatMap(serializedNamesFromEnumConstant(_, enumDeclaration.getNameAsString))
+      )
+
+    (fieldNames ++ enumNames)
+      .groupBy(name => (name.ownerName, name.annotationName, name.serializedName))
+      .values
+      .flatMap { duplicates =>
+        Option.when(duplicates.size > 1) {
+          val first     = duplicates.minBy(lineOfName => lineOf(lineOfName.lineNode))
+          val javaNames = duplicates.map(_.javaName).sorted.mkString(", ")
+          LintFinding(
+            file = context.displayPath,
+            line = lineOf(first.lineNode),
+            rule = "dto-no-duplicate-property-name",
+            message =
+              s"${first.ownerName} has duplicate @${first.annotationName} name '${first.serializedName}' on: $javaNames"
+          )
+        }
+      }
+      .toSeq
+      .sortBy(finding => (finding.line, finding.message))
+
+  val dtoNoDuplicatePropertyNameApplicable: JavaLintContext => Boolean = context =>
+    isApiContractPath(context.displayPath)
+
+  val scanDtoPluralListOperationDrift: RuleScan = (context, fileIndex, _) =>
+    val methodFindings = fileIndex.methodDeclarations.flatMap { methodDeclaration =>
+      singlePluralListMethodResource(methodDeclaration.getNameAsString).map { resource =>
+        LintFinding(
+          file = context.displayPath,
+          line = lineOf(methodDeclaration),
+          rule = "no-dto-plural-list-operation-drift",
+          message =
+            s"method '${methodDeclaration.getNameAsString}' pluralizes list resource '$resource'; prefer list + singular noun"
+        )
+      }
+    }
+
+    val classFindings = fileIndex.compilationUnit.findAll(classOf[ClassOrInterfaceDeclaration]).asScala.toSeq.flatMap {
+      classDeclaration =>
+        singlePluralListDtoResource(classDeclaration.getNameAsString).map { resource =>
+          LintFinding(
+            file = context.displayPath,
+            line = lineOf(classDeclaration),
+            rule = "no-dto-plural-list-operation-drift",
+            message =
+              s"class '${classDeclaration.getNameAsString}' pluralizes list resource '$resource'; prefer List + singular resource noun"
+          )
+        }
+    }
+
+    val pathFindings =
+      fileIndex.compilationUnit.findAll(classOf[AnnotationExpr]).asScala.toSeq.flatMap { annotationExpr =>
+        pathAnnotationValue(annotationExpr).flatMap { pathValue =>
+          pluralizedListPathResource(pathValue).map { resource =>
+            LintFinding(
+              file = context.displayPath,
+              line = lineOf(annotationExpr),
+              rule = "no-dto-plural-list-operation-drift",
+              message =
+                s"path '$pathValue' pluralizes list resource '$resource'; prefer singular resource segment before '/list'"
+            )
+          }
+        }
+      }
+
+    methodFindings ++ classFindings ++ pathFindings
+
+  val dtoPluralListOperationDriftApplicable: JavaLintContext => Boolean = context =>
+    isInterfaceDtoPath(context.displayPath)
+
+  val scanDtoForbidCrossDtoNestedType: RuleScan = (context, fileIndex, semanticMemoOpt) =>
+    semanticMemoOpt.toSeq.flatMap { semanticMemo =>
+      fileIndex.fieldDeclarations.flatMap { field =>
+        for
+          currentTopLevelClass     <- outermostEnclosingClass(field).toSeq
+          nestedOwnerQualifiedName <- semanticMemo.crossDtoNestedOwnerQualifiedName(field).toSeq
+          currentTopLevelQualifiedName = qualifiedClassName(fileIndex.packageName, currentTopLevelClass.getNameAsString)
+          if nestedOwnerQualifiedName != currentTopLevelQualifiedName
+        yield
+          val fieldNames = field.getVariables.asScala.toSeq.map(_.getNameAsString).mkString(", ")
+          LintFinding(
+            file = context.displayPath,
+            line = lineOf(field),
+            rule = "dto-forbid-cross-dto-nested-type",
+            message =
+              s"field '$fieldNames' uses nested type '${field.getElementType}' from '$nestedOwnerQualifiedName'; use a nested type on '${currentTopLevelClass.getNameAsString}' or promote the shared shape to a top-level *View"
+          )
+      }
+    }
+
+  val dtoForbidCrossDtoNestedTypeApplicable: JavaLintContext => Boolean = context =>
+    isInterfaceDtoPath(context.displayPath)
+
+  private def isInterfaceDtoPath(displayPath: String): Boolean =
+    isApiContractPath(displayPath)
+
+  private def isDtoContractName(name: String): Boolean =
+    dtoContractSuffixes.exists(name.endsWith)
+
+  private def isRequestResponseContractName(name: String): Boolean =
+    requestResponseContractSuffixes.exists(name.endsWith)
+
+  private def enclosingDtoContractClass(node: Node): Option[ClassOrInterfaceDeclaration] =
+    outermostEnclosingClass(node).filter(owner => isDtoContractName(owner.getNameAsString))
+
+  private def isDtoContractClassOrNestedBean(classDeclaration: ClassOrInterfaceDeclaration): Boolean =
+    isDtoContractName(classDeclaration.getNameAsString) ||
+      outermostEnclosingClass(classDeclaration).exists(owner => isDtoContractName(owner.getNameAsString))
+
+  private def isNotNullAnnotated(fieldDeclaration: FieldDeclaration): Boolean =
+    fieldDeclaration.getAnnotations.asScala.exists(_.getNameAsString == "NotNull")
+
+  private def isContainerTypeText(typeText: String): Boolean =
+    val rawType = rawTypeName(typeText)
+    Set("List", "Set", "Collection", "Map", "Optional").exists(rawType.endsWith)
+
+  private def isBooleanTypeText(typeText: String): Boolean =
+    val rawType = rawTypeName(typeText)
+    rawType == "boolean" || rawType.endsWith("Boolean")
+
+  private def isNonContainerObjectType(fieldType: Type): Boolean =
+    !fieldType.isPrimitiveType &&
+      !fieldType.isArrayType &&
+      !isBooleanTypeText(fieldType.asString) &&
+      !isContainerTypeText(fieldType.asString)
+
+  private def hasSerializedContractAnnotation(fieldDeclaration: FieldDeclaration): Boolean =
+    hasAnnotation(fieldDeclaration, "Property") || hasAnnotation(fieldDeclaration, "QueryParam")
+
+  private def serializedNamesFromField(
+      fieldDeclaration: FieldDeclaration,
+      ownerName: String
+  ): Seq[SerializedContractName] =
+    val serializedNameOpt =
+      annotationStringValue(fieldDeclaration, "Property")
+        .map("Property" -> _)
+        .orElse(annotationStringValue(fieldDeclaration, "QueryParam").map("QueryParam" -> _))
+
+    serializedNameOpt.toSeq.flatMap { case (annotationName, serializedName) =>
+      fieldDeclaration.getVariables.asScala.toSeq.map(variable =>
+        SerializedContractName(fieldDeclaration, ownerName, variable.getNameAsString, serializedName, annotationName)
+      )
+    }
+
+  private def serializedNamesFromEnumConstant(
+      enumConstantDeclaration: EnumConstantDeclaration,
+      ownerName: String
+  ): Seq[SerializedContractName] =
+    annotationStringValue(enumConstantDeclaration, "Property").toSeq.map(serializedName =>
+      SerializedContractName(
+        enumConstantDeclaration,
+        ownerName,
+        enumConstantDeclaration.getNameAsString,
+        serializedName,
+        "Property"
+      )
+    )
+
+  private def dtoTypeNames(typeText: String): Seq[String] =
+    "[A-Z][A-Za-z0-9_]*".r
+      .findAllMatchIn(typeText)
+      .map(_.matched)
+      .filter(isRequestResponseContractName)
+      .toSeq
+
+  private def boundaryDtoTypeMatch(
+      methodDeclaration: MethodDeclaration,
+      dtoTypeName: String,
+      ownerName: String
+  ): Option[BoundaryDtoTypeMatch] =
+    val isBoBoundary = ownerName.startsWith("BO") || methodDeclaration.getNameAsString.startsWith("bo")
+    val isBoDto      = dtoTypeName.startsWith("BO")
+
+    if isBoBoundary && !isBoDto then
+      Some(
+        BoundaryDtoTypeMatch(
+          methodDeclaration,
+          dtoTypeName,
+          s"$ownerName.${methodDeclaration.getNameAsString}",
+          "use a BO-specific request/response DTO"
+        )
+      )
+    else if !isBoBoundary && isBoDto then
+      Some(
+        BoundaryDtoTypeMatch(
+          methodDeclaration,
+          dtoTypeName,
+          s"$ownerName.${methodDeclaration.getNameAsString}",
+          "use a non-BO/AJAX request/response DTO"
+        )
+      )
+    else None
+  end boundaryDtoTypeMatch
+
+  private def boundaryDtoTypeMatches(methodDeclaration: MethodDeclaration): Seq[BoundaryDtoTypeMatch] =
+    methodDeclaration
+      .findAncestor(classOf[ClassOrInterfaceDeclaration])
+      .toScala
+      .toSeq
+      .filter(owner => owner.getNameAsString.endsWith("WebService"))
+      .flatMap { owner =>
+        val ownerName       = owner.getNameAsString
+        val returnTypeNames = dtoTypeNames(methodDeclaration.getType.asString)
+        val parameterTypeNames =
+          methodDeclaration.getParameters.asScala.toSeq.flatMap(parameter => dtoTypeNames(parameter.getType.asString))
+        (returnTypeNames ++ parameterTypeNames).distinct.flatMap(boundaryDtoTypeMatch(methodDeclaration, _, ownerName))
+      }
+
+  private def isPluralLikeWord(word: String): Boolean =
+    val normalizedWord = word.toLowerCase
+    irregularPluralNames.contains(normalizedWord) ||
+    (
+      normalizedWord.endsWith("s") &&
+        !normalizedWord.endsWith("ss") &&
+        !singularSWordAllowlist.contains(normalizedWord)
+    )
+
+  private def singlePluralListMethodResource(methodName: String): Option[String] =
+    Option
+      .when(methodName.startsWith("list"))(methodName.stripPrefix("list"))
+      .filter(_.nonEmpty)
+      .flatMap { resource =>
+        val resourceWords = camelWords(resource)
+        Option.when(resourceWords.size == 1 && isPluralLikeWord(resourceWords.head))(resourceWords.head)
+      }
+
+  private def singlePluralListDtoResource(className: String): Option[String] =
+    Option
+      .when(className.startsWith("List"))(className.stripPrefix("List"))
+      .filter(_.nonEmpty)
+      .flatMap { resourceAndSuffix =>
+        listContractDtoSuffixes
+          .to(LazyList)
+          .flatMap { suffix =>
+            Option
+              .when(resourceAndSuffix.endsWith(suffix)) {
+                resourceAndSuffix.stripSuffix(suffix)
+              }
+              .filter(_.nonEmpty)
+          }
+          .headOption
+      }
+      .flatMap { resource =>
+        val resourceWords = camelWords(resource)
+        Option.when(resourceWords.size == 1 && isPluralLikeWord(resourceWords.head))(resourceWords.head)
+      }
+
+  private def pluralizedListPathResource(pathValue: String): Option[String] =
+    val segments = pathValue.split('/').toSeq.filter(_.nonEmpty)
+
+    Option
+      .when(segments.lastOption.contains("list") && segments.size >= 2) {
+        segments(segments.size - 2)
+      }
+      .filter(segment => segment.forall(ch => ch.isLower || ch.isDigit))
+      .filter(isPluralLikeWord)
+
+  private def boundaryDtoTypeFinding(context: JavaLintContext, matchResult: BoundaryDtoTypeMatch): LintFinding =
+    LintFinding(
+      file = context.displayPath,
+      line = lineOf(matchResult.lineNode),
+      rule = "bo-boundary-dto-separation",
+      message = s"${matchResult.boundaryLabel} uses '${matchResult.dtoTypeName}'; ${matchResult.expectation}"
+    )
+end DtoContractRules
