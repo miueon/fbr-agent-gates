@@ -39,7 +39,7 @@ object Commands:
     Command("java-lint", "run the absorbed JavaLint engine", None, args => JavaLintCommand.run(args))
 
   val errorProne: Command =
-    Command("error-prone", "run the absorbed Error Prone checks", Some("012"), stub("error-prone", "012"))
+    Command("error-prone", "run the absorbed Error Prone checks", None, args => ErrorProneCommand.run(args))
 
   val all: Command =
     Command("all", "run every gate and merge the findings", Some("013"), stub("all", "013"))

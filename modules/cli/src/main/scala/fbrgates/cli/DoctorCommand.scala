@@ -11,6 +11,9 @@ object DoctorCommand:
 
   private def jvmLine: String = s"jvm      ${System.getProperty("java.version")}"
 
+  private def errorProneFlagsLine: String =
+    s"error-prone flags ${ErrorProneChildLauncher.requiredFlagsDescription}"
+
   private def rulesLine(rulesDir: String, corpusHash: String): String =
     s"rules    $rulesDir (hash $corpusHash, ${RuleCorpus.activeRuleCount} active)"
 
@@ -30,6 +33,7 @@ object DoctorCommand:
                 s"engine   $path (FBR_GATES_AST_GREP override; not verified against the pinned checksum)",
                 rulesLine(rules.rulesDir.toString, rules.corpusHash),
                 jvmLine,
+                errorProneFlagsLine,
               ),
               List(warning),
             )
@@ -47,6 +51,7 @@ object DoctorCommand:
                   s"engine   ${extracted.enginePath} (sha256 ok)",
                   rulesLine(extracted.rulesDir.toString, extracted.corpusHash),
                   jvmLine,
+                  errorProneFlagsLine,
                 ),
                 Nil,
               )

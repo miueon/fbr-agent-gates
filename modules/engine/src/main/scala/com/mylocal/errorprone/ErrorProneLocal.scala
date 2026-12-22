@@ -1,9 +1,3 @@
-//> using scala 3.9.0
-//> using dep com.google.errorprone:error_prone_core:2.49.0
-//> using dep com.google.errorprone:error_prone_annotation:2.49.0
-//> using dep com.google.errorprone:error_prone_check_api:2.49.0
-//> using resourceDir error-prone-resources
-//> using option -deprecation
 package com.mylocal.errorprone
 
 import com.google.errorprone.BugPattern
@@ -15,10 +9,12 @@ import com.google.errorprone.matchers.Description
 import com.google.errorprone.scanner.ScannerSupplier
 import com.google.errorprone.util.ASTHelpers
 import com.mylocal.tooling.ExternalClasspathResolver
+import com.mylocal.tooling.LintFinding
 import com.mylocal.tooling.RepoMetadata
 import com.mylocal.tooling.RepoModule
 import com.mylocal.tooling.RuleFilter
 import com.mylocal.tooling.ScanCliOptions
+import com.mylocal.tooling.ScanReport
 import com.sun.source.tree.AssignmentTree
 import com.sun.source.tree.ClassTree
 import com.sun.source.tree.CompoundAssignmentTree
@@ -59,7 +55,6 @@ import javax.lang.model.element.PackageElement
 import javax.lang.model.element.TypeElement
 import javax.lang.model.`type`.DeclaredType
 import javax.tools.Diagnostic
-import javax.lang.model.`type`.DeclaredType
 import javax.tools.DiagnosticCollector
 import javax.tools.JavaFileObject
 import scala.collection.mutable
@@ -1151,6 +1146,12 @@ object ErrorProneLauncher:
       |This runner infers repo module metadata from Gradle files and supports one module per scan in v1.
       |""".stripMargin)
 
+enum ErrorProneResult:
+  case Help(lines: List[String])
+  case Usage(lines: List[String])
+  case Completed(report: ScanReport)
+  case Incomplete(diagnostics: List[String])
+
 object ErrorProneScan:
   private val ruleCatalog = Seq(
     ErrorProneRuleDef(
@@ -1230,34 +1231,35 @@ object ErrorProneScan:
     )
   )
 
-  def main(args: Array[String]): Unit =
+  def invoke(args: Array[String]): ErrorProneResult =
     parseOptions(args) match
       case Left(message) =>
-        printUsage(message)
-        sys.exit(1)
+        val lines = usageLines(message)
+        if message == ScanCliOptions.helpRequestedMessage then ErrorProneResult.Help(lines)
+        else ErrorProneResult.Usage(lines)
       case Right(options) =>
-        val report = scan(options)
-        report.foreach(println)
-        sys.exit(if report.exists(_.startsWith("error:")) || report.exists(!_.startsWith("No violations found")) then 1 else 0)
+        scan(options) match
+          case Left(incomplete) => ErrorProneResult.Incomplete(incomplete)
+          case Right(report)    => ErrorProneResult.Completed(report)
 
-  private def scan(options: ScanCliOptions): Seq[String] =
+  private def scan(options: ScanCliOptions): Either[List[String], ScanReport] =
     val root = Paths.get("").toAbsolutePath.normalize
     val metadata = RepoMetadata.load(root)
     val absoluteFiles = options.filePaths.map(path => toAbsolutePath(root, path))
     val missingFiles = absoluteFiles.filterNot(Files.exists(_))
     if missingFiles.nonEmpty then
-      missingFiles.map(path => s"error: File not found: ${displayPath(root, path)}")
+      Right(ScanReport(Nil, missingFiles.map(path => s"File not found: ${displayPath(root, path)}")))
     else
       resolveScanModule(metadata, absoluteFiles, options.moduleOverride) match
         case Left(error) =>
-          Seq(s"error: $error")
+          Right(ScanReport(Nil, List(error)))
         case Right(module) =>
           val selectedRules = ruleCatalog.filter(rule =>
             RuleFilter.accepts(rule.displayId, rule.aliases + rule.bugPatternName, options.normalizedRuleFilter)
           )
 
           if selectedRules.isEmpty then
-            Seq("No violations found")
+            Right(ScanReport(Nil, Nil))
           else
             runCompiler(root, metadata, module, absoluteFiles, selectedRules)
 
@@ -1267,7 +1269,21 @@ object ErrorProneScan:
     module: RepoModule,
     absoluteFiles: Seq[Path],
     selectedRules: Seq[ErrorProneRuleDef]
-  ): Seq[String] =
+  ): Either[List[String], ScanReport] =
+    ExternalClasspathResolver.resolve(metadata.transitiveExternalDependencies(module.path)) match
+      case Left(diagnostic) =>
+        Left(List(s"incomplete semantic execution for module ${module.path}: $diagnostic"))
+      case Right(externalClasspathEntries) =>
+        Right(runCompilerWithClasspath(root, metadata, module, absoluteFiles, selectedRules, externalClasspathEntries))
+
+  private def runCompilerWithClasspath(
+    root: Path,
+    metadata: RepoMetadata,
+    module: RepoModule,
+    absoluteFiles: Seq[Path],
+    selectedRules: Seq[ErrorProneRuleDef],
+    externalClasspathEntries: Seq[Path]
+  ): ScanReport =
     val scannerSupplier = ScannerSupplier.fromBugCheckerClasses(selectedRules.map(_.checkerClass)*)
     val compiler = new ErrorProneJavaCompiler(scannerSupplier)
     val diagnostics = new DiagnosticCollector[JavaFileObject]()
@@ -1275,7 +1291,6 @@ object ErrorProneScan:
     val outputDirectory = Files.createTempDirectory("error-prone-local-classes")
 
     val sourcepathEntries = metadata.transitiveSourceRoots(module.path).filter(Files.exists(_))
-    val externalClasspathEntries = ExternalClasspathResolver.resolve(metadata.transitiveExternalDependencies(module.path))
     val localOutputEntries = moduleAndDependencyOutputs(metadata, module.path)
     val classpathEntries = (externalClasspathEntries ++ localOutputEntries).filter(Files.exists(_))
 
@@ -1296,14 +1311,14 @@ object ErrorProneScan:
         List.empty[String].asJava,
         javaFiles
       )
-      val success = task.call()
+      task.call()
       val targetFileSet = absoluteFiles.map(_.normalize).toSet
-      val renderedDiagnostics = diagnostics.getDiagnostics.asScala.toSeq
+      val rendered = diagnostics.getDiagnostics.asScala.toSeq
         .filter(shouldRender(_, targetFileSet))
-        .map(renderDiagnostic(root, _, selectedRules.map(_.bugPatternName).toSet))
-
-      if renderedDiagnostics.isEmpty && success then Seq("No violations found")
-      else renderedDiagnostics
+        .map(renderDiagnostic(root, _, selectedRules))
+      val findings = rendered.collect { case Right(finding) => finding }.sortBy(finding => (finding.file, finding.line, finding.rule))
+      val errors = rendered.collect { case Left(error) => error }
+      ScanReport(findings, errors)
     finally
       fileManager.close()
       deleteRecursively(outputDirectory)
@@ -1351,18 +1366,17 @@ object ErrorProneScan:
   private def parseOptions(args: Array[String]): Either[String, ScanCliOptions] =
     Try(ScanCliOptions.parse(args)).toEither.left.map(_.getMessage)
 
-  private def printUsage(message: String): Unit =
-    println(message)
-    println()
-    println("ErrorProneScan -- module-aware local Error Prone runner")
-    println()
-    println("Usage:")
-    println("  ./tools/error-prone-scan.sc [--module <gradle-module>] [--rules <rule1,rule2>] <File.java> [<File2.java> ...]")
-    println()
-    println("Available rules:")
-    ruleCatalog.foreach { rule =>
-      println(s"  - ${rule.displayId.padTo(32, ' ')}${rule.description}")
-    }
+  private def usageLines(message: String): List[String] =
+    List(
+      message,
+      "",
+      "ErrorProneScan -- module-aware local Error Prone runner",
+      "",
+      "Usage:",
+      "  ./tools/error-prone-scan.sc [--module <gradle-module>] [--rules <rule1,rule2>] <File.java> [<File2.java> ...]",
+      "",
+      "Available rules:",
+    ) ++ ruleCatalog.map(rule => s"  - ${rule.displayId.padTo(32, ' ')}${rule.description}").toList
 
   private def shouldRender(diagnostic: Diagnostic[? <: JavaFileObject], targetFiles: Set[Path]): Boolean =
     val isTargetFile = Option(diagnostic.getSource).exists(source => targetFiles.contains(Paths.get(source.toUri).normalize))
@@ -1375,14 +1389,18 @@ object ErrorProneScan:
   private def renderDiagnostic(
     root: Path,
     diagnostic: Diagnostic[? <: JavaFileObject],
-    bugPatternNames: Set[String]
-  ): String =
+    selectedRules: Seq[ErrorProneRuleDef]
+  ): Either[String, LintFinding] =
     val sourcePath = Option(diagnostic.getSource).map(source => displayPath(root, Paths.get(source.toUri))).getOrElse("<unknown>")
-    val line = Option.when(diagnostic.getLineNumber > 0)(s":${diagnostic.getLineNumber}").getOrElse("")
+    val lineNumber = diagnostic.getLineNumber
+    val line = if lineNumber > 0 then lineNumber.toInt else 0
+    val lineSuffix = if lineNumber > 0 then s":$lineNumber" else ""
     val message = diagnostic.getMessage(Locale.ENGLISH)
-    val level = diagnostic.getKind.name.toLowerCase(Locale.ENGLISH)
-    val prefix = bugPatternNames.find(message.contains).getOrElse(level)
-    s"$sourcePath$line: $prefix: $message"
+    selectedRules.find(rule => message.contains(rule.bugPatternName)) match
+      case Some(rule) =>
+        Right(LintFinding(file = sourcePath, line = line, rule = rule.displayId, message = message, severity = "warning"))
+      case None =>
+        Left(s"$sourcePath$lineSuffix: $message")
 
   private def toAbsolutePath(root: Path, rawFilePath: String): Path =
     val path = Paths.get(rawFilePath)

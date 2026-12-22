@@ -30,6 +30,8 @@ object Cli:
       Commands.version.handler(Nil)
     case head :: _ if head.startsWith("-") =>
       usageOutcome(s"unknown option $head")
+    case head :: rest if head == ErrorProneChildLauncher.workerCommand =>
+      ErrorProneWorker.run(rest)
     case head :: rest =>
       Commands.find(head) match
         case Some(command) => command.handler(rest)

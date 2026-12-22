@@ -46,18 +46,6 @@ public class RulesTest {
   static final Set<String> EP_UNCOVERED = new TreeSet<>(List.of(
       "NO_IMPERATIVE_FOR_LOOPS", "NO_SYSTEM_OUT_IN_PRODUCTION"));
 
-  static final Map<String, String> EP_BUG_PATTERN_TO_DISPLAY = Map.ofEntries(
-      Map.entry("NO_SYSTEM_OUT_IN_PRODUCTION", "NO_SYSTEM_OUT_IN_PRODUCTION"),
-      Map.entry("NO_IMPERATIVE_FOR_LOOPS", "NO_IMPERATIVE_FOR_LOOPS"),
-      Map.entry("NO_PARAMETER_MUTATION", "no-parameter-mutation"),
-      Map.entry("NO_BOOLEAN_FLAG_STATE", "no-boolean-flag-state"),
-      Map.entry("NO_MUTABLE_ACCUMULATOR", "no-mutable-accumulator"),
-      Map.entry("NO_PRODUCTION_RECURSION", "no-production-recursion"),
-      Map.entry("NO_MISPLACED_OWNED_EXCEPTION", "no-misplaced-owned-exception"),
-      Map.entry("NO_OWNED_EXCEPTION_WITHOUT_ERRORCODE", "no-owned-exception-without-errorcode"),
-      Map.entry("NO_NOTNULL_FIELD_UNASSIGNED_BEFORE_VALIDATION", "no-notnull-field-unassigned-before-validation"),
-      Map.entry("NO_MUTATION_ONLY_LOCAL", "no-mutation-only-local"));
-
   record Proc(int exit, String stdout, String stderr) {}
 
   record Expectation(String engine, String file, String kind, String rule, TreeSet<Integer> lines) {}
@@ -226,7 +214,7 @@ public class RulesTest {
     Path stage = stageFixtureRoot(root, "java-lint", "java-lint");
     List<String> files = fixtureFiles(stage, "java-lint");
     Map<String, Map<String, TreeSet<Integer>>> actual = new TreeMap<>();
-    Path jar = javaLintJar(root, suite);
+    Path jar = packagedJar(root, suite);
     if (jar == null) return suite;
     List<String> args = new ArrayList<>(files);
     Proc proc = runJavaLint(jar, args, stage, 900);
@@ -251,31 +239,33 @@ public class RulesTest {
 
   static Suite errorProneSuite(Path root) throws Exception {
     Suite suite = new Suite("error-prone");
-    List<String> catalog = catalogIds(root.resolve("engine/scala-cli/ErrorProneLocal.scala"),
+    List<String> catalog = catalogIds(root.resolve("modules/engine/src/main/scala/com/mylocal/errorprone/ErrorProneLocal.scala"),
         Pattern.compile("displayId = \"([^\"]+)\""));
     List<Expectation> expectations = expectations("error-prone", root, suite);
     Path stage = stageFixtureRoot(root, "error-prone", "error-prone");
     stageStubs(stage);
     List<String> files = fixtureFiles(stage, "error-prone");
     Map<String, Map<String, TreeSet<Integer>>> actual = new TreeMap<>();
+    Path jar = packagedJar(root, suite);
+    if (jar == null) return suite;
     List<String> args = new ArrayList<>(List.of("--module", ":backend:fixtures"));
     args.addAll(files);
-    Proc proc = runEngine(root.resolve("engine/scala-cli/error-prone-scan.sc"), args, stage, 900);
-    Pattern finding = Pattern.compile("^tools/fixtures/error-prone/(.+):(\\d+): ([A-Z_]+): ");
+    Proc proc = runErrorProne(jar, args, stage, 900);
+    Pattern finding = Pattern.compile("^tools/fixtures/error-prone/(.+):(\\d+): (\\S+) \\(([a-z]+)\\)");
     for (String line : proc.stdout().split("\\n")) {
-      if (line.startsWith("    (see https://")) continue;
       Matcher m = finding.matcher(line);
       if (m.find()) {
-        String display = EP_BUG_PATTERN_TO_DISPLAY.get(m.group(3));
-        if (display == null) {
-          suite.fail("error-prone unmapped check " + m.group(3) + " in " + m.group(1) + ":" + m.group(2));
+        String display = m.group(3);
+        if (!catalog.contains(display)) {
+          suite.fail("error-prone unmapped check " + display + " in " + m.group(1) + ":" + m.group(2));
           continue;
         }
         actual.computeIfAbsent(m.group(1), k -> new TreeMap<>())
             .computeIfAbsent(display, k -> new TreeSet<>()).add(Integer.parseInt(m.group(2)));
-      } else if (line.startsWith("error:") || line.contains(": error: ")) {
-        suite.fail("error-prone engine error: " + line.replace(stage.toString(), "<tmp>"));
       }
+    }
+    for (String line : proc.stderr().split("\\n")) {
+      if (line.startsWith("error:")) suite.fail("error-prone engine error: " + line.replace(stage.toString(), "<tmp>"));
     }
     int cases = compareExpectations("error-prone", expectations, catalog, EP_UNCOVERED, actual, root, suite);
     if (suite.failures.isEmpty()) {
@@ -305,7 +295,7 @@ public class RulesTest {
         "ast-grep", new TreeSet<>(activeAstGrepIds(root, suite)),
         "java-lint", new TreeSet<>(catalogIds(root.resolve("modules/engine/src/main/scala/com/mylocal/linter/JavaLint.scala"),
             Pattern.compile("(?m)^\\s+id = \"([^\"]+)\""))),
-        "error-prone", new TreeSet<>(catalogIds(root.resolve("engine/scala-cli/ErrorProneLocal.scala"),
+        "error-prone", new TreeSet<>(catalogIds(root.resolve("modules/engine/src/main/scala/com/mylocal/errorprone/ErrorProneLocal.scala"),
             Pattern.compile("displayId = \"([^\"]+)\""))));
     Map<String, Map<String, Integer>> liveCounts = new TreeMap<>();
     Map<String, Set<String>> retiredByEngine = new TreeMap<>();
@@ -536,9 +526,10 @@ public class RulesTest {
     return new Proc(process.exitValue(), Files.readString(out), Files.readString(err));
   }
 
-  // java-lint is absorbed into the Kyo CLI (issue 011): the suite runs the packaged
-  // jar's java-lint subcommand so it exercises the same entrypoint a user would.
-  static Path javaLintJar(Path root, Suite suite) throws IOException {
+  // java-lint (issue 011) and error-prone (issue 012) are absorbed into the Kyo CLI:
+  // the suites run the packaged jar's subcommands so they exercise the same
+  // entrypoint a user would.
+  static Path packagedJar(Path root, Suite suite) throws IOException {
     Path target = root.resolve("modules/cli/target");
     Path jar = null;
     if (Files.isDirectory(target)) {
@@ -553,7 +544,7 @@ public class RulesTest {
       }
     }
     if (jar == null) {
-      suite.fail("java-lint suite needs the packaged CLI jar; run `just package` first");
+      suite.fail(suite.name + " suite needs the packaged CLI jar; run `just package` first");
       return null;
     }
     long jarTime = Files.getLastModifiedTime(jar).toMillis();
@@ -566,7 +557,7 @@ public class RulesTest {
       if (!Files.exists(inputRoot)) continue;
       if (Files.isRegularFile(inputRoot)) {
         if (Files.getLastModifiedTime(inputRoot).toMillis() > jarTime) {
-          suite.fail("java-lint suite jar is older than " + root.relativize(inputRoot) + "; run `just package` first");
+          suite.fail(suite.name + " suite jar is older than " + root.relativize(inputRoot) + "; run `just package` first");
           return null;
         }
         continue;
@@ -574,7 +565,7 @@ public class RulesTest {
       try (Stream<Path> stream = Files.walk(inputRoot)) {
         for (Path input : stream.filter(Files::isRegularFile).toList()) {
           if (Files.getLastModifiedTime(input).toMillis() > jarTime) {
-            suite.fail("java-lint suite jar is older than " + root.relativize(input) + "; run `just package` first");
+            suite.fail(suite.name + " suite jar is older than " + root.relativize(input) + "; run `just package` first");
             return null;
           }
         }
@@ -589,16 +580,10 @@ public class RulesTest {
     return run(command, cwd, timeoutSeconds);
   }
 
-  static Proc runEngine(Path script, List<String> args, Path cwd, long timeoutSeconds) throws Exception {
-    List<String> direct = new ArrayList<>(List.of(script.toString()));
-    direct.addAll(args);
-    try {
-      return run(direct, cwd, timeoutSeconds);
-    } catch (IOException e) {
-      List<String> viaScalaCli = new ArrayList<>(List.of("scala-cli", "run", script.toString(), "--"));
-      viaScalaCli.addAll(args);
-      return run(viaScalaCli, cwd, timeoutSeconds);
-    }
+  static Proc runErrorProne(Path jar, List<String> args, Path cwd, long timeoutSeconds) throws Exception {
+    List<String> command = new ArrayList<>(List.of("java", "-jar", jar.toString(), "error-prone"));
+    command.addAll(args);
+    return run(command, cwd, timeoutSeconds);
   }
 
   static String sanitize(String text, Path stage) {

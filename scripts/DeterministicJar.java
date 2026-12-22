@@ -24,6 +24,9 @@ public final class DeterministicJar {
 
     private static final Map<String, Integer> SKIPPED_MODULE_INFO = new TreeMap<>();
     private static final Map<String, Integer> RELOCATED_LICENSE_NOTICE = new TreeMap<>();
+    private static final List<String> DUPLICATE_ANNOTATION_CLASS_CENSUS = new ArrayList<>();
+    private static final List<String> DUPLICATE_MAVEN_CENSUS = new ArrayList<>();
+    private static final String PURE_KIND_ENTRY = "org/checkerframework/dataflow/qual/Pure$Kind.class";
 
     private record InputEntry(String name, byte[] bytes, String origin) {}
 
@@ -102,6 +105,8 @@ public final class DeterministicJar {
         System.out.println("DeterministicJar: wrote " + out + " (" + sorted.size() + " entries)");
         printCounts("skipped module-info descriptors", SKIPPED_MODULE_INFO);
         printCounts("relocated license/notice entries", RELOCATED_LICENSE_NOTICE);
+        printCensus("duplicate annotation class entries resolved (smallest artifact wins)", DUPLICATE_ANNOTATION_CLASS_CENSUS);
+        printCensus("duplicate maven metadata entries resolved (smallest artifact wins)", DUPLICATE_MAVEN_CENSUS);
     }
 
     private static void writeEntry(ZipOutputStream zip, String name, byte[] bytes) throws IOException {
@@ -139,7 +144,14 @@ public final class DeterministicJar {
         InputEntry previous = entries.get(name);
         if (previous != null) {
             if (name.endsWith(".class")) {
+                if (resolveDuplicateClass(entries, name, previous, bytes, origin)) {
+                    return;
+                }
                 throw new IllegalArgumentException("duplicate class entry " + name + " from " + previous.origin() + " and " + origin);
+            }
+            if (name.startsWith("META-INF/maven/")) {
+                resolveDuplicateMaven(entries, name, previous, bytes, origin);
+                return;
             }
             if (!java.util.Arrays.equals(previous.bytes(), bytes)) {
                 if (isLicenseOrNoticeEntry(name)) {
@@ -151,6 +163,104 @@ public final class DeterministicJar {
             return;
         }
         entries.put(name, new InputEntry(name, bytes, origin));
+    }
+
+    private static boolean resolveDuplicateClass(Map<String, InputEntry> entries, String name, InputEntry previous, byte[] bytes, String origin) {
+        Integer previousFlags = classAccessFlags(previous.bytes());
+        Integer incomingFlags = classAccessFlags(bytes);
+        if (previousFlags == null || incomingFlags == null) {
+            return false;
+        }
+        boolean bothAnnotations = (previousFlags & 0x2000) != 0 && (incomingFlags & 0x2000) != 0;
+        boolean exactPureKind = name.equals(PURE_KIND_ENTRY) && (previousFlags & 0x4000) != 0 && (incomingFlags & 0x4000) != 0;
+        if (!bothAnnotations && !exactPureKind) {
+            return false;
+        }
+        String previousArtifact = artifactName(previous.origin());
+        String incomingArtifact = artifactName(origin);
+        String winner;
+        String loser;
+        if (incomingArtifact.compareTo(previousArtifact) < 0) {
+            entries.put(name, new InputEntry(name, bytes, origin));
+            winner = incomingArtifact;
+            loser = previousArtifact;
+        } else {
+            winner = previousArtifact;
+            loser = incomingArtifact;
+        }
+        DUPLICATE_ANNOTATION_CLASS_CENSUS.add("entry=" + name + " winner=" + winner + " loser=" + loser + " flags=" + hexFlags(previousFlags) + "/" + hexFlags(incomingFlags));
+        return true;
+    }
+
+    private static void resolveDuplicateMaven(Map<String, InputEntry> entries, String name, InputEntry previous, byte[] bytes, String origin) {
+        String previousArtifact = artifactName(previous.origin());
+        String incomingArtifact = artifactName(origin);
+        String winner;
+        String loser;
+        if (incomingArtifact.compareTo(previousArtifact) < 0) {
+            entries.put(name, new InputEntry(name, bytes, origin));
+            winner = incomingArtifact;
+            loser = previousArtifact;
+        } else {
+            winner = previousArtifact;
+            loser = incomingArtifact;
+        }
+        DUPLICATE_MAVEN_CENSUS.add("entry=" + name + " winner=" + winner + " loser=" + loser);
+    }
+
+    private static String hexFlags(int flags) {
+        return String.format("0x%04x", flags);
+    }
+
+    private static Integer classAccessFlags(byte[] bytes) {
+        try {
+            if (bytes.length < 10) {
+                return null;
+            }
+            if ((bytes[0] & 0xff) != 0xca || (bytes[1] & 0xff) != 0xfe || (bytes[2] & 0xff) != 0xba || (bytes[3] & 0xff) != 0xbe) {
+                return null;
+            }
+            int constantPoolCount = ((bytes[8] & 0xff) << 8) | (bytes[9] & 0xff);
+            int index = 10;
+            int slot = 1;
+            while (slot < constantPoolCount) {
+                if (index >= bytes.length) {
+                    return null;
+                }
+                int tag = bytes[index] & 0xff;
+                index++;
+                switch (tag) {
+                    case 1 -> {
+                        if (index + 2 > bytes.length) return null;
+                        int length = ((bytes[index] & 0xff) << 8) | (bytes[index + 1] & 0xff);
+                        index += 2 + length;
+                    }
+                    case 4, 5 -> { index += 8; slot++; }
+                    case 3, 6, 9, 10, 11, 12, 17, 18 -> index += 4;
+                    case 7, 8, 16, 19, 20 -> index += 2;
+                    case 15 -> index += 3;
+                    default -> { return null; }
+                }
+                if (index > bytes.length) {
+                    return null;
+                }
+                slot++;
+            }
+            if (index + 2 > bytes.length) {
+                return null;
+            }
+            return ((bytes[index] & 0xff) << 8) | (bytes[index + 1] & 0xff);
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    private static void printCensus(String label, List<String> census) {
+        if (census.isEmpty()) return;
+        System.out.println("DeterministicJar: " + label + " total=" + census.size());
+        for (String line : census) {
+            System.out.println("DeterministicJar: " + line);
+        }
     }
 
     private static boolean isLicenseOrNoticeEntry(String name) {

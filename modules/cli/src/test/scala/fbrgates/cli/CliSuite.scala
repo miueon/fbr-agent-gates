@@ -35,7 +35,6 @@ class CliSuite extends munit.FunSuite:
 
   test("unimplemented subcommands exit 3 naming their owning issue"):
     val expectations = List(
-      ("error-prone", "012"),
       ("all", "013"),
       ("rules", "013"),
     )
