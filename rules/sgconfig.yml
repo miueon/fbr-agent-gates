@@ -56,11 +56,6 @@ rules:
     severity: warning
   no-early-return-control-flow:
     severity: warning
-  no-adjacent-stream-map:
-    severity: hint
-  no-adjacent-stream-filter:
-    severity: hint
-
   # Shape constraint rules - these will show as warnings
   shape-enum-constant-list-format:
     severity: warning
@@ -77,10 +72,6 @@ rules:
   shape-converter-must-be-under-service-package:
     severity: warning
   shape-exception-must-be-under-exception-package:
-    severity: warning
-  shape-service-forbid-thin-service-relay:
-    severity: warning
-  shape-service-forbid-trivial-converter-wrapper:
     severity: warning
   shape-forbid-kakfa-package-typo:
     severity: warning

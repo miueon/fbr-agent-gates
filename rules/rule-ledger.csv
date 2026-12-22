@@ -1,0 +1,117 @@
+rule_id,engine,severity,status,owner_issue,notes
+NO_COLLECTORS_TO_LIST,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+NO_IMPERATIVE_FOR_LOOPS,error-prone,warning,live,issue:006,imported word-for-word from fbr-project pinned revision; engine passes every check as -Xep:<name>:WARN
+NO_PUBLIC_OR_DOMAIN_NULL_RETURN,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+NO_SYSTEM_OUT,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+NO_SYSTEM_OUT_IN_PRODUCTION,error-prone,warning,live,issue:006,imported word-for-word from fbr-project pinned revision; engine passes every check as -Xep:<name>:WARN
+advisory-closed-set-string-state,java-lint,warning,live,issue:005,imported word-for-word from fbr-project pinned revision
+bo-boundary-dto-separation,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+cache-loader-no-null,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+container-type-postfix-naming,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+db-primary-key-no-not-null,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+deterministic-schema-style,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+dto-api-field-no-raw-array,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+dto-enum-value-requires-property,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+dto-field-requires-property-or-queryparam,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+dto-forbid-cross-dto-nested-type,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+dto-no-duplicate-property-name,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+dto-no-inline-default-for-optional-object,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+dto-request-response-public-fields-only,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+duplicate-nested-type-across-files,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+logger-field-shape,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+managed-owner-no-static-method,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+no-adjacent-stream-filter,ast-grep,hint,retired,issue:008,"retired ast-grep duplicate; live owner java-lint; classification on pinned 11,338-file list: 2 ast-grep sites all legacy-only, 0 matched, 0 retained-only; ast-grep active rules after retirement: 41"
+no-adjacent-stream-filter,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+no-adjacent-stream-map,ast-grep,hint,retired,issue:008,"retired ast-grep duplicate; live owner java-lint; classification on pinned 11,338-file list: 18 ast-grep sites all legacy-only, 0 matched, 0 retained-only; ast-grep active rules after retirement: 41"
+no-adjacent-stream-map,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+no-annotation-contract-violating-assignment,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+no-annotation-owned-validation,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+no-boolean-flag-state,ast-grep,error,live,issue:004,imported word-for-word from fbr-project pinned revision
+no-boolean-flag-state,error-prone,warning,live,issue:006,imported word-for-word from fbr-project pinned revision; engine passes every check as -Xep:<name>:WARN
+no-do-while-loop,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
+no-dto-plural-list-operation-drift,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+no-dto-record-contract,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+no-early-return-control-flow,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
+no-early-return-in-stream-lambda,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
+no-enumconverter-nullable-for-notnull,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+no-fully-qualified-names-in-code,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+no-increment-decrement,ast-grep,error,live,issue:004,imported word-for-word from fbr-project pinned revision
+no-instinct-fallback-exception,ast-grep,error,live,issue:004,imported word-for-word from fbr-project pinned revision
+no-method-level-request-default,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+no-misplaced-owned-exception,error-prone,warning,live,issue:006,imported word-for-word from fbr-project pinned revision; engine passes every check as -Xep:<name>:WARN
+no-multi-stage-stream-map-filter,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+no-mutable-accumulator,ast-grep,error,live,issue:004,imported word-for-word from fbr-project pinned revision
+no-mutable-accumulator,error-prone,warning,live,issue:006,imported word-for-word from fbr-project pinned revision; engine passes every check as -Xep:<name>:WARN
+no-mutation-only-local,error-prone,warning,live,issue:006,imported word-for-word from fbr-project pinned revision; engine passes every check as -Xep:<name>:WARN
+no-narrative-class-javadoc,java-lint,warning,live,issue:005,imported word-for-word from fbr-project pinned revision
+no-notnull-field-unassigned-before-validation,error-prone,warning,live,issue:006,imported word-for-word from fbr-project pinned revision; engine passes every check as -Xep:<name>:WARN
+no-owned-exception-without-errorcode,error-prone,warning,live,issue:006,imported word-for-word from fbr-project pinned revision; engine passes every check as -Xep:<name>:WARN
+no-parameter-mutation,error-prone,warning,live,issue:006,imported word-for-word from fbr-project pinned revision; engine passes every check as -Xep:<name>:WARN
+no-path-param-blank-guard,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+no-production-recursion,error-prone,warning,live,issue:006,imported word-for-word from fbr-project pinned revision; engine passes every check as -Xep:<name>:WARN
+no-raw-jdk-concurrency,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+no-redundant-enumconverter-null-check,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+no-redundant-nullability-on-proven-notnull,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+no-single-doc-write-in-loop,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+no-single-letter-semantic-local,ast-grep,hint,live,issue:004,imported word-for-word from fbr-project pinned revision
+no-traditional-for-loop,ast-grep,error,live,issue:004,imported word-for-word from fbr-project pinned revision
+no-while-loop,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
+orphan-private-helper,java-lint,warning,live,issue:005,imported word-for-word from fbr-project pinned revision
+prefer-collectionutil-null-empty-check,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+prefer-collectionutil-safe-list,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+prefer-coreng-collection-constructors,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+prefer-enumconverter-nullable-same-name,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+prefer-nullutils-null-lift,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+prefer-same-name-enum-conversion,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+prefer-strings-format,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+private-helper-locality,java-lint,warning,live,issue:005,imported word-for-word from fbr-project pinned revision
+service-capability-cohesion,java-lint,warning,live,issue:005,imported word-for-word from fbr-project pinned revision
+service-owner-naming-grammar,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+shape-builder-must-be-under-service-builder,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
+shape-client-must-be-under-client-package,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
+shape-column-projection-class-name-must-end-with-view,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
+shape-column-projection-must-be-in-domain-view,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
+shape-controller-outside-controller-package,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
+shape-converter-must-be-under-service-package,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
+shape-enum-constant-list-format,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
+shape-exception-must-be-under-exception-package,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
+shape-forbid-computation-in-persisted-document,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
+shape-forbid-kakfa-package-typo,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
+shape-kafka-handler-outside-kafka-package,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
+shape-kafka-impl-forbid-message-contract-definitions,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
+shape-mongo-collection-outside-domain-collection-package,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
+shape-mysql-table-outside-domain-folder,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
+shape-mysql-table-under-domain-subpackage,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
+shape-property-annotation-forbidden-in-domain,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
+shape-service-forbid-thin-service-relay,ast-grep,warning,retired,issue:008,"retired ast-grep duplicate; live owner java-lint; classification on pinned 11,338-file list: 0 ast-grep sites (dead rule), 0 matched, 1 retained-only java-lint site; ast-grep active rules after retirement: 41"
+shape-service-forbid-thin-service-relay,java-lint,warning,live,issue:005,imported word-for-word from fbr-project pinned revision
+shape-service-forbid-trivial-converter-wrapper,ast-grep,warning,retired,issue:008,"retired ast-grep duplicate; live owner java-lint; classification on pinned 11,338-file list: 3 ast-grep sites all legacy-only, 0 matched, 0 retained-only; ast-grep active rules after retirement: 41"
+shape-service-forbid-trivial-converter-wrapper,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+shape-service-interface-forbid-controller,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
+shape-service-interface-forbid-controller-import,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
+shape-service-interface-forbid-domain-entity-annotations,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
+shape-service-interface-forbid-inject,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
+shape-service-interface-forbid-kafka-handler,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
+shape-service-interface-forbid-kafka-handler-import,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
+shape-service-interface-forbid-storage-imports,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
+shape-service-interface-kafka-contracts-forbid-methods,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
+shape-web-package-forbid-database-import,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
+shape-web-package-forbid-storage-imports,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
+shape-webservice-must-be-under-api-package,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
+shape-webserviceimpl-forbid-contract-annotation-imports,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
+shape-webserviceimpl-forbid-db-imports,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
+shape-webserviceimpl-forbid-inject-storage-types,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
+shape-webserviceimpl-forbid-storage-imports,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
+single-doc-write-in-loop-candidate,java-lint,warning,live,issue:005,imported word-for-word from fbr-project pinned revision
+sql-no-single-quote-sql,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+sql-no-wildcard-select,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+sql-prefer-dbstringutil-placeholder-text,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+sql-prefer-dbstringutil-table-name,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+sql-prefer-repository-partial-update,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+top-level-type-two-consumers,java-lint,warning,live,issue:005,imported word-for-word from fbr-project pinned revision
+transaction-commit-required,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+webservice-exactly-one-http-method,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+webservice-method-requires-path,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+webservice-path-param-match,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+webservice-query-param-bean-shape,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+webservice-single-request-bean,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision

@@ -19,6 +19,7 @@ import java.util.stream.Stream;
 //   ast-grep    rules/test declarations + snapshots, completeness over rules/sg_rules
 //   java-lint   engine/fixtures/java-lint batch against rules-test-expectations.csv
 //   error-prone engine/fixtures/error-prone batch against the same expectations file
+//   rule-ledger every corpus id live exactly once per engine; retired rows have no corpus
 // The two engine suites run in a synthetic Gradle root staged under a temp dir:
 // settings.gradle.kts + build.gradle.kts satisfy RepoMetadata, fixtures are copied
 // to tools/fixtures/<engine>/ (the upstream layout the engines special-case),
@@ -28,15 +29,17 @@ public class RulesTest {
 
   // Rules that cannot fire on any input with the pinned ast-grep 0.45.3: their
   // has/inside clauses cross more than one tree level without stopBy: end, which
-  // the default neighbor search never reaches. All five recorded zero findings
-  // in the 004 census. The suite asserts this dead state explicitly per rule;
-  // if a rule starts firing, the harness fails and the rule must be reclassified.
+  // the default neighbor search never reaches. All recorded zero findings in the
+  // 004 census. The suite asserts this dead state explicitly per rule; if a rule
+  // starts firing, the harness fails and the rule must be reclassified.
+  // shape-service-forbid-thin-service-relay left this set in issue 008: its rule
+  // file was retired (the ledger records java-lint as the live owner), so it is
+  // neither active nor dead-classified anymore.
   static final Set<String> DEAD_AST_GREP_RULES = new TreeSet<>(List.of(
       "no-boolean-flag-state",
       "shape-column-projection-class-name-must-end-with-view",
       "shape-column-projection-must-be-in-domain-view",
-      "shape-property-annotation-forbidden-in-domain",
-      "shape-service-forbid-thin-service-relay"));
+      "shape-property-annotation-forbidden-in-domain"));
 
   // Catalog ids with no positive fixture anywhere (no upstream fixture exists).
   static final Set<String> JL_UNCOVERED = new TreeSet<>(List.of("NO_SYSTEM_OUT"));
@@ -92,6 +95,7 @@ public class RulesTest {
       suites.add(astGrepSuite(root));
       suites.add(javaLintSuite(root));
       suites.add(errorProneSuite(root));
+      suites.add(ledgerSuite(root));
     } finally {
       deleteRecursively(scratchDir);
     }
@@ -277,6 +281,90 @@ public class RulesTest {
     }
     return suite;
   }
+  // Ledger completeness (issue 008): every id in every corpus appears exactly once as
+  // live in its engine, retired rows have no corpus entry, and ledger rows are
+  // well-formed. Uniqueness is per engine: an id may be live in two engines (e.g.
+  // no-boolean-flag-state in ast-grep and error-prone); the ledger decides ownership
+  // per (id, engine), which is what the four issue-008 retirements changed.
+  static Suite ledgerSuite(Path root) throws Exception {
+    Suite suite = new Suite("rule-ledger");
+    Path ledger = root.resolve("rules/rule-ledger.csv");
+    if (!Files.isRegularFile(ledger)) {
+      suite.fail("rules/rule-ledger.csv is missing");
+      return suite;
+    }
+    List<String> lines = Files.readString(ledger).lines().toList();
+    if (lines.isEmpty() || !lines.get(0).equals("rule_id,engine,severity,status,owner_issue,notes")) {
+      suite.fail("rule-ledger: header mismatch in rules/rule-ledger.csv");
+      return suite;
+    }
+    Map<String, Set<String>> corpusByEngine = Map.of(
+        "ast-grep", new TreeSet<>(activeAstGrepIds(root, suite)),
+        "java-lint", new TreeSet<>(catalogIds(root.resolve("engine/scala-cli/JavaLint.scala"),
+            Pattern.compile("(?m)^\\s+id = \"([^\"]+)\""))),
+        "error-prone", new TreeSet<>(catalogIds(root.resolve("engine/scala-cli/ErrorProneLocal.scala"),
+            Pattern.compile("displayId = \"([^\"]+)\""))));
+    Map<String, Map<String, Integer>> liveCounts = new TreeMap<>();
+    Map<String, Set<String>> retiredByEngine = new TreeMap<>();
+    int liveRows = 0;
+    int retiredRows = 0;
+    for (int i = 1; i < lines.size(); i++) {
+      String line = lines.get(i);
+      if (line.isBlank()) continue;
+      String[] f = line.split(",", 6);
+      if (f.length != 6) {
+        suite.fail("rule-ledger: malformed row " + (i + 1) + " in rules/rule-ledger.csv");
+        continue;
+      }
+      String id = f[0];
+      String engine = f[1];
+      String status = f[3];
+      if (!corpusByEngine.containsKey(engine)) {
+        suite.fail("rule-ledger: row " + (i + 1) + " names unknown engine " + engine);
+        continue;
+      }
+      if (!status.equals("live") && !status.equals("retired")) {
+        suite.fail("rule-ledger: rule " + id + " has unknown status " + status);
+        continue;
+      }
+      if (!f[4].matches("issue:\\d+")) {
+        suite.fail("rule-ledger: rule " + id + " has owner_issue " + f[4] + ", expected issue:NNN");
+      }
+      if (status.equals("live")) {
+        liveRows++;
+        liveCounts.computeIfAbsent(engine, k -> new TreeMap<>()).merge(id, 1, Integer::sum);
+      } else {
+        retiredRows++;
+        retiredByEngine.computeIfAbsent(engine, k -> new TreeSet<>()).add(id);
+      }
+    }
+    for (Map.Entry<String, Set<String>> corpus : corpusByEngine.entrySet()) {
+      String engine = corpus.getKey();
+      Map<String, Integer> liveIds = liveCounts.getOrDefault(engine, Map.of());
+      for (String id : corpus.getValue()) {
+        int n = liveIds.getOrDefault(id, 0);
+        if (n == 0) suite.fail("rule-ledger: " + engine + " rule " + id + " is missing from the ledger or not live");
+        else if (n > 1) suite.fail("rule-ledger: " + engine + " rule " + id + " appears " + n + " times as live");
+      }
+      for (String id : liveIds.keySet()) {
+        if (!corpus.getValue().contains(id)) {
+          suite.fail("rule-ledger: live ledger row names " + engine + " rule " + id + " absent from the corpus");
+        }
+      }
+      for (String id : retiredByEngine.getOrDefault(engine, Set.of())) {
+        if (corpus.getValue().contains(id)) {
+          suite.fail("rule-ledger: retired " + engine + " rule " + id + " still has a corpus entry");
+        }
+      }
+    }
+    if (suite.failures.isEmpty()) {
+      suite.okLine = "rule-ledger: " + (liveRows + retiredRows) + " rows, " + liveRows + " live, " + retiredRows
+          + " retired, ok (ast-grep " + corpusByEngine.get("ast-grep").size() + " live, java-lint "
+          + corpusByEngine.get("java-lint").size() + ", error-prone " + corpusByEngine.get("error-prone").size() + ")";
+    }
+    return suite;
+  }
+
   static List<String> catalogIds(Path source, Pattern pattern) throws IOException {
     List<String> ids = new ArrayList<>();
     Matcher m = pattern.matcher(Files.readString(source));
