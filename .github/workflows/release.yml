@@ -56,6 +56,9 @@ jobs:
           mkdir -p "$HOME/.local/share/coursier/bin"
           install -m 0755 coursier "$HOME/.local/share/coursier/bin/cs"
 
+      - name: Repository self-lint (just lint)
+        run: just lint
+
       - name: Fetch pinned ast-grep LICENSE into gitignored native/
         run: |
           mkdir -p native/linux-x64-gnu

@@ -23,3 +23,12 @@ package:
 
 release-assets:
     node scripts/root-bleep.mjs release-assets
+
+# Non-mutating strict self-lint (any diagnostic or tool failure exits nonzero).
+# Usage: just lint [full] | just lint changed --base <ref> | just lint <path>...
+lint *args="full":
+    node scripts/lint.mjs lint {{args}}
+
+# Mutating: format owned Scala sources only (scalafmt write). No rewrites.
+fmt:
+    node scripts/lint.mjs fmt

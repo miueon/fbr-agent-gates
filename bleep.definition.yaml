@@ -9,7 +9,7 @@ templates:
     platform: {name: jvm}
     scala:
       version: 3.9.0
-      options: '-Wunused:all -experimental'
+      options: '-Wunused:all -experimental -Xsemanticdb'
 projects:
   engine:
     folder: modules/engine
@@ -36,3 +36,11 @@ projects:
     dependsOn: [cli]
     sources: [src/test/scala]
     dependencies: [org.scalameta::munit:1.0.2]
+  lint-rules:
+    folder: lint/scalafix-rules
+    platform: {name: jvm}
+    scala:
+      version: 2.13.18
+      options: '-deprecation -feature -unchecked -Wconf:cat=deprecation:silent'
+    sources: [src/main/scala]
+    dependencies: [ch.epfl.scala::scalafix-core:0.14.7]
