@@ -11,3 +11,12 @@ roadmap:
 
 rules-test:
     java scripts/rules-test.java
+
+compile:
+    node scripts/root-bleep.mjs compile engine rules cli
+
+test-suite project suite:
+    node scripts/root-bleep.mjs test {{project}} --only {{suite}}
+
+package:
+    node scripts/root-bleep.mjs package

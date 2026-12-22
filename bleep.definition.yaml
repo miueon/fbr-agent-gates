@@ -1,0 +1,35 @@
+$schema: https://raw.githubusercontent.com/oyvindberg/bleep/master/schema.json
+$version: 1.0.0-RC2
+jvm: {name: system}
+resolvers:
+  - type: maven
+    uri: https://repo1.maven.org/maven2
+templates:
+  template-jvm:
+    platform: {name: jvm}
+    scala:
+      version: 3.9.0
+      options: '-Wunused:all -experimental'
+projects:
+  engine:
+    folder: modules/engine
+    extends: template-jvm
+    sources: [src/main/scala]
+  rules:
+    folder: modules/rules
+    extends: template-jvm
+    sources: [src/main/scala]
+  cli:
+    folder: modules/cli
+    extends: template-jvm
+    sources: [src/main/scala]
+    dependsOn: [engine, rules]
+    platform: {mainClass: fbrgates.cli.Main}
+    dependencies: [io.getkyo::kyo-core:1.0.0-RC7]
+  cli-test:
+    folder: modules/cli
+    isTestProject: true
+    extends: template-jvm
+    dependsOn: [cli]
+    sources: [src/test/scala]
+    dependencies: [org.scalameta::munit:1.0.2]
