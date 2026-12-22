@@ -1,0 +1,12 @@
+/AGENTS.md
+.bleep/
+.bsp/
+build/
+out/
+target/
+.gradle/
+.scala-build/
+.dist/
+node_modules/
+native/
+*.jar
