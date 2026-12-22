@@ -85,6 +85,7 @@ object DoctorCommand:
                       gateLine,
                       s"platform $platform",
                       s"engine   ${extracted.enginePath} (ast-grep ${GateVersion.astGrepVersion}; sha256 ok)",
+                      s"native   ${extracted.nativeSource}",
                       rulesLine(extracted.rulesDir.toString, extracted.corpusHash),
                       jvmLine,
                       errorProneFlagsLine,

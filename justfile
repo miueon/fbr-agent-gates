@@ -20,3 +20,6 @@ test-suite project suite:
 
 package:
     node scripts/root-bleep.mjs package
+
+release-assets:
+    node scripts/root-bleep.mjs release-assets

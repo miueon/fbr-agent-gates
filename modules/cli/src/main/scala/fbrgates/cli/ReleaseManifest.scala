@@ -2,6 +2,7 @@ package fbrgates.cli
 
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
+import kyo.Maybe
 
 final case class ReleaseManifest(
     gateVersion: String,
@@ -36,3 +37,49 @@ object ReleaseManifest:
       .digest(bytes)
       .map(byte => f"${byte & 0xff}%02x")
       .mkString
+
+  def render(manifest: ReleaseManifest): String =
+    canonicalSerialization(manifest) + "\ndigest=" + digest(manifest) + "\n"
+
+  enum ParsedManifest derives CanEqual:
+    case Parsed(manifest: ReleaseManifest, digest: String)
+    case Malformed(reason: String)
+
+  def parse(text: String): ParsedManifest =
+    val lines = text.split("\n").toList.filter(_.nonEmpty)
+    lines.lastOption match
+      case Some(digestLine) if digestLine.startsWith("digest=") =>
+        val recordedDigest = digestLine.stripPrefix("digest=").trim
+        parseCanonicalLines(lines.dropRight(1)) match
+          case Maybe.Present(manifest) => ParsedManifest.Parsed(manifest, recordedDigest)
+          case Maybe.Absent => ParsedManifest.Malformed("release manifest fields are incomplete or unknown")
+      case _ => ParsedManifest.Malformed("release manifest has no trailing digest line")
+
+  private def parseCanonicalLines(lines: List[String]): Maybe[ReleaseManifest] =
+    var gateVersion = ""
+    var mainJarSha256 = ""
+    var corpusHash = ""
+    var nativeByPlatform = Map.empty[String, String]
+    var engineHashes = Map.empty[String, String]
+    var malformed = false
+    lines.foreach { line =>
+      val separator = line.indexOf('=')
+      if separator <= 0 then malformed = true
+      else
+        val key = line.substring(0, separator)
+        val value = line.substring(separator + 1)
+        if key == "gateVersion" then gateVersion = value
+        else if key == "mainJarSha256" then mainJarSha256 = value
+        else if key == "corpusHash" then corpusHash = value
+        else if key.startsWith("native:") then nativeByPlatform = nativeByPlatform.updated(key.stripPrefix("native:"), value)
+        else if key.startsWith("engine:") then engineHashes = engineHashes.updated(key.stripPrefix("engine:"), value)
+        else malformed = true
+    }
+    if malformed || gateVersion.isEmpty || mainJarSha256.isEmpty || corpusHash.isEmpty then Maybe.Absent
+    else
+      Maybe.Present(
+        ReleaseManifest(gateVersion, mainJarSha256, nativeByPlatform, corpusHash, engineHashes),
+      )
+
+  def verifyDigest(manifest: ReleaseManifest, recordedDigest: String): Boolean =
+    digest(manifest) == recordedDigest

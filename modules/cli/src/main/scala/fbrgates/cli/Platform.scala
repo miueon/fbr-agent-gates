@@ -6,7 +6,8 @@ import scala.util.Try
 
 object Platform:
 
-  val supportedMatrix: List[String] = List("linux-x64-gnu")
+  val supportedMatrix: List[String] =
+    List("linux-x64-gnu", "linux-arm64-gnu", "darwin-x64", "darwin-arm64", "windows-x64")
 
   def osToken(osName: String): String =
     val normalized = osName.trim.toLowerCase

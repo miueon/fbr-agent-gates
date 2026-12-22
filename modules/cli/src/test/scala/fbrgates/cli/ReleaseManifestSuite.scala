@@ -31,3 +31,31 @@ class ReleaseManifestSuite extends munit.FunSuite:
     assert(ReleaseManifest.digest(changedCorpus) != ReleaseManifest.digest(fixture))
     assert(ReleaseManifest.digest(changedNative) != ReleaseManifest.digest(fixture))
     assert(ReleaseManifest.digest(changedEngine) != ReleaseManifest.digest(fixture))
+
+  test("rendered manifest round-trips through parse and digest verification"):
+    val rendered = ReleaseManifest.render(fixture)
+    ReleaseManifest.parse(rendered) match
+      case ReleaseManifest.ParsedManifest.Parsed(parsed, recordedDigest) =>
+        assertEquals(parsed, fixture)
+        assertEquals(recordedDigest, ReleaseManifest.digest(fixture))
+        assert(ReleaseManifest.verifyDigest(parsed, recordedDigest))
+      case ReleaseManifest.ParsedManifest.Malformed(reason) =>
+        fail(s"rendered manifest must parse: $reason")
+
+  test("tampered manifest fields fail digest verification after parsing"):
+    val rendered = ReleaseManifest.render(fixture)
+    val tampered = rendered.replace("corpusHash=" + "2" * 64, "corpusHash=" + "9" * 64)
+    ReleaseManifest.parse(tampered) match
+      case ReleaseManifest.ParsedManifest.Parsed(parsed, recordedDigest) =>
+        assert(!ReleaseManifest.verifyDigest(parsed, recordedDigest))
+      case ReleaseManifest.ParsedManifest.Malformed(reason) =>
+        fail(s"tampered values still parse: $reason")
+
+  test("manifest without a digest line or with unknown fields is malformed"):
+    ReleaseManifest.parse(ReleaseManifest.canonicalSerialization(fixture)) match
+      case ReleaseManifest.ParsedManifest.Malformed(_) => ()
+      case other => fail(s"expected Malformed without digest line, got $other")
+    val unknown = ReleaseManifest.render(fixture).replace("digest=", "bogus=last\ndigest=")
+    ReleaseManifest.parse(unknown) match
+      case ReleaseManifest.ParsedManifest.Malformed(_) => ()
+      case other => fail(s"expected Malformed for unknown field, got $other")

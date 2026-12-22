@@ -9,5 +9,6 @@ target/
 .dist/
 node_modules/
 native/
+/dist/
 *.jar
 /bleep.yaml

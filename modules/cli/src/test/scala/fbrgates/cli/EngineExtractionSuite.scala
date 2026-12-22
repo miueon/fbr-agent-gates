@@ -20,6 +20,19 @@ class EngineExtractionSuite extends munit.FunSuite:
     val parsed = EmbeddedEngine.parseChecksums("# comment\nlinux-x64-gnu=abc123\n\nnot-an-entry\ndarwin-arm64=def456\n")
     assertEquals(parsed, Map("linux-x64-gnu" -> "abc123", "darwin-arm64" -> "def456"))
 
+  test("checksum manifest keeps the release native-jar keys beside the binary keys"):
+    val parsed = EmbeddedEngine.parseChecksums(
+      "linux-x64-gnu=bin123\nnative-jar:linux-x64-gnu=jar456\nnative-jar:darwin-arm64=jar789\n",
+    )
+    assertEquals(parsed.get("linux-x64-gnu"), Some("bin123"))
+    assertEquals(parsed.get("native-jar:linux-x64-gnu"), Some("jar456"))
+    assertEquals(parsed.get("native-jar:darwin-arm64"), Some("jar789"))
+
+  test("engine binary name is ast-grep everywhere except windows"):
+    assertEquals(EmbeddedEngine.engineBinaryName("linux-x64-gnu"), "ast-grep")
+    assertEquals(EmbeddedEngine.engineBinaryName("darwin-arm64"), "ast-grep")
+    assertEquals(EmbeddedEngine.engineBinaryName("windows-x64"), "ast-grep.exe")
+
   test("repository root discovery walks up to the nearest .git ancestor"):
     val root = Files.createTempDirectory("fbr-gates-repo")
     try
