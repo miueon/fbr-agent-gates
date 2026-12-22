@@ -1,0 +1,5 @@
+com.mylocal.errorprone.NoSystemOutInProduction
+com.mylocal.errorprone.NoImperativeForLoops
+com.mylocal.errorprone.NoParameterMutation
+com.mylocal.errorprone.NoBooleanFlagState
+com.mylocal.errorprone.NoMutableAccumulator
