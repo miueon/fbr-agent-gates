@@ -15,9 +15,6 @@ import scala.util.Try
 import coursier.Fetch
 import coursier.parse.DependencyParser
 
-private def normalizeModulePath(modulePath: String): String =
-  if modulePath.startsWith(":") then modulePath else s":$modulePath"
-
 private val projectDependencyPattern = """project\("([^"]+)"\)""".r
 private val dependencyPattern =
   """\b(?:implementation|api|compileOnly|annotationProcessor|runtimeOnly|testImplementation)\s*\(\s*"([^"]+)"""".r
@@ -44,7 +41,7 @@ case class RepoMetadata(
     modules.values.toSeq.sortBy(module => -module.directory.toString.length)
 
   def module(modulePath: String): Option[RepoModule] =
-    modules.get(normalizeModulePath(modulePath))
+    modules.get(RepoMetadata.normalizeModulePath(modulePath))
 
   def inferModule(filePath: Path): Option[RepoModule] =
     modulesByDirectory.find(module => filePath.normalize.startsWith(module.directory))
@@ -62,17 +59,17 @@ case class RepoMetadata(
           currentModule.projectDependencies.foreach(visit)
         }
 
-    visit(normalizeModulePath(modulePath))
-    visited.remove(normalizeModulePath(modulePath))
+    visit(RepoMetadata.normalizeModulePath(modulePath))
+    visited.remove(RepoMetadata.normalizeModulePath(modulePath))
     visited.toSeq.flatMap(modules.get)
 
   def transitiveSourceRoots(modulePath: String): Seq[Path] =
-    (module(normalizeModulePath(modulePath)).toSeq ++ transitiveProjectDependencies(modulePath))
+    (module(RepoMetadata.normalizeModulePath(modulePath)).toSeq ++ transitiveProjectDependencies(modulePath))
       .flatMap(_.sourceRoots)
       .distinct
 
   def transitiveExternalDependencies(modulePath: String): Seq[String] =
-    (module(normalizeModulePath(modulePath)).toSeq ++ transitiveProjectDependencies(modulePath))
+    (module(RepoMetadata.normalizeModulePath(modulePath)).toSeq ++ transitiveProjectDependencies(modulePath))
       .flatMap(_.externalDependencies)
       .distinct
 
@@ -80,6 +77,9 @@ private val moduleCache = mutable.Map.empty[Path, RepoMetadata]
 private val coursierCache = mutable.Map.empty[Seq[String], Seq[Path]]
 
 object RepoMetadata:
+  def normalizeModulePath(modulePath: String): String =
+    if modulePath.startsWith(":") then modulePath else s":$modulePath"
+
   def load(root: Path): RepoMetadata =
     moduleCache.getOrElseUpdate(root.normalize, build(root.normalize))
 
@@ -339,9 +339,11 @@ object ExternalClasspathResolver:
         }
 
   private def cacheFile(coordinates: Seq[String]): Path =
-    val digest = MessageDigest.getInstance("SHA-256")
-    val hex = digest.digest(coordinates.mkString("\n").getBytes("UTF-8")).map(b => f"$b%02x").mkString
+    val hex = sha256Hex(coordinates.mkString("\n").getBytes("UTF-8"))
     classpathCacheDir.resolve(s"$hex.cp")
+
+  private def sha256Hex(bytes: Array[Byte]): String =
+    MessageDigest.getInstance("SHA-256").digest(bytes).map(byte => f"${byte & 0xff}%02x").mkString
 
   private def readClasspathCache(coordinates: Seq[String]): Option[Seq[Path]] =
     val file = cacheFile(coordinates)

@@ -1,7 +1,7 @@
 package fbrgates.cli
 
+import fbrgates.rules.RuleCorpus
 import java.nio.charset.StandardCharsets
-import java.security.MessageDigest
 import kyo.Maybe
 
 final case class ReleaseManifest(
@@ -32,11 +32,7 @@ object ReleaseManifest:
 
   def digest(manifest: ReleaseManifest): String =
     val bytes = canonicalSerialization(manifest).getBytes(StandardCharsets.UTF_8)
-    MessageDigest
-      .getInstance("SHA-256")
-      .digest(bytes)
-      .map(byte => f"${byte & 0xff}%02x")
-      .mkString
+    RuleCorpus.sha256Hex(bytes)
 
   def render(manifest: ReleaseManifest): String =
     canonicalSerialization(manifest) + "\ndigest=" + digest(manifest) + "\n"

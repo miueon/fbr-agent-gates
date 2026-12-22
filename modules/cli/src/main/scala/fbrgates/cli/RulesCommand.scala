@@ -5,7 +5,6 @@ import fbrgates.rules.RuleLedger
 import fbrgates.rules.LedgerStatus
 import java.nio.file.{Files, Path, Paths}
 import scala.collection.mutable.ListBuffer
-import scala.util.Try
 
 object RulesCommand:
 
@@ -15,15 +14,12 @@ object RulesCommand:
       "       fbr-gates rules test",
     )
 
-  private def usageOutcome(message: String): CliOutcome =
-    CliOutcome(ExitCodes.Usage, Nil, List(s"fbr-gates: $message"))
-
   def run(args: List[String]): CliOutcome = args match
     case Nil => CliOutcome(ExitCodes.Clean, usageLines, Nil)
     case "--help" :: _ | "-h" :: _ => CliOutcome(ExitCodes.Clean, usageLines, Nil)
     case "list" :: rest => list(rest)
     case "test" :: rest => test(rest)
-    case head :: _ => usageOutcome(s"unknown rules subcommand $head (expected list|test)")
+    case head :: _ => CliArgs.usageOutcome(s"unknown rules subcommand $head (expected list|test)")
 
   private def parseEngineFilter(args: List[String]): Either[CliOutcome, Option[String]] =
     var engine: Option[String] = None
@@ -35,19 +31,18 @@ object RulesCommand:
       if head == "--engine" then
         remaining match
           case value :: rest =>
-            EngineId.fromRender(value) match
-              case Some(parsed) => engine = Some(parsed.render)
-              case None => failure = Some(usageOutcome(s"unknown engine $value (expected ast-grep|java-lint|error-prone)"))
+            CliArgs.parseEngineValue(value) match
+              case Left(outcome) => failure = Some(outcome)
+              case Right(parsed) => engine = Some(parsed)
             remaining = rest
-          case Nil => failure = Some(usageOutcome("--engine requires a value"))
+          case Nil => failure = Some(CliArgs.usageOutcome("--engine requires a value"))
       else if head.startsWith("--engine=") then
-        val value = head.substring("--engine=".length)
-        EngineId.fromRender(value) match
-          case Some(parsed) => engine = Some(parsed.render)
-          case None => failure = Some(usageOutcome(s"unknown engine $value (expected ast-grep|java-lint|error-prone)"))
-      else if head == "--help" || head == "-h" then
-        failure = Some(CliOutcome(ExitCodes.Clean, usageLines, Nil))
-      else failure = Some(usageOutcome(s"unknown option $head"))
+        CliArgs.parseEngineValue(CliArgs.inlineValue(head, "--engine")) match
+          case Left(outcome) => failure = Some(outcome)
+          case Right(parsed) => engine = Some(parsed)
+      else if CliArgs.isHelpToken(head) then
+        failure = Some(CliArgs.helpOutcome(usageLines))
+      else failure = Some(CliArgs.usageOutcome(s"unknown option $head"))
     failure match
       case Some(outcome) => Left(outcome)
       case None => Right(engine)
@@ -79,7 +74,7 @@ object RulesCommand:
     args match
       case Nil => runTestSuite()
       case "--help" :: _ | "-h" :: _ => CliOutcome(ExitCodes.Clean, usageLines, Nil)
-      case head :: _ => usageOutcome(s"unknown option $head for rules test")
+      case head :: _ => CliArgs.usageOutcome(s"unknown option $head for rules test")
 
   private def idOfYaml(bytes: Array[Byte]): Option[String] =
     new String(bytes, java.nio.charset.StandardCharsets.UTF_8)
@@ -204,28 +199,20 @@ object RulesCommand:
   private final case class ProcResult(exit: Int, stdout: String, stderr: String)
 
   private def runProcess(command: List[String], workDir: Path): ProcResult =
-    val builder = new ProcessBuilder(command*)
-    builder.directory(workDir.toFile)
-    builder.redirectErrorStream(false)
-    val process = builder.start()
-    val outFile = Files.createTempFile("gates-rules-test-out", ".txt")
-    val errFile = Files.createTempFile("gates-rules-test-err", ".txt")
-    try
-      val outThread = new Thread(() => { val _ = Files.copy(process.getInputStream, outFile, java.nio.file.StandardCopyOption.REPLACE_EXISTING) })
-      val errThread = new Thread(() => { val _ = Files.copy(process.getErrorStream, errFile, java.nio.file.StandardCopyOption.REPLACE_EXISTING) })
-      outThread.setDaemon(true)
-      errThread.setDaemon(true)
-      outThread.start()
-      errThread.start()
-      var exitCode = -1
-      try exitCode = process.waitFor()
-      finally if process.isAlive then process.destroyForcibly()
-      outThread.join(10000)
-      errThread.join(10000)
-      ProcResult(exitCode, Files.readString(outFile), Files.readString(errFile))
-    finally
-      val _ = Try(Files.deleteIfExists(outFile))
-      val _ = Try(Files.deleteIfExists(errFile))
+    val stdoutText = new StringBuilder
+    val result = SubprocessRunner.run(
+      command,
+      workDir,
+      Map.empty,
+      Int.MaxValue,
+      line =>
+        stdoutText.synchronized {
+          stdoutText.append(line).append('\n')
+          ()
+        },
+      _ => (),
+    )
+    ProcResult(result.exitCode, stdoutText.synchronized { stdoutText.toString }, result.stderrText)
 
   private def executeEngineTests(
       enginePath: Path,

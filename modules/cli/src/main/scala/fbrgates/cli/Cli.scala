@@ -18,9 +18,6 @@ object Cli:
   private def helpOutcome: CliOutcome =
     CliOutcome(ExitCodes.Clean, helpText, Nil)
 
-  private def usageOutcome(message: String): CliOutcome =
-    CliOutcome(ExitCodes.Usage, Nil, List(s"fbr-gates: $message"))
-
   def run(args: List[String]): CliOutcome = args match
     case Nil =>
       helpOutcome
@@ -29,10 +26,10 @@ object Cli:
     case "--version" :: _ =>
       Commands.version.handler(Nil)
     case head :: _ if head.startsWith("-") =>
-      usageOutcome(s"unknown option $head")
+      CliArgs.usageOutcome(s"unknown option $head")
     case head :: rest if head == ErrorProneChildLauncher.workerCommand =>
       ErrorProneWorker.run(rest)
     case head :: rest =>
       Commands.find(head) match
         case Some(command) => command.handler(rest)
-        case None          => usageOutcome(s"unknown command $head")
+        case None          => CliArgs.usageOutcome(s"unknown command $head")

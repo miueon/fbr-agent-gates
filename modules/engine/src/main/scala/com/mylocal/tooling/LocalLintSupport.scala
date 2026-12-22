@@ -59,15 +59,12 @@ object ScanCliOptions:
     if files.isEmpty then
       throw new IllegalArgumentException(missingFilesMessage)
 
-    ScanCliOptions(files.toList, moduleOverride.map(normalizeModulePath), ruleFilter)
+    ScanCliOptions(files.toList, moduleOverride.map(RepoMetadata.normalizeModulePath), ruleFilter)
 
   private def requireValue(args: Array[String], index: Int, flag: String): String =
     Option.when(index + 1 < args.length)(args(index + 1)).getOrElse {
       throw new IllegalArgumentException(s"Missing value for $flag")
     }
-
-  private def normalizeModulePath(modulePath: String): String =
-    Option.when(modulePath.startsWith(":"))(modulePath).getOrElse(s":$modulePath")
 
   private val missingFilesMessage =
     "At least one Java file path is required. Use --help for usage."

@@ -1,8 +1,5 @@
 package fbrgates.cli
 
-import java.io.BufferedReader
-import java.io.InputStreamReader
-import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.Paths
@@ -15,6 +12,7 @@ object ErrorProneChildLauncher:
   val markerEnvironmentVariable: String = "FBR_GATES_ERROR_PRONE_WORKER"
   val markerValue: String = "1"
   val javaOverrideEnvironmentVariable: String = "FBR_GATES_ERROR_PRONE_JAVA"
+  private val maxCapturedStderrChars: Int = 1000000
 
   val requiredFlags: List[String] = List(
     "--add-exports=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED",
@@ -55,39 +53,16 @@ object ErrorProneChildLauncher:
 
   def launch(args: List[String], jar: Path): Either[String, ChildResult] =
     val command = List(javaExecutable) ++ requiredFlags ++ List("-jar", jar.toString, workerCommand) ++ args
-    val builder = new ProcessBuilder(command*)
-    builder.redirectErrorStream(false)
-    builder.environment().put(markerEnvironmentVariable, markerValue)
     try
-      val process = builder.start()
       val stdoutLines = ListBuffer.empty[String]
       val stderrLines = ListBuffer.empty[String]
-      val stdoutThread = drainThread(process.getInputStream, stdoutLines)
-      val stderrThread = drainThread(process.getErrorStream, stderrLines)
-      stdoutThread.start()
-      stderrThread.start()
-      var exitCode = -1
-      try exitCode = process.waitFor()
-      finally
-        if process.isAlive then process.destroyForcibly()
-      joinThread(stdoutThread)
-      joinThread(stderrThread)
-      Right(ChildResult(exitCode, stdoutLines.synchronized { stdoutLines.toList }, stderrLines.synchronized { stderrLines.toList }))
+      val result = SubprocessRunner.run(
+        command,
+        Map(markerEnvironmentVariable -> markerValue),
+        maxCapturedStderrChars,
+        line => stdoutLines.synchronized { stdoutLines += line },
+        line => stderrLines.synchronized { stderrLines += line },
+      )
+      Right(ChildResult(result.exitCode, stdoutLines.synchronized { stdoutLines.toList }, stderrLines.synchronized { stderrLines.toList }))
     catch
       case error: Exception => Left(s"${error.getClass.getSimpleName}: ${Option(error.getMessage).getOrElse("")}".trim)
-
-  private def drainThread(stream: java.io.InputStream, sink: ListBuffer[String]): Thread =
-    val thread = new Thread(() =>
-      val reader = BufferedReader(InputStreamReader(stream, StandardCharsets.UTF_8))
-      var line = reader.readLine()
-      while line != null do
-        sink.synchronized { sink += line }
-        line = reader.readLine()
-      reader.close()
-    )
-    thread.setDaemon(true)
-    thread
-
-  private def joinThread(thread: Thread): Unit =
-    try thread.join(10000)
-    catch case _: InterruptedException => Thread.currentThread().interrupt()

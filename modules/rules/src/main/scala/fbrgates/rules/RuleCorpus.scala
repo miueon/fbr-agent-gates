@@ -1,6 +1,6 @@
 package fbrgates.rules
 
-import java.nio.file.{Files, Paths}
+import java.nio.file.{Files, Path, Paths}
 import java.security.MessageDigest
 import java.util.jar.JarFile
 import scala.jdk.CollectionConverters.*
@@ -61,7 +61,22 @@ object RuleCorpus:
     corpusFiles.flatMap(path => readResource(path).map(bytes => (path, bytes)))
 
   def sha256Hex(bytes: Array[Byte]): String =
-    MessageDigest.getInstance("SHA-256").digest(bytes).map(byte => f"${byte & 0xff}%02x").mkString
+    hexEncode(MessageDigest.getInstance("SHA-256").digest(bytes))
+
+  def sha256Hex(path: Path): String =
+    val digest = MessageDigest.getInstance("SHA-256")
+    val stream = Files.newInputStream(path)
+    try
+      val buffer = new Array[Byte](8192)
+      var read = stream.read(buffer)
+      while read != -1 do
+        digest.update(buffer, 0, read)
+        read = stream.read(buffer)
+    finally stream.close()
+    hexEncode(digest.digest())
+
+  private def hexEncode(digest: Array[Byte]): String =
+    digest.map(byte => f"${byte & 0xff}%02x").mkString
 
   def computeHash(entries: Seq[(String, Array[Byte])]): String =
     val digest = MessageDigest.getInstance("SHA-256")
@@ -73,7 +88,7 @@ object RuleCorpus:
       digest.update(bytes)
       digest.update(0.toByte)
     }
-    digest.digest().map(byte => f"${byte & 0xff}%02x").mkString
+    hexEncode(digest.digest())
 
   lazy val hash: String =
     val entries = corpusEntries

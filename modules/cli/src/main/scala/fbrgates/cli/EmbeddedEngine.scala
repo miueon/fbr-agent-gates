@@ -4,7 +4,6 @@ import fbrgates.rules.RuleCorpus
 import java.nio.channels.FileChannel
 import java.nio.file.{AtomicMoveNotSupportedException, FileAlreadyExistsException, Files, Path, Paths, StandardCopyOption, StandardOpenOption}
 import java.nio.file.attribute.PosixFilePermissions
-import java.security.MessageDigest
 import java.util.zip.ZipFile
 import kyo.Maybe
 import scala.util.Try
@@ -87,18 +86,6 @@ object EmbeddedEngine:
       parseChecksums(new String(bytes, java.nio.charset.StandardCharsets.UTF_8)).get(platform)
     }
 
-  def sha256Hex(path: Path): String =
-    val digest = MessageDigest.getInstance("SHA-256")
-    val stream = Files.newInputStream(path)
-    try
-      val buffer = new Array[Byte](8192)
-      var read = stream.read(buffer)
-      while read != -1 do
-        digest.update(buffer, 0, read)
-        read = stream.read(buffer)
-    finally stream.close()
-    digest.digest().map(byte => f"${byte & 0xff}%02x").mkString
-
   def engineBinaryName(platform: String): String =
     if platform.startsWith("windows-") then "ast-grep.exe" else "ast-grep"
 
@@ -144,7 +131,7 @@ object EmbeddedEngine:
 
   def lastGoodCacheVerified(platform: String, expected: String): Boolean =
     val target = platformDir(platform).resolve(engineBinaryName(platform))
-    Files.isRegularFile(target) && Try(sha256Hex(target)).toOption.contains(expected)
+    Files.isRegularFile(target) && Try(RuleCorpus.sha256Hex(target)).toOption.contains(expected)
 
   enum ManifestVerification derives CanEqual:
     case Verified(digest: Maybe[String])
@@ -188,7 +175,7 @@ object EmbeddedEngine:
       failed(s"corpusHash ${manifest.corpusHash} != packaged corpus hash ${RuleCorpus.hash}")
     else
       mainJarPath() match
-        case Maybe.Present(jar) if !Try(sha256Hex(jar)).toOption.contains(manifest.mainJarSha256) =>
+        case Maybe.Present(jar) if !Try(RuleCorpus.sha256Hex(jar)).toOption.contains(manifest.mainJarSha256) =>
           failed(s"mainJarSha256 ${manifest.mainJarSha256} does not match this main jar $jar")
         case _ =>
           nativeJarExpected match
@@ -210,7 +197,7 @@ object EmbeddedEngine:
         ),
       )
     else
-      Try(sha256Hex(archive)) match
+      Try(RuleCorpus.sha256Hex(archive)) match
         case scala.util.Failure(error) =>
           ArchiveVerification.Failed(
             EngineError.NativeSelectionFailed(
@@ -301,7 +288,7 @@ object EmbeddedEngine:
 
   private def verifiedCacheEngineLocked(platform: String, expected: String): Either[EngineError, Path] =
     val target = platformDir(platform).resolve(engineBinaryName(platform))
-    if Files.isRegularFile(target) && Try(sha256Hex(target)).toOption.contains(expected) then Right(target)
+    if Files.isRegularFile(target) && Try(RuleCorpus.sha256Hex(target)).toOption.contains(expected) then Right(target)
     else
       Left(
         EngineError.NativeSelectionFailed(
@@ -378,7 +365,7 @@ object EmbeddedEngine:
     ensured match
       case None => Left(EngineError.ExtractionFailed(s"cannot create cache directory $directory"))
       case Some(_) if Files.exists(target) =>
-        val actual = sha256Hex(target)
+        val actual = RuleCorpus.sha256Hex(target)
         if actual == expected then Right(target)
         else Left(EngineError.ChecksumMismatch(target.toString, expected, actual))
       case Some(_) =>
@@ -392,7 +379,7 @@ object EmbeddedEngine:
                 val _ = Try(Files.deleteIfExists(temp))
                 Left(EngineError.ExtractionFailed(s"cannot write temporary engine file $temp"))
               case Some(_) =>
-                val actual = sha256Hex(temp)
+                val actual = RuleCorpus.sha256Hex(temp)
                 if actual != expected then
                   val _ = Try(Files.deleteIfExists(temp))
                   Left(EngineError.ChecksumMismatch(temp.toString, expected, actual))
@@ -456,7 +443,7 @@ object EmbeddedEngine:
     ensured match
       case None => Left(EngineError.ExtractionFailed(s"cannot create cache directory $directory"))
       case Some(_) if Files.exists(target) =>
-        val actual = sha256Hex(target)
+        val actual = RuleCorpus.sha256Hex(target)
         if actual == expected then Right(target)
         else Left(EngineError.ChecksumMismatch(target.toString, expected, actual))
       case Some(_) =>
@@ -547,7 +534,7 @@ object EmbeddedEngine:
       case scala.util.Success(_) => Right(())
       case scala.util.Failure(_: FileAlreadyExistsException) if !replaceExisting =>
         expectedSha256.flatMap { expected =>
-          if Try(sha256Hex(target)).toOption.contains(expected) then Some(()) else None
+          if Try(RuleCorpus.sha256Hex(target)).toOption.contains(expected) then Some(()) else None
         } match
           case Some(_) => Right(())
           case None => Left(EngineError.ExtractionFailed(s"engine file already exists with differing checksum: $target"))

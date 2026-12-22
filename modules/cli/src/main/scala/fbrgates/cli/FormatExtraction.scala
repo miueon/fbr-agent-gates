@@ -18,20 +18,16 @@ object FormatExtraction:
       else if head == "--format" then
         tail match
           case value :: rest =>
-            FormatOption.fromRender(value) match
-              case Some(parsed) => format = parsed
-              case None => failure = Some(usageOutcome(s"unknown format $value (expected human|json)"))
+            CliArgs.parseFormatValue(value) match
+              case Left(outcome) => failure = Some(outcome)
+              case Right(parsed) => format = parsed
             tail = rest
-          case Nil => failure = Some(usageOutcome("--format requires a value (human|json)"))
+          case Nil => failure = Some(CliArgs.usageOutcome("--format requires a value (human|json)"))
       else if head.startsWith("--format=") then
-        val value = head.substring("--format=".length)
-        FormatOption.fromRender(value) match
-          case Some(parsed) => format = parsed
-          case None => failure = Some(usageOutcome(s"unknown format $value (expected human|json)"))
+        CliArgs.parseFormatValue(CliArgs.inlineValue(head, "--format")) match
+          case Left(outcome) => failure = Some(outcome)
+          case Right(parsed) => format = parsed
       else remaining += head
     failure match
       case Some(outcome) => Left(outcome)
       case None => Right((format, remaining.toList))
-
-  private def usageOutcome(message: String): CliOutcome =
-    CliOutcome(ExitCodes.Usage, Nil, List(s"fbr-gates: $message"))
