@@ -1,0 +1,16 @@
+id: shape-service-interface-kafka-contracts-forbid-methods
+snapshots:
+  ? |-
+    class OrderKafkaMessage {
+      String label() {
+        return "x";
+      }
+    }
+  : labels:
+    - source: |-
+        String label() {
+            return "x";
+          }
+      style: primary
+      start: 28
+      end: 64

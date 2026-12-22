@@ -1,0 +1,20 @@
+id: no-early-return-control-flow
+valid:
+  - |-
+    class A {
+      Object process(Object input) {
+        if (input == null) return "";
+        return input.toString();
+      }
+    }
+invalid:
+  - |-
+    class A {
+      Object process(Object input) {
+        if (input == null) {
+          return "special";
+        } else {
+          return "normal";
+        }
+      }
+    }

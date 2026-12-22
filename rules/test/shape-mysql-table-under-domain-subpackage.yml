@@ -1,0 +1,15 @@
+id: shape-mysql-table-under-domain-subpackage
+valid:
+  - |-
+    package app.foo.domain;
+    @Table("orders")
+    class X {
+      String name;
+    }
+invalid:
+  - |-
+    package app.foo.domain.view;
+    @Table("orders")
+    class X {
+      String name;
+    }

@@ -1,0 +1,12 @@
+id: shape-service-interface-forbid-kafka-handler-import
+valid:
+  - |-
+    import java.util.List;
+    class OrderContract {
+      List items;
+    }
+invalid:
+  - |-
+    import core.framework.kafka.MessageHandler;
+    class OrderContract {
+    }

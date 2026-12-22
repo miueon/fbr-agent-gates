@@ -1,0 +1,22 @@
+id: no-single-letter-semantic-local
+snapshots:
+  ? |-
+    class A {
+      String trimmed(String input) {
+        String t = input.trim();
+        return t;
+      }
+    }
+  : labels:
+    - source: String t = input.trim();
+      style: primary
+      start: 47
+      end: 71
+    - source: t
+      style: secondary
+      start: 54
+      end: 55
+    - source: t = input.trim()
+      style: secondary
+      start: 54
+      end: 70

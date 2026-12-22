@@ -1,0 +1,18 @@
+id: shape-enum-constant-list-format
+snapshots:
+  ? |-
+    enum Status {
+        ACTIVE,
+
+        INACTIVE
+    }
+  : labels:
+    - source: |-
+        enum Status {
+            ACTIVE,
+
+            INACTIVE
+        }
+      style: primary
+      start: 0
+      end: 41

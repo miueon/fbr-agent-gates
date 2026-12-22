@@ -1,0 +1,11 @@
+id: shape-webserviceimpl-forbid-inject-storage-types
+valid:
+  - |-
+    class X {
+      @Inject OrderService orderService;
+    }
+invalid:
+  - |-
+    class X {
+      @Inject Repository<Order> repository;
+    }

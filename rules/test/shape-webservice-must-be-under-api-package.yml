@@ -1,0 +1,11 @@
+id: shape-webservice-must-be-under-api-package
+valid:
+  - |-
+    package app.foo.api;
+    interface OrderWebService {
+    }
+invalid:
+  - |-
+    package app.foo.api.order;
+    interface OrderWebService {
+    }

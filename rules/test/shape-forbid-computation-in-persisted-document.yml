@@ -1,0 +1,25 @@
+id: shape-forbid-computation-in-persisted-document
+valid:
+  - |-
+    @Table("orders")
+    class OrderDocument {
+      @Column("total")
+      long total;
+      long totalValue() {
+        return total;
+      }
+    }
+invalid:
+  - |-
+    @Table("orders")
+    class OrderDocument {
+      @Column("total")
+      long total;
+      long computeTotal() {
+        long sum = 0;
+        for (long entry : new long[] {1, 2}) {
+          sum = sum + entry;
+        }
+        return sum;
+      }
+    }

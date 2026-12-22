@@ -1,0 +1,11 @@
+id: shape-builder-must-be-under-service-builder
+valid:
+  - |-
+    package app.foo.service.builder;
+    class OrderBuilder {
+    }
+invalid:
+  - |-
+    package app.foo;
+    class OrderBuilder {
+    }

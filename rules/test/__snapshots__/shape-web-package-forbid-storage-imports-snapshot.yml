@@ -1,0 +1,24 @@
+id: shape-web-package-forbid-storage-imports
+snapshots:
+  ? |-
+    package app.foo.web.adapter;
+    import core.framework.db.Repository;
+    class OrderAdapter {
+    }
+  : labels:
+    - source: |-
+        package app.foo.web.adapter;
+        import core.framework.db.Repository;
+        class OrderAdapter {
+        }
+      style: primary
+      start: 0
+      end: 88
+    - source: package app.foo.web.adapter;
+      style: secondary
+      start: 0
+      end: 28
+    - source: import core.framework.db.Repository;
+      style: secondary
+      start: 29
+      end: 65

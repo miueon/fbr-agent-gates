@@ -1,0 +1,11 @@
+id: shape-controller-outside-controller-package
+valid:
+  - |-
+    package app.foo.web.controller;
+    class OrderController implements Controller {
+    }
+invalid:
+  - |-
+    package app.foo.web;
+    class OrderController implements Controller {
+    }

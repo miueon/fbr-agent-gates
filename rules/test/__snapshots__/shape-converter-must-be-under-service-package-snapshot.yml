@@ -1,0 +1,24 @@
+id: shape-converter-must-be-under-service-package
+snapshots:
+  ? |-
+    package app.foo;
+    class OrderConverter {
+    }
+  : labels:
+    - source: |-
+        package app.foo;
+        class OrderConverter {
+        }
+      style: primary
+      start: 0
+      end: 41
+    - source: OrderConverter
+      style: secondary
+      start: 23
+      end: 37
+    - source: |-
+        class OrderConverter {
+        }
+      style: secondary
+      start: 17
+      end: 41

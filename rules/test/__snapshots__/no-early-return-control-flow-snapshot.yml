@@ -1,0 +1,22 @@
+id: no-early-return-control-flow
+snapshots:
+  ? |-
+    class A {
+      Object process(Object input) {
+        if (input == null) {
+          return "special";
+        } else {
+          return "normal";
+        }
+      }
+    }
+  : labels:
+    - source: |-
+        if (input == null) {
+              return "special";
+            } else {
+              return "normal";
+            }
+      style: primary
+      start: 47
+      end: 133

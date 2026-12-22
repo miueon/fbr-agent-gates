@@ -1,0 +1,16 @@
+id: no-increment-decrement
+valid:
+  - |-
+    class A {
+      int next(int value) {
+        return value + 1;
+      }
+    }
+invalid:
+  - |-
+    class A {
+      int next(int value) {
+        value++;
+        return value;
+      }
+    }

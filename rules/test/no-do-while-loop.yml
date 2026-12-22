@@ -1,0 +1,19 @@
+id: no-do-while-loop
+valid:
+  - |-
+    import java.util.List;
+    class A {
+      List collect(List items) {
+        return items.stream().toList();
+      }
+    }
+invalid:
+  - |-
+    class A {
+      int next(int value) {
+        do {
+          value = value + 1;
+        } while (value != 10);
+        return value;
+      }
+    }

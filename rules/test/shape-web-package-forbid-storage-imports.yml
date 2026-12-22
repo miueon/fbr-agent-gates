@@ -1,0 +1,13 @@
+id: shape-web-package-forbid-storage-imports
+valid:
+  - |-
+    package app.foo.web.controller;
+    import core.framework.db.Repository;
+    class OrderController {
+    }
+invalid:
+  - |-
+    package app.foo.web.adapter;
+    import core.framework.db.Repository;
+    class OrderAdapter {
+    }

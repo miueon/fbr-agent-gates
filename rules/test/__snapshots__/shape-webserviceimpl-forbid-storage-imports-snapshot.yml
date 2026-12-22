@@ -1,0 +1,11 @@
+id: shape-webserviceimpl-forbid-storage-imports
+snapshots:
+  ? |-
+    import core.framework.db.Repository;
+    class OrderWebServiceImpl {
+    }
+  : labels:
+    - source: import core.framework.db.Repository;
+      style: primary
+      start: 0
+      end: 36

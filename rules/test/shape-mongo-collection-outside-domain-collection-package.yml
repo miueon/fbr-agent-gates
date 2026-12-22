@@ -1,0 +1,15 @@
+id: shape-mongo-collection-outside-domain-collection-package
+valid:
+  - |-
+    package app.foo.domain.collection;
+    @Collection("orders")
+    class X {
+      String name;
+    }
+invalid:
+  - |-
+    package app.foo.domain;
+    @Collection("orders")
+    class X {
+      String name;
+    }

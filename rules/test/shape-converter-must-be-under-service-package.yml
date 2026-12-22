@@ -1,0 +1,11 @@
+id: shape-converter-must-be-under-service-package
+valid:
+  - |-
+    package app.foo.service;
+    class OrderConverter {
+    }
+invalid:
+  - |-
+    package app.foo;
+    class OrderConverter {
+    }

@@ -1,0 +1,11 @@
+id: shape-webserviceimpl-forbid-inject-storage-types
+snapshots:
+  ? |-
+    class X {
+      @Inject Repository<Order> repository;
+    }
+  : labels:
+    - source: '@Inject Repository<Order> repository;'
+      style: primary
+      start: 12
+      end: 49

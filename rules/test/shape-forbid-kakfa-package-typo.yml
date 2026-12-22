@@ -1,0 +1,11 @@
+id: shape-forbid-kakfa-package-typo
+valid:
+  - |-
+    package app.foo.kafka.handler;
+    class OrderHandler {
+    }
+invalid:
+  - |-
+    package app.foo.kakfa.handler;
+    class OrderHandler {
+    }

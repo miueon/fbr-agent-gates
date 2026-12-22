@@ -1,0 +1,11 @@
+id: shape-client-must-be-under-client-package
+valid:
+  - |-
+    package app.foo.client;
+    class HttpClient {
+    }
+invalid:
+  - |-
+    package app.foo;
+    class HttpClient {
+    }

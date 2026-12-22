@@ -1,0 +1,21 @@
+id: no-mutable-accumulator
+valid:
+  - |-
+    import java.util.List;
+    class A {
+      List collect(List items) {
+        return items.stream().map(item -> item.trim()).toList();
+      }
+    }
+invalid:
+  - |-
+    import java.util.ArrayList;
+    import java.util.List;
+    class A {
+      List collect(List items) {
+        List result = new ArrayList();
+        for (Object item : items)
+          result.add(item);
+        return result;
+      }
+    }

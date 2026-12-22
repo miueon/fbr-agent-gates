@@ -1,0 +1,54 @@
+id: shape-forbid-computation-in-persisted-document
+snapshots:
+  ? |-
+    @Table("orders")
+    class OrderDocument {
+      @Column("total")
+      long total;
+      long computeTotal() {
+        long sum = 0;
+        for (long entry : new long[] {1, 2}) {
+          sum = sum + entry;
+        }
+        return sum;
+      }
+    }
+  : labels:
+    - source: |-
+        long computeTotal() {
+            long sum = 0;
+            for (long entry : new long[] {1, 2}) {
+              sum = sum + entry;
+            }
+            return sum;
+          }
+      style: primary
+      start: 74
+      end: 207
+    - source: |-
+        for (long entry : new long[] {1, 2}) {
+              sum = sum + entry;
+            }
+      style: secondary
+      start: 118
+      end: 187
+    - source: '@Table("orders")'
+      style: secondary
+      start: 0
+      end: 16
+    - source: |-
+        @Table("orders")
+        class OrderDocument {
+          @Column("total")
+          long total;
+          long computeTotal() {
+            long sum = 0;
+            for (long entry : new long[] {1, 2}) {
+              sum = sum + entry;
+            }
+            return sum;
+          }
+        }
+      style: secondary
+      start: 0
+      end: 209

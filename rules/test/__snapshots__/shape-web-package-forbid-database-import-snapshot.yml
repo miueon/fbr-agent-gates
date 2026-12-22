@@ -1,0 +1,24 @@
+id: shape-web-package-forbid-database-import
+snapshots:
+  ? |-
+    package app.foo.web.adapter;
+    import core.framework.db.Database;
+    class OrderAdapter {
+    }
+  : labels:
+    - source: |-
+        package app.foo.web.adapter;
+        import core.framework.db.Database;
+        class OrderAdapter {
+        }
+      style: primary
+      start: 0
+      end: 86
+    - source: import core.framework.db.Database;
+      style: secondary
+      start: 29
+      end: 63
+    - source: package app.foo.web.adapter;
+      style: secondary
+      start: 0
+      end: 28

@@ -1,0 +1,26 @@
+id: shape-mongo-collection-outside-domain-collection-package
+snapshots:
+  ? |-
+    package app.foo.domain;
+    @Collection("orders")
+    class X {
+      String name;
+    }
+  : labels:
+    - source: |-
+        package app.foo.domain;
+        @Collection("orders")
+        class X {
+          String name;
+        }
+      style: primary
+      start: 0
+      end: 72
+    - source: |-
+        @Collection("orders")
+        class X {
+          String name;
+        }
+      style: secondary
+      start: 24
+      end: 72

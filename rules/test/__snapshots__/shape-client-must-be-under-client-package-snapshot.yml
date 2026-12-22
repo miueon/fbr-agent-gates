@@ -1,0 +1,24 @@
+id: shape-client-must-be-under-client-package
+snapshots:
+  ? |-
+    package app.foo;
+    class HttpClient {
+    }
+  : labels:
+    - source: |-
+        package app.foo;
+        class HttpClient {
+        }
+      style: primary
+      start: 0
+      end: 37
+    - source: HttpClient
+      style: secondary
+      start: 23
+      end: 33
+    - source: |-
+        class HttpClient {
+        }
+      style: secondary
+      start: 17
+      end: 37

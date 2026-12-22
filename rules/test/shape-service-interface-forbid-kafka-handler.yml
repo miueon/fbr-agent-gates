@@ -1,0 +1,9 @@
+id: shape-service-interface-forbid-kafka-handler
+valid:
+  - |-
+    public class OrderContract {
+    }
+invalid:
+  - |-
+    public class OrderHandler implements MessageHandler<OrderMessage> {
+    }

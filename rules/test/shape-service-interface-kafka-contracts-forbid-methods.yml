@@ -1,0 +1,13 @@
+id: shape-service-interface-kafka-contracts-forbid-methods
+valid:
+  - |-
+    class OrderKafkaMessage {
+      String name;
+    }
+invalid:
+  - |-
+    class OrderKafkaMessage {
+      String label() {
+        return "x";
+      }
+    }

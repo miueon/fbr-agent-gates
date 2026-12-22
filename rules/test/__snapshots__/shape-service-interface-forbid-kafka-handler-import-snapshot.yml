@@ -1,0 +1,11 @@
+id: shape-service-interface-forbid-kafka-handler-import
+snapshots:
+  ? |-
+    import core.framework.kafka.MessageHandler;
+    class OrderContract {
+    }
+  : labels:
+    - source: import core.framework.kafka.MessageHandler;
+      style: primary
+      start: 0
+      end: 43

@@ -1,0 +1,11 @@
+id: shape-webserviceimpl-forbid-contract-annotation-imports
+valid:
+  - |-
+    import core.framework.inject.Inject;
+    class OrderWebServiceImpl {
+    }
+invalid:
+  - |-
+    import core.framework.api.web.service.GET;
+    class OrderWebServiceImpl {
+    }

@@ -1,0 +1,11 @@
+id: shape-service-interface-forbid-controller-import
+snapshots:
+  ? |-
+    import core.framework.web.Controller;
+    class OrderContract {
+    }
+  : labels:
+    - source: import core.framework.web.Controller;
+      style: primary
+      start: 0
+      end: 37

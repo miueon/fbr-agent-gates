@@ -1,0 +1,11 @@
+id: shape-service-interface-forbid-inject
+valid:
+  - |-
+    class OrderContract {
+      String name;
+    }
+invalid:
+  - |-
+    import core.framework.inject.Inject;
+    class OrderContract {
+    }

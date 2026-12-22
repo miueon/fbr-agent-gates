@@ -1,0 +1,20 @@
+id: shape-service-forbid-thin-service-relay
+valid:
+  - |-
+    class OrderService {
+      @Inject OrderQueryService orderQueryService;
+      String load(String id) {
+        if (id == null) {
+          return "";
+        }
+        return orderQueryService.fetch(id);
+      }
+    }
+invalid:
+  - |-
+    class OrderService {
+      @Inject OrderQueryService orderQueryService;
+      String load(String id) {
+        return orderQueryService.fetch(id);
+      }
+    }

@@ -1,0 +1,10 @@
+id: shape-service-interface-forbid-controller
+snapshots:
+  ? |-
+    public class OrderContract implements Controller {
+    }
+  : labels:
+    - source: implements Controller
+      style: primary
+      start: 27
+      end: 48

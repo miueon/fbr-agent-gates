@@ -1,0 +1,24 @@
+id: no-mutable-accumulator
+snapshots:
+  ? |-
+    import java.util.ArrayList;
+    import java.util.List;
+    class A {
+      List collect(List items) {
+        List result = new ArrayList();
+        for (Object item : items)
+          result.add(item);
+        return result;
+      }
+    }
+  : labels:
+    - source: result.add(item);
+      style: primary
+      start: 161
+      end: 178
+    - source: |-
+        for (Object item : items)
+              result.add(item);
+      style: secondary
+      start: 129
+      end: 178

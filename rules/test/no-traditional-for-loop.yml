@@ -1,0 +1,21 @@
+id: no-traditional-for-loop
+valid:
+  - |-
+    import java.util.List;
+    class A {
+      List collect(List items) {
+        return items.stream().toList();
+      }
+    }
+invalid:
+  - |-
+    import java.util.List;
+    class A {
+      int count(List items) {
+        int total = 0;
+        for (int index = 0; index != items.size(); index = index + 1) {
+          total = total + 1;
+        }
+        return total;
+      }
+    }

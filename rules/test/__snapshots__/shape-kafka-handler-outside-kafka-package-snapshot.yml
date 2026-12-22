@@ -1,0 +1,24 @@
+id: shape-kafka-handler-outside-kafka-package
+snapshots:
+  ? |-
+    package app.foo.service;
+    class OrderKafkaHandler implements MessageHandler<OrderMessage> {
+    }
+  : labels:
+    - source: |-
+        package app.foo.service;
+        class OrderKafkaHandler implements MessageHandler<OrderMessage> {
+        }
+      style: primary
+      start: 0
+      end: 92
+    - source: implements MessageHandler<OrderMessage>
+      style: secondary
+      start: 49
+      end: 88
+    - source: |-
+        class OrderKafkaHandler implements MessageHandler<OrderMessage> {
+        }
+      style: secondary
+      start: 25
+      end: 92

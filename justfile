@@ -8,3 +8,6 @@ issue-next slug wave:
 
 roadmap:
     java scripts/tracker.java roadmap
+
+rules-test:
+    java scripts/rules-test.java

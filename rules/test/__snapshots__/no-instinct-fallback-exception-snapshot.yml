@@ -1,0 +1,13 @@
+id: no-instinct-fallback-exception
+snapshots:
+  ? |-
+    class A {
+      void fail() {
+        throw new RuntimeException("boom");
+      }
+    }
+  : labels:
+    - source: throw new RuntimeException("boom");
+      style: primary
+      start: 30
+      end: 65

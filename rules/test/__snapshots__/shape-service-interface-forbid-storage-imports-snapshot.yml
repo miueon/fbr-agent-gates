@@ -1,0 +1,11 @@
+id: shape-service-interface-forbid-storage-imports
+snapshots:
+  ? |-
+    import core.framework.db.Database;
+    class OrderContract {
+    }
+  : labels:
+    - source: import core.framework.db.Database;
+      style: primary
+      start: 0
+      end: 34

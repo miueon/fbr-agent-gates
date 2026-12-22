@@ -4,6 +4,9 @@
 ruleDirs:
   - sg_rules
 
+testConfigs:
+  - testDir: test
+
 # File configuration
 include:
   - "**/*.java"

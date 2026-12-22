@@ -1,0 +1,11 @@
+id: shape-webserviceimpl-forbid-db-imports
+valid:
+  - |-
+    import core.framework.inject.Inject;
+    class OrderWebServiceImpl {
+    }
+invalid:
+  - |-
+    import core.framework.db.Database;
+    class OrderWebServiceImpl {
+    }

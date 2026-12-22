@@ -1,0 +1,13 @@
+id: shape-column-projection-class-name-must-end-with-view
+valid:
+  - |-
+    class OrderRowView {
+      @Column("name")
+      String name;
+    }
+invalid:
+  - |-
+    class OrderRow {
+      @Column("name")
+      String name;
+    }

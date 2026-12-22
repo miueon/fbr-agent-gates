@@ -1,0 +1,28 @@
+id: shape-webservice-must-be-under-api-package
+snapshots:
+  ? |-
+    package app.foo.api.order;
+    interface OrderWebService {
+    }
+  : labels:
+    - source: |-
+        package app.foo.api.order;
+        interface OrderWebService {
+        }
+      style: primary
+      start: 0
+      end: 56
+    - source: OrderWebService
+      style: secondary
+      start: 37
+      end: 52
+    - source: |-
+        interface OrderWebService {
+        }
+      style: secondary
+      start: 27
+      end: 56
+    - source: package app.foo.api.order;
+      style: secondary
+      start: 0
+      end: 26

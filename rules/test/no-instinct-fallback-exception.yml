@@ -1,0 +1,15 @@
+id: no-instinct-fallback-exception
+valid:
+  - |-
+    class A {
+      void fail() {
+        throw new BadRequestException("bad input");
+      }
+    }
+invalid:
+  - |-
+    class A {
+      void fail() {
+        throw new RuntimeException("boom");
+      }
+    }

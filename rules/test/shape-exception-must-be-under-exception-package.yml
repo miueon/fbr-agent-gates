@@ -1,0 +1,11 @@
+id: shape-exception-must-be-under-exception-package
+valid:
+  - |-
+    package app.foo.exception;
+    class OrderException extends RuntimeException {
+    }
+invalid:
+  - |-
+    package app.foo;
+    class OrderException extends RuntimeException {
+    }

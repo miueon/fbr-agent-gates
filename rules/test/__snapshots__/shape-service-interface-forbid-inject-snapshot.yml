@@ -1,0 +1,11 @@
+id: shape-service-interface-forbid-inject
+snapshots:
+  ? |-
+    import core.framework.inject.Inject;
+    class OrderContract {
+    }
+  : labels:
+    - source: import core.framework.inject.Inject;
+      style: primary
+      start: 0
+      end: 36

@@ -1,0 +1,11 @@
+id: shape-service-interface-forbid-domain-entity-annotations
+valid:
+  - |-
+    class OrderContract {
+      String name;
+    }
+invalid:
+  - |-
+    @Table("orders")
+    class OrderContract {
+    }

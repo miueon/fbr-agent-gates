@@ -1,0 +1,15 @@
+id: shape-property-annotation-forbidden-in-domain
+valid:
+  - |-
+    package app.foo.api;
+    class OrderDto {
+      @Property("name")
+      String name;
+    }
+invalid:
+  - |-
+    package app.foo.domain;
+    class OrderDto {
+      @Property("name")
+      String name;
+    }

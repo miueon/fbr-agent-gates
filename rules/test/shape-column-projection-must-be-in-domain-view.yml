@@ -1,0 +1,15 @@
+id: shape-column-projection-must-be-in-domain-view
+valid:
+  - |-
+    package app.foo.domain.view;
+    class OrderRowView {
+      @Column("name")
+      String name;
+    }
+invalid:
+  - |-
+    package app.foo;
+    class OrderRowView {
+      @Column("name")
+      String name;
+    }

@@ -1,0 +1,11 @@
+id: shape-service-interface-forbid-domain-entity-annotations
+snapshots:
+  ? |-
+    @Table("orders")
+    class OrderContract {
+    }
+  : labels:
+    - source: '@Table("orders")'
+      style: primary
+      start: 0
+      end: 16

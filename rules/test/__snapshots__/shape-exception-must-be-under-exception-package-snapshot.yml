@@ -1,0 +1,24 @@
+id: shape-exception-must-be-under-exception-package
+snapshots:
+  ? |-
+    package app.foo;
+    class OrderException extends RuntimeException {
+    }
+  : labels:
+    - source: |-
+        package app.foo;
+        class OrderException extends RuntimeException {
+        }
+      style: primary
+      start: 0
+      end: 66
+    - source: OrderException
+      style: secondary
+      start: 23
+      end: 37
+    - source: |-
+        class OrderException extends RuntimeException {
+        }
+      style: secondary
+      start: 17
+      end: 66

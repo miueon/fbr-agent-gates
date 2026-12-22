@@ -1,0 +1,11 @@
+id: shape-webserviceimpl-forbid-contract-annotation-imports
+snapshots:
+  ? |-
+    import core.framework.api.web.service.GET;
+    class OrderWebServiceImpl {
+    }
+  : labels:
+    - source: import core.framework.api.web.service.GET;
+      style: primary
+      start: 0
+      end: 42

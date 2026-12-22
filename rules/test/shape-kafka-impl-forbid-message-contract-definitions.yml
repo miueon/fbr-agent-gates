@@ -1,0 +1,9 @@
+id: shape-kafka-impl-forbid-message-contract-definitions
+valid:
+  - |-
+    class OrderHandler {
+    }
+invalid:
+  - |-
+    class OrderMessage {
+    }

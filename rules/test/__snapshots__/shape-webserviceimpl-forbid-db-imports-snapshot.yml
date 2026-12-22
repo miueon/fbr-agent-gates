@@ -1,0 +1,11 @@
+id: shape-webserviceimpl-forbid-db-imports
+snapshots:
+  ? |-
+    import core.framework.db.Database;
+    class OrderWebServiceImpl {
+    }
+  : labels:
+    - source: import core.framework.db.Database;
+      style: primary
+      start: 0
+      end: 34

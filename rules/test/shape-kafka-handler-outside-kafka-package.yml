@@ -1,0 +1,11 @@
+id: shape-kafka-handler-outside-kafka-package
+valid:
+  - |-
+    package app.foo.kafka.handler;
+    class OrderKafkaHandler implements MessageHandler<OrderMessage> {
+    }
+invalid:
+  - |-
+    package app.foo.service;
+    class OrderKafkaHandler implements MessageHandler<OrderMessage> {
+    }

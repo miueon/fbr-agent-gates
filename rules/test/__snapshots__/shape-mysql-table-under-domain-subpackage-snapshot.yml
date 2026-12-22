@@ -1,0 +1,30 @@
+id: shape-mysql-table-under-domain-subpackage
+snapshots:
+  ? |-
+    package app.foo.domain.view;
+    @Table("orders")
+    class X {
+      String name;
+    }
+  : labels:
+    - source: |-
+        package app.foo.domain.view;
+        @Table("orders")
+        class X {
+          String name;
+        }
+      style: primary
+      start: 0
+      end: 72
+    - source: |-
+        @Table("orders")
+        class X {
+          String name;
+        }
+      style: secondary
+      start: 29
+      end: 72
+    - source: package app.foo.domain.view;
+      style: secondary
+      start: 0
+      end: 28

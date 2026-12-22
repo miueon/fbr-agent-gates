@@ -1,0 +1,24 @@
+id: shape-controller-outside-controller-package
+snapshots:
+  ? |-
+    package app.foo.web;
+    class OrderController implements Controller {
+    }
+  : labels:
+    - source: |-
+        package app.foo.web;
+        class OrderController implements Controller {
+        }
+      style: primary
+      start: 0
+      end: 68
+    - source: implements Controller
+      style: secondary
+      start: 43
+      end: 64
+    - source: |-
+        class OrderController implements Controller {
+        }
+      style: secondary
+      start: 21
+      end: 68

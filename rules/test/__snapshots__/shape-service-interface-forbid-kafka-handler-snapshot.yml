@@ -1,0 +1,10 @@
+id: shape-service-interface-forbid-kafka-handler
+snapshots:
+  ? |-
+    public class OrderHandler implements MessageHandler<OrderMessage> {
+    }
+  : labels:
+    - source: implements MessageHandler<OrderMessage>
+      style: primary
+      start: 26
+      end: 65

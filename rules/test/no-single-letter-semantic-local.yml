@@ -1,0 +1,17 @@
+id: no-single-letter-semantic-local
+valid:
+  - |-
+    class A {
+      String trimmed(String input) {
+        String tenantId = input.trim();
+        return tenantId;
+      }
+    }
+invalid:
+  - |-
+    class A {
+      String trimmed(String input) {
+        String t = input.trim();
+        return t;
+      }
+    }

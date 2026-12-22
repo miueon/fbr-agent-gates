@@ -1,0 +1,17 @@
+id: no-adjacent-stream-filter
+valid:
+  - |-
+    import java.util.List;
+    class A {
+      List collect(List items) {
+        return items.stream().filter(item -> !item.isBlank()).toList();
+      }
+    }
+invalid:
+  - |-
+    import java.util.List;
+    class A {
+      List collect(List items) {
+        return items.stream().filter(item -> item.startsWith("a")).filter(item -> !item.isBlank()).toList();
+      }
+    }

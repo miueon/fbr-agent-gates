@@ -1,0 +1,14 @@
+id: no-increment-decrement
+snapshots:
+  ? |-
+    class A {
+      int next(int value) {
+        value++;
+        return value;
+      }
+    }
+  : labels:
+    - source: value++
+      style: primary
+      start: 38
+      end: 45

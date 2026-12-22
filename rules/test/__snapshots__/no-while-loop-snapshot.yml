@@ -1,0 +1,19 @@
+id: no-while-loop
+snapshots:
+  ? |-
+    class A {
+      int next(int value) {
+        while (value != 10) {
+          value = value + 1;
+        }
+        return value;
+      }
+    }
+  : labels:
+    - source: |-
+        while (value != 10) {
+              value = value + 1;
+            }
+      style: primary
+      start: 38
+      end: 90

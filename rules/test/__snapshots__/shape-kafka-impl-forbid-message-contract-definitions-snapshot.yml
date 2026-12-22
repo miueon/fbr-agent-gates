@@ -1,0 +1,16 @@
+id: shape-kafka-impl-forbid-message-contract-definitions
+snapshots:
+  ? |-
+    class OrderMessage {
+    }
+  : labels:
+    - source: |-
+        class OrderMessage {
+        }
+      style: primary
+      start: 0
+      end: 22
+    - source: OrderMessage
+      style: secondary
+      start: 6
+      end: 18

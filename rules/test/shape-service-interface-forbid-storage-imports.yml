@@ -1,0 +1,11 @@
+id: shape-service-interface-forbid-storage-imports
+valid:
+  - |-
+    import core.framework.db.DBEnumValue;
+    class OrderContract {
+    }
+invalid:
+  - |-
+    import core.framework.db.Database;
+    class OrderContract {
+    }

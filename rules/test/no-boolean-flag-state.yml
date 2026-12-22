@@ -1,0 +1,19 @@
+id: no-boolean-flag-state
+valid:
+  - |-
+    class A {
+      boolean check(boolean input) {
+        return input;
+      }
+    }
+invalid:
+  - |-
+    class A {
+      boolean check(boolean input) {
+        boolean found = false;
+        if (input) {
+          found = true;
+        }
+        return found;
+      }
+    }

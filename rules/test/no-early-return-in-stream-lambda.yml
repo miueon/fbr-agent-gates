@@ -1,0 +1,20 @@
+id: no-early-return-in-stream-lambda
+valid:
+  - |-
+    import java.util.List;
+    class A {
+      List collect(List items) {
+        return items.stream().map(item -> item.isBlank() ? "fallback" : item.trim()).toList();
+      }
+    }
+invalid:
+  - |-
+    import java.util.List;
+    class A {
+      List collect(List items) {
+        return items.stream().map(item -> {
+          if (item.isBlank()) return "fallback";
+          return item.trim();
+        }).toList();
+      }
+    }
