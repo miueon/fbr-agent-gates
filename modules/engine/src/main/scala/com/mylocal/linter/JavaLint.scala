@@ -1,10 +1,5 @@
-//> using scala 3.9.0
-//> using dep com.github.javaparser:javaparser-core:3.28.0
-//> using dep com.github.javaparser:javaparser-symbol-solver-core:3.28.0
-//> using dep org.typelevel::cats-effect:3.5.7
 package com.mylocal.linter
 
-import cats.effect.ExitCode
 import cats.effect.IO
 import cats.effect.std.Semaphore
 import cats.effect.unsafe.implicits.global
@@ -159,7 +154,8 @@ private final case class PreparedScan(
   syntaxFileScans: Seq[PreparedFileScan],
   semanticModuleScans: Seq[SemanticModuleScan],
   syntaxMaxWorkers: Int,
-  semanticMaxWorkers: Int
+  semanticMaxWorkers: Int,
+  incompleteSemanticExecution: List[String]
 )
 
 private final case class StreamMethodCallAnalysis(
@@ -891,6 +887,12 @@ private object PlacementRepoIndex:
     else if normalizedPath.contains("/api/") then "api"
     else "other"
 
+enum JavaLintResult:
+  case Help(lines: List[String])
+  case Usage(lines: List[String])
+  case Completed(report: ScanReport)
+  case Incomplete(diagnostics: List[String])
+
 object JavaLint:
   private val adHocModuleName = ":adhoc"
 
@@ -1242,32 +1244,47 @@ object JavaLint:
     preferStringsFormatRule
   )
 
-  def main(args: Array[String]): Unit =
-    val exitCode = runCli(args).unsafeRunSync()
-    sys.exit(if exitCode == ExitCode.Success then 0 else 1)
-
-  private def runCli(args: Array[String]): IO[ExitCode] =
+  def invoke(args: Array[String]): JavaLintResult =
     parseOptions(args) match
       case Left(message) =>
-        IO.blocking(printUsage(message)).as(ExitCode.Error)
+        val lines = usageLines(message)
+        if message == ScanCliOptions.helpRequestedMessage then JavaLintResult.Help(lines)
+        else JavaLintResult.Usage(lines)
       case Right(options) =>
-        for
-          report <- scan(options)
-          _ <- IO.blocking(render(report))
-        yield if report.hasFailures then ExitCode.Error else ExitCode.Success
+        scan(options).unsafeRunSync() match
+          case Left(incomplete) => JavaLintResult.Incomplete(incomplete)
+          case Right(report)    => JavaLintResult.Completed(report)
 
-  private def scan(options: ScanCliOptions): IO[ScanReport] =
+  private def usageLines(message: String): List[String] =
+    List(
+      message,
+      "",
+      "JavaLint -- module-aware local semantic Java lint",
+      "",
+      "Usage:",
+      "  ./tools/java-lint.sc [--module <gradle-module>] [--rules <rule1,rule2>] <File.java> [<File2.java> ...]",
+      "",
+      "Available rules:"
+    ) ++ rules.map(rule => s"  - ${rule.id.padTo(42, ' ')}${rule.description}").toList
+
+  private def scan(options: ScanCliOptions): IO[Either[List[String], ScanReport]] =
     for
       root <- IO(Paths.get("").toAbsolutePath.normalize)
       metadata <- IO.blocking(RepoMetadata.load(root))
       prepared <- prepareScan(options, root, metadata)
-      syntaxResults <- runSyntaxPhase(prepared.syntaxFileScans, prepared.syntaxMaxWorkers)
-      semanticResults <- runSemanticPhase(prepared.semanticModuleScans, prepared.semanticMaxWorkers, root, metadata)
-    yield
-      val findings = (syntaxResults.flatMap(_.findings) ++ semanticResults.flatMap(_.findings))
-        .sortBy(finding => (finding.file, finding.line, finding.rule))
-      val errors = prepared.errors ++ syntaxResults.flatMap(_.errors) ++ semanticResults.flatMap(_.errors)
-      ScanReport(findings, errors)
+      result <-
+        if prepared.incompleteSemanticExecution.nonEmpty then
+          IO.pure(Left(prepared.incompleteSemanticExecution))
+        else
+          for
+            syntaxResults <- runSyntaxPhase(prepared.syntaxFileScans, prepared.syntaxMaxWorkers)
+            semanticResults <- runSemanticPhase(prepared.semanticModuleScans, prepared.semanticMaxWorkers, root, metadata)
+          yield
+            val findings = (syntaxResults.flatMap(_.findings) ++ semanticResults.flatMap(_.findings))
+              .sortBy(finding => (finding.file, finding.line, finding.rule))
+            val errors = prepared.errors ++ syntaxResults.flatMap(_.errors) ++ semanticResults.flatMap(_.errors)
+            Right(ScanReport(findings, errors))
+    yield result
 
   private def prepareScan(
     options: ScanCliOptions,
@@ -1297,20 +1314,29 @@ object JavaLint:
       val syntaxFileScans = contexts.flatMap(context => prepareFileScan(context, syntaxRules))
       val semanticFileScans = contexts.flatMap(context => prepareFileScan(context, semanticRules))
 
+      val incompleteSemanticExecution = mutable.ListBuffer.empty[String]
       val semanticModuleScans = semanticFileScans
         .groupBy(_.context.module.path)
         .toSeq
         .sortBy(_._1)
-        .map { case (_, fileScans) =>
+        .flatMap { case (_, fileScans) =>
           val module = fileScans.head.context.module
-          SemanticModuleScan(
-            module = module,
-            fileScans = fileScans.sortBy(_.context.displayPath),
-            sourceRoots = moduleSourceRoots(metadata, module),
-            externalClasspath =
-              if module.path == adHocModuleName then Nil
-              else ExternalClasspathResolver.resolve(metadata.transitiveExternalDependencies(module.path))
-          )
+          val classpathResult =
+            if module.path == adHocModuleName then Right(Nil)
+            else ExternalClasspathResolver.resolve(metadata.transitiveExternalDependencies(module.path))
+          classpathResult match
+            case Left(diagnostic) =>
+              incompleteSemanticExecution += s"incomplete semantic execution for module ${module.path}: $diagnostic"
+              None
+            case Right(externalClasspath) =>
+              Some(
+                SemanticModuleScan(
+                  module = module,
+                  fileScans = fileScans.sortBy(_.context.displayPath),
+                  sourceRoots = moduleSourceRoots(metadata, module),
+                  externalClasspath = externalClasspath
+                )
+              )
         }
 
       val availableProcessors = math.max(1, Runtime.getRuntime.availableProcessors())
@@ -1319,7 +1345,8 @@ object JavaLint:
         syntaxFileScans = syntaxFileScans,
         semanticModuleScans = semanticModuleScans,
         syntaxMaxWorkers = math.min(availableProcessors, math.max(1, syntaxFileScans.size)),
-        semanticMaxWorkers = math.min(availableProcessors, math.max(1, semanticModuleScans.size))
+        semanticMaxWorkers = math.min(availableProcessors, math.max(1, semanticModuleScans.size)),
+        incompleteSemanticExecution = incompleteSemanticExecution.toList
       )
     }
 
@@ -1401,29 +1428,8 @@ object JavaLint:
   ): Seq[LintFinding] =
     rules.flatMap(rule => rule.scan(context, fileIndex, semanticMemoOpt))
 
-  private def render(report: ScanReport): Unit =
-    report.errors.foreach(error => println(s"error: $error"))
-
-    if report.findings.isEmpty then
-      if report.errors.isEmpty then println("No violations found")
-    else
-      report.findings.foreach(finding => println(finding.render))
-
   private def parseOptions(args: Array[String]): Either[String, ScanCliOptions] =
     Try(ScanCliOptions.parse(args)).toEither.left.map(_.getMessage)
-
-  private def printUsage(message: String): Unit =
-    println(message)
-    println()
-    println("JavaLint -- module-aware local semantic Java lint")
-    println()
-    println("Usage:")
-    println("  ./tools/java-lint.sc [--module <gradle-module>] [--rules <rule1,rule2>] <File.java> [<File2.java> ...]")
-    println()
-    println("Available rules:")
-    rules.foreach { rule =>
-      println(s"  - ${rule.id.padTo(42, ' ')}${rule.description}")
-    }
 
   private def resolveModule(
     metadata: RepoMetadata,

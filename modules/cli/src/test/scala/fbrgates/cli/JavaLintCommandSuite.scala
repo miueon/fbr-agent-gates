@@ -1,0 +1,47 @@
+package fbrgates.cli
+
+import com.mylocal.tooling.LintFinding
+import com.mylocal.tooling.ScanReport
+
+class JavaLintCommandSuite extends munit.FunSuite:
+
+  test("--help lists the wave-2 java-lint rule catalog and exits 0"):
+    val outcome = JavaLintCommand.run(List("--help"))
+    assertEquals(outcome.exitCode, ExitCodes.Clean)
+    assertEquals(outcome.stderr, Nil)
+    val ruleLines = outcome.stdout.filter(_.startsWith("  - "))
+    assertEquals(ruleLines.size, 61)
+    val text = ruleLines.mkString("\n")
+    assert(text.contains("no-fully-qualified-names-in-code"))
+    assert(text.contains("NO_SYSTEM_OUT"))
+    assert(text.contains("shape-service-forbid-trivial-converter-wrapper"))
+
+  test("a finding maps to the 009 record with the java-lint rule witness and no invented span"):
+    val mapped = JavaLintCommand.toFinding(
+      LintFinding("backend/A.java", 12, "prefer-strings-format", "Use format.", "warning"),
+    )
+    assertEquals(mapped.file, "backend/A.java")
+    assertEquals(mapped.line, 12)
+    assertEquals(mapped.span, None)
+    assertEquals(mapped.severity, Severity.Warning)
+    assertEquals(mapped.engine, "java-lint")
+    assertEquals(mapped.witness, "java-lint@prefer-strings-format")
+    assertEquals(mapped.message, "Use format.")
+    assertEquals(JavaLintCommand.toFinding(LintFinding("B.java", 3, "NO_SYSTEM_OUT", "No.", "error")).severity, Severity.Error)
+
+  test("report exit follows the CLI contract: error findings 1, warnings-only 0"):
+    val warningOnly = JavaLintCommand.reportOutcome(
+      ScanReport(List(LintFinding("A.java", 1, "logger-field-shape", "Shape.", "warning"))),
+    )
+    assertEquals(warningOnly.exitCode, ExitCodes.Clean)
+    assertEquals(warningOnly.stderr, Nil)
+    val errorFinding = JavaLintCommand.reportOutcome(
+      ScanReport(List(LintFinding("A.java", 1, "NO_SYSTEM_OUT", "No.", "error"))),
+    )
+    assertEquals(errorFinding.exitCode, ExitCodes.FindingsAtError)
+
+  test("scan errors exit 1 and stay off stdout"):
+    val withError = JavaLintCommand.reportOutcome(ScanReport(Nil, List("File not found: --rule")))
+    assertEquals(withError.exitCode, ExitCodes.FindingsAtError)
+    assertEquals(withError.stdout, Nil)
+    assertEquals(withError.stderr, List("error: File not found: --rule"))

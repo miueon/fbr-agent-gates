@@ -36,7 +36,7 @@ object Commands:
     Command("shape", "run the ast-grep shape rules", None, args => ShapeCommand.run(args))
 
   val javaLint: Command =
-    Command("java-lint", "run the absorbed JavaLint engine", Some("011"), stub("java-lint", "011"))
+    Command("java-lint", "run the absorbed JavaLint engine", None, args => JavaLintCommand.run(args))
 
   val errorProne: Command =
     Command("error-prone", "run the absorbed Error Prone checks", Some("012"), stub("error-prone", "012"))

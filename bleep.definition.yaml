@@ -15,6 +15,7 @@ projects:
     folder: modules/engine
     extends: template-jvm
     sources: [src/main/scala]
+    dependencies: [com.github.javaparser:javaparser-core:3.28.0, com.github.javaparser:javaparser-symbol-solver-core:3.28.0, org.typelevel::cats-effect:3.5.7, io.get-coursier::coursier:2.1.26]
   rules:
     folder: modules/rules
     extends: template-jvm

@@ -22,6 +22,9 @@ public final class DeterministicJar {
 
     private static final Instant FIXED_TIME = Instant.parse("1980-01-01T00:00:00Z");
 
+    private static final Map<String, Integer> SKIPPED_MODULE_INFO = new TreeMap<>();
+    private static final Map<String, Integer> RELOCATED_LICENSE_NOTICE = new TreeMap<>();
+
     private record InputEntry(String name, byte[] bytes, String origin) {}
 
     public static void main(String[] args) throws Exception {
@@ -97,6 +100,8 @@ public final class DeterministicJar {
             }
         }
         System.out.println("DeterministicJar: wrote " + out + " (" + sorted.size() + " entries)");
+        printCounts("skipped module-info descriptors", SKIPPED_MODULE_INFO);
+        printCounts("relocated license/notice entries", RELOCATED_LICENSE_NOTICE);
     }
 
     private static void writeEntry(ZipOutputStream zip, String name, byte[] bytes) throws IOException {
@@ -109,7 +114,12 @@ public final class DeterministicJar {
     }
 
     private static void add(Map<String, InputEntry> entries, Map<String, TreeSet<String>> services, String name, byte[] bytes, String origin) {
-        if (name.equals("META-INF/MANIFEST.MF") || name.equals("module-info.class")) {
+        if (name.equals("META-INF/MANIFEST.MF")) {
+            return;
+        }
+        if (name.equals("module-info.class")
+                || (name.startsWith("META-INF/versions/") && name.endsWith("/module-info.class"))) {
+            SKIPPED_MODULE_INFO.merge(artifactName(origin), 1, Integer::sum);
             return;
         }
         if ((name.startsWith("META-INF/") && (name.endsWith(".SF") || name.endsWith(".RSA") || name.endsWith(".DSA")))
@@ -132,10 +142,46 @@ public final class DeterministicJar {
                 throw new IllegalArgumentException("duplicate class entry " + name + " from " + previous.origin() + " and " + origin);
             }
             if (!java.util.Arrays.equals(previous.bytes(), bytes)) {
+                if (isLicenseOrNoticeEntry(name)) {
+                    relocateLicenseOrNotice(entries, name, bytes, origin);
+                    return;
+                }
                 throw new IllegalArgumentException("duplicate entry with differing bytes " + name + " from " + previous.origin() + " and " + origin);
             }
             return;
         }
         entries.put(name, new InputEntry(name, bytes, origin));
+    }
+
+    private static boolean isLicenseOrNoticeEntry(String name) {
+        return !name.endsWith(".class")
+                && (name.startsWith("META-INF/LICENSE") || name.startsWith("META-INF/NOTICE"));
+    }
+
+    private static void relocateLicenseOrNotice(Map<String, InputEntry> entries, String name, byte[] bytes, String origin) {
+        String artifact = artifactName(origin);
+        String target = "META-INF/licenses/" + artifact + "/" + name;
+        InputEntry relocated = entries.get(target);
+        if (relocated == null) {
+            entries.put(target, new InputEntry(target, bytes, origin));
+            RELOCATED_LICENSE_NOTICE.merge(artifact + "!" + name, 1, Integer::sum);
+        } else if (!java.util.Arrays.equals(relocated.bytes(), bytes)) {
+            throw new IllegalArgumentException("duplicate entry with differing bytes " + target + " from " + relocated.origin() + " and " + origin);
+        }
+    }
+
+    private static String artifactName(String origin) {
+        Path path = Path.of(origin);
+        return path.getFileName() == null ? origin : path.getFileName().toString();
+    }
+
+    private static void printCounts(String label, Map<String, Integer> counts) {
+        if (counts.isEmpty()) return;
+        StringBuilder text = new StringBuilder();
+        for (Map.Entry<String, Integer> entry : counts.entrySet()) {
+            if (text.length() != 0) text.append(", ");
+            text.append(entry.getKey()).append('=').append(entry.getValue());
+        }
+        System.out.println("DeterministicJar: " + label + " " + text);
     }
 }

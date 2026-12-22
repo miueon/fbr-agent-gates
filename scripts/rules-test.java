@@ -220,23 +220,26 @@ public class RulesTest {
   }
   static Suite javaLintSuite(Path root) throws Exception {
     Suite suite = new Suite("java-lint");
-    List<String> catalog = catalogIds(root.resolve("engine/scala-cli/JavaLint.scala"),
+    List<String> catalog = catalogIds(root.resolve("modules/engine/src/main/scala/com/mylocal/linter/JavaLint.scala"),
         Pattern.compile("(?m)^\\s+id = \"([^\"]+)\""));
     List<Expectation> expectations = expectations("java-lint", root, suite);
     Path stage = stageFixtureRoot(root, "java-lint", "java-lint");
     List<String> files = fixtureFiles(stage, "java-lint");
     Map<String, Map<String, TreeSet<Integer>>> actual = new TreeMap<>();
+    Path jar = javaLintJar(root, suite);
+    if (jar == null) return suite;
     List<String> args = new ArrayList<>(files);
-    Proc proc = runEngine(root.resolve("engine/scala-cli/java-lint.sc"), args, stage, 900);
-    Pattern finding = Pattern.compile("^tools/fixtures/java-lint/(.+):(\\d+): ([^:]+): ");
+    Proc proc = runJavaLint(jar, args, stage, 900);
+    Pattern finding = Pattern.compile("^tools/fixtures/java-lint/([^:]+):(\\d+): (\\S+) \\(([a-z]+)\\)");
     for (String line : proc.stdout().split("\\n")) {
       Matcher m = finding.matcher(line);
       if (m.find()) {
         actual.computeIfAbsent(m.group(1), k -> new TreeMap<>())
             .computeIfAbsent(m.group(3), k -> new TreeSet<>()).add(Integer.parseInt(m.group(2)));
-      } else if (line.startsWith("error:")) {
-        suite.fail("java-lint engine error: " + line);
       }
+    }
+    for (String line : proc.stderr().split("\\n")) {
+      if (line.startsWith("error:")) suite.fail("java-lint engine error: " + line);
     }
     int cases = compareExpectations("java-lint", expectations, catalog, JL_UNCOVERED, actual, root, suite);
     if (suite.failures.isEmpty()) {
@@ -300,7 +303,7 @@ public class RulesTest {
     }
     Map<String, Set<String>> corpusByEngine = Map.of(
         "ast-grep", new TreeSet<>(activeAstGrepIds(root, suite)),
-        "java-lint", new TreeSet<>(catalogIds(root.resolve("engine/scala-cli/JavaLint.scala"),
+        "java-lint", new TreeSet<>(catalogIds(root.resolve("modules/engine/src/main/scala/com/mylocal/linter/JavaLint.scala"),
             Pattern.compile("(?m)^\\s+id = \"([^\"]+)\""))),
         "error-prone", new TreeSet<>(catalogIds(root.resolve("engine/scala-cli/ErrorProneLocal.scala"),
             Pattern.compile("displayId = \"([^\"]+)\""))));
@@ -531,6 +534,59 @@ public class RulesTest {
       throw new IOException("command timed out after " + timeoutSeconds + "s: " + command.get(0));
     }
     return new Proc(process.exitValue(), Files.readString(out), Files.readString(err));
+  }
+
+  // java-lint is absorbed into the Kyo CLI (issue 011): the suite runs the packaged
+  // jar's java-lint subcommand so it exercises the same entrypoint a user would.
+  static Path javaLintJar(Path root, Suite suite) throws IOException {
+    Path target = root.resolve("modules/cli/target");
+    Path jar = null;
+    if (Files.isDirectory(target)) {
+      try (Stream<Path> stream = Files.list(target)) {
+        for (Path candidate : stream.toList()) {
+          String name = candidate.getFileName().toString();
+          if (!name.startsWith("fbr-gates-") || !name.endsWith(".jar")) continue;
+          if (jar == null || Files.getLastModifiedTime(candidate).compareTo(Files.getLastModifiedTime(jar)) > 0) {
+            jar = candidate;
+          }
+        }
+      }
+    }
+    if (jar == null) {
+      suite.fail("java-lint suite needs the packaged CLI jar; run `just package` first");
+      return null;
+    }
+    long jarTime = Files.getLastModifiedTime(jar).toMillis();
+    List<Path> inputRoots = List.of(
+        root.resolve("modules/cli/src"),
+        root.resolve("modules/engine/src"),
+        root.resolve("modules/rules/src"),
+        root.resolve("bleep.definition.yaml"));
+    for (Path inputRoot : inputRoots) {
+      if (!Files.exists(inputRoot)) continue;
+      if (Files.isRegularFile(inputRoot)) {
+        if (Files.getLastModifiedTime(inputRoot).toMillis() > jarTime) {
+          suite.fail("java-lint suite jar is older than " + root.relativize(inputRoot) + "; run `just package` first");
+          return null;
+        }
+        continue;
+      }
+      try (Stream<Path> stream = Files.walk(inputRoot)) {
+        for (Path input : stream.filter(Files::isRegularFile).toList()) {
+          if (Files.getLastModifiedTime(input).toMillis() > jarTime) {
+            suite.fail("java-lint suite jar is older than " + root.relativize(input) + "; run `just package` first");
+            return null;
+          }
+        }
+      }
+    }
+    return jar;
+  }
+
+  static Proc runJavaLint(Path jar, List<String> args, Path cwd, long timeoutSeconds) throws Exception {
+    List<String> command = new ArrayList<>(List.of("java", "-jar", jar.toString(), "java-lint"));
+    command.addAll(args);
+    return run(command, cwd, timeoutSeconds);
   }
 
   static Proc runEngine(Path script, List<String> args, Path cwd, long timeoutSeconds) throws Exception {
