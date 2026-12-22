@@ -1,0 +1,4 @@
+# Approved local-only projections from the canonical Gates checkout.
+# Build state stays checkout-local; never add .bleep, .bsp, target or caches.
+docs
+AGENTS.md
