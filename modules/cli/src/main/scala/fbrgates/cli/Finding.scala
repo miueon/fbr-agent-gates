@@ -9,6 +9,15 @@ enum Severity derives CanEqual:
     case Severity.Info    => "info"
     case Severity.Hint    => "hint"
 
+object Severity:
+
+  def fromRender(value: String): Severity =
+    value.trim.toLowerCase match
+      case "error"          => Severity.Error
+      case "warning" | "warn" => Severity.Warning
+      case "hint"           => Severity.Hint
+      case _                => Severity.Info
+
 final case class SourceSpan(startLine: Int, startColumn: Int, endLine: Int, endColumn: Int)
 
 final case class Finding(

@@ -19,6 +19,7 @@ projects:
     folder: modules/rules
     extends: template-jvm
     sources: [src/main/scala]
+    resources: [../../rules]
   cli:
     folder: modules/cli
     extends: template-jvm

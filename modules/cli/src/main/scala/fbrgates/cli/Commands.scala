@@ -33,7 +33,7 @@ object Commands:
   )
 
   val shape: Command =
-    Command("shape", "run the ast-grep shape rules", Some("010"), stub("shape", "010"))
+    Command("shape", "run the ast-grep shape rules", None, args => ShapeCommand.run(args))
 
   val javaLint: Command =
     Command("java-lint", "run the absorbed JavaLint engine", Some("011"), stub("java-lint", "011"))
@@ -48,7 +48,7 @@ object Commands:
     Command("rules", "inspect and test the rule corpus", Some("013"), stub("rules", "013"))
 
   val doctor: Command =
-    Command("doctor", "report platform, engine and corpus health", Some("013"), stub("doctor", "013"))
+    Command("doctor", "report platform, engine and corpus health", None, args => DoctorCommand.run(args))
 
   val registry: List[Command] = List(version, shape, javaLint, errorProne, all, rules, doctor)
 

@@ -1,11 +1,17 @@
 package fbrgates.cli
 
+import fbrgates.rules.RuleCorpus
+
 class CliSuite extends munit.FunSuite:
 
   test("version prints gate, engine and corpus identity and exits 0"):
     val outcome = Cli.run(List("version"))
     assertEquals(outcome.exitCode, ExitCodes.Clean)
-    assertEquals(outcome.stdout, List("fbr-gates 0.1.0  ast-grep none  rules none  engine kyo"))
+    assert(RuleCorpus.hash.matches("[0-9a-f]{64}"))
+    assertEquals(
+      outcome.stdout,
+      List(s"fbr-gates 0.1.0  ast-grep 0.45.3  rules ${RuleCorpus.hash}  engine kyo"),
+    )
     assertEquals(outcome.stderr, Nil)
 
   test("--help exits 0 and lists the registry commands"):
@@ -27,14 +33,12 @@ class CliSuite extends munit.FunSuite:
     assertEquals(outcome.exitCode, ExitCodes.Usage)
     assert(outcome.stderr.head.contains("unknown command bogus"))
 
-  test("stub subcommands exit 3 naming their owning issue"):
+  test("unimplemented subcommands exit 3 naming their owning issue"):
     val expectations = List(
-      ("shape", "010"),
       ("java-lint", "011"),
       ("error-prone", "012"),
       ("all", "013"),
       ("rules", "013"),
-      ("doctor", "013"),
     )
     expectations.foreach { case (name, issue) =>
       val outcome = Cli.run(List(name))
@@ -46,3 +50,18 @@ class CliSuite extends munit.FunSuite:
         s"$name diagnostic",
       )
     }
+
+  test("shape without files is a usage error"):
+    val outcome = Cli.run(List("shape"))
+    assertEquals(outcome.exitCode, ExitCodes.Usage)
+    assertEquals(outcome.stdout, Nil)
+    assert(outcome.stderr.head.contains("shape requires at least one file"))
+    val badFormat = Cli.run(List("shape", "--format", "xml", "SomeFile.java"))
+    assertEquals(badFormat.exitCode, ExitCodes.Usage)
+    assert(badFormat.stderr.head.contains("unknown format xml"))
+
+  test("doctor fails closed when no embedded asset is on the classpath"):
+    val outcome = Cli.run(List("doctor"))
+    assertEquals(outcome.exitCode, ExitCodes.EngineUnavailable)
+    assertEquals(outcome.stdout, Nil)
+    assert(outcome.stderr.head.startsWith("fbr-gates:"))

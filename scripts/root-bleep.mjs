@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -153,6 +153,47 @@ function testProject(project, suites) {
   return 0;
 }
 
+function hostNativePlatformKey() {
+  const os =
+    process.platform === "linux"
+      ? "linux"
+      : process.platform === "darwin"
+        ? "darwin"
+        : process.platform === "win32"
+          ? "windows"
+          : process.platform;
+  const arch = process.arch === "x64" ? "x64" : process.arch === "arm64" ? "arm64" : process.arch;
+  const libc = os === "linux" ? "-gnu" : "";
+  return `${os}-${arch}${libc}`;
+}
+
+function stagePackageResources() {
+  const staging = path.join(repoRoot, "modules/cli/target/package-staging");
+  rmSync(staging, { recursive: true, force: true });
+  mkdirSync(staging, { recursive: true });
+  cpSync(path.join(repoRoot, "rules/sgconfig.yml"), path.join(staging, "sgconfig.yml"));
+  cpSync(path.join(repoRoot, "rules/sg_rules"), path.join(staging, "sg_rules"), { recursive: true });
+  const platformKey = hostNativePlatformKey();
+  const nativeBinary = path.join(repoRoot, "native", platformKey, "ast-grep");
+  if (existsSync(nativeBinary)) {
+    const destDir = path.join(staging, "native", platformKey);
+    mkdirSync(destDir, { recursive: true });
+    cpSync(nativeBinary, path.join(destDir, "ast-grep"));
+    const license = path.join(repoRoot, "native", platformKey, "LICENSE");
+    if (existsSync(license)) cpSync(license, path.join(destDir, "LICENSE"));
+    const sha = createHash("sha256")
+      .update(readFileSync(path.join(destDir, "ast-grep")))
+      .digest("hex");
+    writeFileSync(path.join(staging, "native/checksums.properties"), `${platformKey}=${sha}\n`);
+    console.log(`root-bleep: embedded native asset ${platformKey} sha256=${sha}`);
+  } else {
+    console.log(
+      `root-bleep: warning: no native asset for ${platformKey} at native/${platformKey}/ast-grep; packaged jar will fail closed (exit 3) on shape/doctor until a release asset is acquired (issue 014)`,
+    );
+  }
+  return staging;
+}
+
 function packageJar() {
   const compileStatus = compileProjects(["engine", "rules", "cli"]);
   if (compileStatus !== 0) return compileStatus;
@@ -163,11 +204,13 @@ function packageJar() {
   const jars = depJars("cli");
   const outJar = path.join(repoRoot, "modules/cli/target", `fbr-gates-${GATE_VERSION}.jar`);
   mkdirSync(path.dirname(outJar), { recursive: true });
+  const stagingDir = stagePackageResources();
   const packStatus = spawn("java", [
     "scripts/DeterministicJar.java",
     outJar,
     MAIN_CLASS,
     ...dirs,
+    stagingDir,
     ...jars,
   ]);
   if (packStatus !== 0) return packStatus;
