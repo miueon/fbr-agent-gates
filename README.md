@@ -20,8 +20,8 @@ docs/,local-only documentation repository; excluded from this repository and nev
 ## Ownership boundary
 
 During waves 1 and 2, `fbr-project` remains the runtime consumer of these gates and the source of the pinned, frozen reference revision.
-After the wave 3 cutover (issue 015), `fbr-project` retains only a version-pinned bootstrap that names a release and its checksum.
-No rule or engine source may exist in both repositories after the cutover.
+After the wave 3 cutover (issue 015), `fbr-project` keeps its original lint sources in place as a long-term read-only reference and adds only a version-pinned bootstrap as the default entrypoint; those originals are never deleted, moved or overwritten.
+The Gates repository is the distribution authority after the cutover.
 
 ## Gate
 
