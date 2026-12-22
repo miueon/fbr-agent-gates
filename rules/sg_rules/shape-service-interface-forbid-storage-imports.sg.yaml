@@ -1,0 +1,30 @@
+id: shape-service-interface-forbid-storage-imports
+language: java
+severity: error
+message: |
+  Service-interface modules must be contracts-only. Storage/runtime imports are forbidden here.
+
+  Move DB/Mongo/Redis/Cache usage to the corresponding *-service implementation module.
+
+note: "Shape constraint: *-service-interface contains contracts only"
+
+files:
+  - "**/*-service-interface/**"
+
+rule:
+  any:
+    - all:
+        - kind: import_declaration
+        - pattern: import core.framework.db.$$$;
+        - not:
+            pattern: import core.framework.db.DBEnumValue;
+    - all:
+        - kind: import_declaration
+        - pattern: import core.framework.mongo.$$$;
+        - not:
+            pattern: import core.framework.mongo.MongoEnumValue;
+    - kind: import_declaration
+      pattern: import core.framework.redis.$$$;
+    - kind: import_declaration
+      pattern: import core.framework.cache.$$$;
+

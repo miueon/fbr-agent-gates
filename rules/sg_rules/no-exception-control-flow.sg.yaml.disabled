@@ -1,0 +1,33 @@
+id: no-exception-control-flow
+language: java
+severity: error
+message: |
+  Exception used for control flow detected. Use Optional/Either/sealed types instead.
+
+  Bad:
+    try {
+      String value = map.get(key);
+      if (value == null) throw new NotFoundException();
+      return value;
+    } catch (NotFoundException e) {
+      return defaultValue;
+    }
+
+  Good:
+    return Optional.ofNullable(map.get(key))
+        .orElse(defaultValue);
+
+  Or use sealed types:
+    sealed interface Result<T> permits Success, Failure {}
+    record Success<T>(T value) implements Result<T> {}
+    record Failure<T>(String error) implements Result<T> {}
+
+  FP Principle: Domain errors are data, not control flow.
+  Exception-driven control flow is forbidden.
+
+note: "Violates Imperative Red Flags: Exception-driven loops / control"
+
+rule:
+  kind: return_statement
+  inside:
+    kind: catch_clause

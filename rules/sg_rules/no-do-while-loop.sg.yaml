@@ -1,0 +1,25 @@
+id: no-do-while-loop
+language: java
+severity: warning
+message: |
+  Do-while loop detected. Stream-first: prefer a Stream encoding for recurrence, state progression, or bounded iteration.
+
+  Preferred, in order:
+  1. Stream transformations (map/filter/flatMap) for element work
+  2. reduce/collect for folds
+  3. Stream.iterate(seed, next) or Stream.iterate(seed, hasNext, next) for recurrence / state progression
+  4. IntStream.range / IntStream.iterate for bounded indexed iteration
+
+  A do-while body that must run at least once is usually a Stream.iterate seed plus the same pipeline: the seed is the guaranteed first element, and the progression carries the state.
+
+  Narrow exception: a conventional loop stays legal only when an otherwise-valid Stream encoding would obscure genuinely sequential or effectful control flow (polling an external resource until it closes, retrying with backoff, advancing a shared cursor). State the reason in review; the exception is not a default.
+
+  Recursion is not the alternative: Java, javac and HotSpot have no tail-call optimization, so replacing a loop with recursion trades it for a StackOverflowError on large inputs. Production recursion is banned outright by the Error Prone check no-production-recursion.
+
+  This warning does not mean "rewrite the do-while as a for loop": the traditional for-loop is linted as ERROR too, and neither loop form is the default shape.
+
+note: "Stream-first warning; a conventional loop is a narrow sequential/effectful escape hatch, not a rewrite target"
+
+rule:
+  kind: do_statement
+  pattern: do { $$$BODY } while ($CONDITION);

@@ -1,0 +1,137 @@
+# AST-grep configuration for FBR Project
+# This file configures AST-grep to enforce functional programming patterns
+
+ruleDirs:
+  - sg_rules
+
+# File configuration
+include:
+  - "**/*.java"
+
+exclude:
+  - "**/build/**"
+  - "**/.gradle/**"
+  - "**/node_modules/**"
+  - "**/*.min.js"
+  - "**/generated/**"
+  - "**/target/**"
+
+# Test file patterns
+testFiles:
+  - "**/*Test.java"
+  - "**/*Tests.java"
+  - "**/test/**"
+
+# Language configuration
+language: java
+
+# Output configuration
+output:
+  format: github
+  colors: true
+
+# Rule configuration
+rules:
+  # Error rules - these will cause build failures
+  no-traditional-for-loop:
+    severity: error
+  no-increment-decrement:
+    severity: error
+  no-null-return:
+    severity: error
+  no-mutable-accumulator:
+    severity: error
+  no-instinct-fallback-exception:
+    severity: error
+  no-exception-control-flow:
+    severity: error
+
+  # Warning rules - these will show as warnings
+  no-while-loop:
+    severity: warning
+  no-do-while-loop:
+    severity: warning
+  no-early-return-control-flow:
+    severity: warning
+  no-adjacent-stream-map:
+    severity: hint
+  no-adjacent-stream-filter:
+    severity: hint
+
+  # Shape constraint rules - these will show as warnings
+  shape-enum-constant-list-format:
+    severity: warning
+  shape-builder-must-be-under-service-builder:
+    severity: warning
+  shape-client-must-be-under-client-package:
+    severity: warning
+  shape-column-projection-class-name-must-end-with-view:
+    severity: warning
+  shape-column-projection-must-be-in-domain-view:
+    severity: warning
+  shape-controller-outside-controller-package:
+    severity: warning
+  shape-converter-must-be-under-service-package:
+    severity: warning
+  shape-exception-must-be-under-exception-package:
+    severity: warning
+  shape-service-forbid-thin-service-relay:
+    severity: warning
+  shape-service-forbid-trivial-converter-wrapper:
+    severity: warning
+  shape-forbid-kakfa-package-typo:
+    severity: warning
+  shape-kafka-handler-outside-kafka-package:
+    severity: warning
+  shape-kafka-impl-forbid-message-contract-definitions:
+    severity: warning
+  shape-mongo-collection-outside-domain-collection-package:
+    severity: warning
+  shape-mysql-table-outside-domain-folder:
+    severity: warning
+  shape-mysql-table-under-domain-subpackage:
+    severity: warning
+  shape-property-annotation-forbidden-in-domain:
+    severity: warning
+  shape-service-interface-forbid-controller:
+    severity: warning
+  shape-service-interface-forbid-controller-import:
+    severity: warning
+  shape-service-interface-forbid-domain-entity-annotations:
+    severity: warning
+  shape-service-interface-forbid-inject:
+    severity: warning
+  shape-service-interface-forbid-kafka-handler:
+    severity: warning
+  shape-service-interface-forbid-kafka-handler-import:
+    severity: warning
+  shape-service-interface-forbid-storage-imports:
+    severity: warning
+  shape-service-interface-kafka-contracts-forbid-methods:
+    severity: warning
+  shape-web-package-forbid-database-import:
+    severity: warning
+  shape-web-package-forbid-storage-imports:
+    severity: warning
+  shape-webserviceimpl-forbid-contract-annotation-imports:
+    severity: warning
+  shape-webserviceimpl-forbid-db-imports:
+    severity: warning
+  shape-webserviceimpl-forbid-inject-storage-types:
+    severity: warning
+  shape-webserviceimpl-forbid-storage-imports:
+    severity: warning
+  shape-webservice-must-be-under-api-package:
+    severity: warning
+
+# Fix configuration
+fix:
+  # Only allow auto-fix for specific rules
+  rules:
+    - no-null-return
+
+# Ignore patterns for specific rules
+ignore:
+  # Example: ignore specific rules in certain directories
+  # no-traditional-for-loop:
+  #   - "**/legacy/**"

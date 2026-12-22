@@ -1,0 +1,40 @@
+id: shape-forbid-computation-in-persisted-document
+language: java
+severity: warning
+message: |
+  Computation inside a persisted document (@Collection / @Table).
+
+  A document describes stored state. Calculation, aggregation or algorithm logic living on the document cannot be
+  reused by callers that never load the document, cannot be verified without the schema, and silently diverges when the
+  stored shape changes.
+
+  Decision question: is this expression the document's own value semantics over its own fields (a derived predicate or
+  unit-bearing accessor), or is it business calculation that belongs to a service/calculator that treats the document
+  as plain data? Keep the first, move the second.
+
+note: "Advisory smell check only: value semantics over own fields stay; business calculation belongs to a service"
+
+files:
+  - "**/src/main/java/**/*.java"
+
+rule:
+  all:
+    - kind: method_declaration
+    - not:
+        has:
+          field: name
+          regex: "^(equals|hashCode|toString|compareTo)$"
+    - has:
+        stopBy: end
+        any:
+          - kind: for_statement
+          - kind: enhanced_for_statement
+          - kind: while_statement
+          - kind: do_statement
+    - inside:
+        kind: class_declaration
+        stopBy: end
+        has:
+          stopBy: end
+          kind: annotation
+          regex: '^@(Collection|Table)'

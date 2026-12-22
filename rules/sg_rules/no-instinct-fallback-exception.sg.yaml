@@ -1,0 +1,38 @@
+id: no-instinct-fallback-exception
+language: java
+severity: error
+message: |
+  Instinct fallback exception detected. Production app code in this repo must use a core-ng builtin exception or a
+  local custom exception with explicit error-code ownership.
+
+  Preferred replacements:
+  - invalid request / parse / unsupported client input -> BadRequestException
+  - missing entity / missing dependency -> NotFoundException
+  - invalid state transition / duplicate / already processed -> ConflictException
+  - auth / permission failure -> UnauthorizedException or ForbiddenException
+  - upstream HTTP/service failure -> RemoteServiceException
+  - module-owned boundary contract -> local *Exception that implements ErrorCode and carries @ResponseStatus
+
+  Banned instinct fallback exceptions in v1:
+  - RuntimeException
+  - IllegalStateException
+  - IllegalArgumentException
+  - UnsupportedOperationException
+
+  Watchlist for future enforcement:
+  - NullPointerException
+  - NoSuchElementException
+  - IndexOutOfBoundsException
+  - AssertionError
+
+note: "Boundary exceptions must carry explicit error codes; use core-ng or local custom exceptions"
+
+files:
+  - "**/src/main/java/**/*.java"
+
+rule:
+  any:
+    - pattern: throw new RuntimeException($$$ARGS);
+    - pattern: throw new IllegalStateException($$$ARGS);
+    - pattern: throw new IllegalArgumentException($$$ARGS);
+    - pattern: throw new UnsupportedOperationException($$$ARGS);

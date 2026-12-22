@@ -1,0 +1,29 @@
+id: no-mutable-accumulator
+language: java
+severity: error
+message: |
+  Mutable accumulator pattern detected. Use Stream.reduce() or collect() instead.
+
+  Bad:
+    List<String> result = new ArrayList<>();
+    for (Item item : items) { result.add(item.getName()); }
+
+  Good:
+    List<String> result = items.stream()
+        .map(Item::getName)
+        .collect(Collectors.toList());
+
+  FP Principle: Accumulators should not be constructed by mutation.
+  Use reduce or collect instead.
+
+note: "Violates Imperative Red Flags: Accumulators constructed by mutation"
+
+rule:
+  any:
+    - kind: expression_statement
+      inside:
+        any:
+          - kind: for_statement
+          - kind: enhanced_for_statement
+          - kind: while_statement
+      pattern: $VAR.add($$$);

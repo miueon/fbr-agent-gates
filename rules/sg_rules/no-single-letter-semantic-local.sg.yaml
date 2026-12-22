@@ -1,0 +1,30 @@
+id: no-single-letter-semantic-local
+language: java
+severity: hint
+message: |
+  Single-letter local name carrying domain meaning.
+
+  A one-letter name forces every later reader to re-derive what the value is. Conventional counters (i, j, k, n) and
+  coordinates (x, y) are excluded because their meaning is positional and local.
+
+  Decision question: does this value have a domain role (location, tenant, draft, message, tracking)? Name that role.
+  If the value genuinely has no role beyond its position, it is usually a leftover and can be inlined.
+
+note: "Advisory naming smell only: rename to the domain concept, or inline a value that carries no role"
+
+files:
+  - "**/src/main/java/**/*.java"
+
+rule:
+  kind: local_variable_declaration
+  has:
+    kind: variable_declarator
+    all:
+      - has:
+          field: name
+          kind: identifier
+          regex: "^[a-z]$"
+      - not:
+          has:
+            field: name
+            regex: "^[ijknxy]$"

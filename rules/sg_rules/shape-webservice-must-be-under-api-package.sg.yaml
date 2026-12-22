@@ -1,0 +1,26 @@
+id: shape-webservice-must-be-under-api-package
+language: java
+severity: warning
+message: |
+  *WebService interface must live directly in its `api` package, not in a domain sub-package.
+
+note: "Shape constraint: WebService contracts live at app.<module>.api; the DTOs they serve live in api/<domain>"
+
+constraints:
+  NAME:
+    regex: ".*WebService$"
+
+rule:
+  all:
+    - kind: program
+
+    - has:
+        kind: interface_declaration
+        has:
+          field: name
+          kind: identifier
+          pattern: $NAME
+
+    - has:
+        kind: package_declaration
+        regex: '\.api\.'
