@@ -218,7 +218,7 @@ public class RulesTest {
     if (jar == null) return suite;
     List<String> args = new ArrayList<>(files);
     Proc proc = runJavaLint(jar, args, stage, 900);
-    Pattern finding = Pattern.compile("^tools/fixtures/java-lint/([^:]+):(\\d+): (\\S+) \\(([a-z]+)\\)");
+    Pattern finding = Pattern.compile("^tools/fixtures/java-lint/([^:]+):(\\d+): (\\S+) \\(([a-z]+), java-lint\\)");
     for (String line : proc.stdout().split("\\n")) {
       Matcher m = finding.matcher(line);
       if (m.find()) {
@@ -251,7 +251,7 @@ public class RulesTest {
     List<String> args = new ArrayList<>(List.of("--module", ":backend:fixtures"));
     args.addAll(files);
     Proc proc = runErrorProne(jar, args, stage, 900);
-    Pattern finding = Pattern.compile("^tools/fixtures/error-prone/(.+):(\\d+): (\\S+) \\(([a-z]+)\\)");
+    Pattern finding = Pattern.compile("^tools/fixtures/error-prone/(.+):(\\d+): (\\S+) \\(([a-z]+), error-prone\\)");
     for (String line : proc.stdout().split("\\n")) {
       Matcher m = finding.matcher(line);
       if (m.find()) {

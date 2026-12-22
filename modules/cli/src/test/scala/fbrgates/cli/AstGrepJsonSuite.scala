@@ -16,7 +16,7 @@ class AstGrepJsonSuite extends munit.FunSuite:
           span = Some(SourceSpan(4, 5, 4, 21)),
           rule = "no-while-loop",
           severity = Severity.Warning,
-          engine = "ast-grep",
+          engine = EngineId.AstGrep,
           message = "While loop detected. Stream-first: prefer a Stream encoding.\n    Second paragraph.",
           witness = "ast-grep@0.45.3",
         ),
@@ -27,7 +27,7 @@ class AstGrepJsonSuite extends munit.FunSuite:
     val finding = AstGrepFinding.parseLine(sampleLine, "ast-grep@0.45.3").get
     assertEquals(
       ReportRender.human(finding),
-      "src/A.java:4: no-while-loop (warning) While loop detected.",
+      "src/A.java:4: no-while-loop (warning, ast-grep) While loop detected.",
     )
 
   test("json rendering keeps stable field order on one physical line"):

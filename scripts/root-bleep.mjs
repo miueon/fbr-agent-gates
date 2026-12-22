@@ -173,6 +173,8 @@ function stagePackageResources() {
   mkdirSync(staging, { recursive: true });
   cpSync(path.join(repoRoot, "rules/sgconfig.yml"), path.join(staging, "sgconfig.yml"));
   cpSync(path.join(repoRoot, "rules/sg_rules"), path.join(staging, "sg_rules"), { recursive: true });
+  cpSync(path.join(repoRoot, "rules/rule-ledger.csv"), path.join(staging, "rule-ledger.csv"));
+  cpSync(path.join(repoRoot, "rules/test"), path.join(staging, "test"), { recursive: true });
   const platformKey = hostNativePlatformKey();
   const nativeBinary = path.join(repoRoot, "native", platformKey, "ast-grep");
   if (existsSync(nativeBinary)) {

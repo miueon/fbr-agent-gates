@@ -33,21 +33,17 @@ class CliSuite extends munit.FunSuite:
     assertEquals(outcome.exitCode, ExitCodes.Usage)
     assert(outcome.stderr.head.contains("unknown command bogus"))
 
-  test("unimplemented subcommands exit 3 naming their owning issue"):
-    val expectations = List(
-      ("all", "013"),
-      ("rules", "013"),
-    )
-    expectations.foreach { case (name, issue) =>
-      val outcome = Cli.run(List(name))
-      assertEquals(outcome.exitCode, ExitCodes.EngineUnavailable, s"$name exit code")
-      assertEquals(outcome.stdout, Nil, s"$name stdout")
-      assertEquals(
-        outcome.stderr,
-        List(s"fbr-gates: $name is not available in this build (issue $issue)"),
-        s"$name diagnostic",
-      )
-    }
+  test("all without files and rules without a subcommand resolve through their handlers"):
+    val allOutcome = Cli.run(List("all"))
+    assertEquals(allOutcome.exitCode, ExitCodes.Usage)
+    assertEquals(allOutcome.stdout, Nil)
+    assert(allOutcome.stderr.head.contains("all requires at least one file"))
+    val rulesOutcome = Cli.run(List("rules"))
+    assertEquals(rulesOutcome.exitCode, ExitCodes.Clean)
+    assert(rulesOutcome.stdout.mkString("\n").contains("rules list"))
+    val rulesBogus = Cli.run(List("rules", "bogus"))
+    assertEquals(rulesBogus.exitCode, ExitCodes.Usage)
+    assert(rulesBogus.stderr.head.contains("unknown rules subcommand bogus"))
 
   test("shape without files is a usage error"):
     val outcome = Cli.run(List("shape"))

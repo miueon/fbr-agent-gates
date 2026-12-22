@@ -41,7 +41,7 @@ object AstGrepFinding:
             span = span,
             rule = rule,
             severity = severity,
-            engine = "ast-grep",
+            engine = EngineId.AstGrep,
             message = message,
             witness = witness,
           ),

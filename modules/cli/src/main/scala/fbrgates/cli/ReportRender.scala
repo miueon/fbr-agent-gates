@@ -1,9 +1,25 @@
 package fbrgates.cli
 
+enum FormatOption derives CanEqual:
+  case Human, Json
+
+  def render: String = this match
+    case FormatOption.Human => "human"
+    case FormatOption.Json  => "json"
+
+object FormatOption:
+
+  def fromRender(value: String): Option[FormatOption] =
+    value.trim.toLowerCase match
+      case "human" => Some(FormatOption.Human)
+      case "json"  => Some(FormatOption.Json)
+      case _       => None
+
 object ReportRender:
 
   def human(finding: Finding): String =
-    val base = s"${finding.file}:${finding.line}: ${finding.rule} (${finding.severity.render})"
+    val base =
+      s"${finding.file}:${finding.line}: ${finding.rule} (${finding.severity.render}, ${finding.engine.render})"
     val message = firstSentence(finding.message)
     if message.isEmpty then base else s"$base $message"
 
@@ -18,7 +34,7 @@ object ReportRender:
     fields += s""""line":${finding.line}"""
     fields += s""""rule":${quoted(finding.rule)}"""
     fields += s""""severity":${quoted(finding.severity.render)}"""
-    fields += s""""engine":${quoted(finding.engine)}"""
+    fields += s""""engine":${quoted(finding.engine.render)}"""
     fields += s""""message":${quoted(finding.message)}"""
     finding.span.foreach { span =>
       fields += s""""span":{"startLine":${span.startLine},"startColumn":${span.startColumn},"endLine":${span.endLine},"endColumn":${span.endColumn}}"""

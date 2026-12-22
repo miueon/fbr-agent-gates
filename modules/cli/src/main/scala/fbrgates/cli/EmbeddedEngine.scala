@@ -111,6 +111,49 @@ object EmbeddedEngine:
   def ensureRules(): Either[EngineError, RulesExtraction] =
     withExtractionLock(extractRulesLocked())
 
+  def testCorpusPaths(): List[String] =
+    val declarations = RuleCorpus.listResourceDir("test").filter(_.endsWith(".yml")).map(name => s"test/$name")
+    val snapshots =
+      RuleCorpus.listResourceDir("test/__snapshots__").filter(_.endsWith(".yml")).map(name => s"test/__snapshots__/$name")
+    (declarations ++ snapshots).sorted
+
+  def ensureTestCorpus(): Either[EngineError, Path] =
+    withExtractionLock(extractTestCorpusLocked())
+
+  private def extractTestCorpusLocked(): Either[EngineError, Path] =
+    val entries = testCorpusPaths().flatMap(path => RuleCorpus.readResource(path).map(bytes => (path, bytes)))
+    if entries.isEmpty then Left(EngineError.MissingResource("test"))
+    else
+      val hash = RuleCorpus.computeHash(entries)
+      val directory = rulesDir()
+      val marker = directory.resolve(".test-corpus-hash")
+      val alreadyExtracted =
+        Try(Files.readString(marker).trim).toOption.contains(hash) &&
+          entries.forall { case (relativePath, _) => Files.exists(directory.resolve(relativePath)) }
+      if alreadyExtracted then Right(directory)
+      else
+        val created = Try(Files.createDirectories(directory)).toOption
+        created match
+          case None => Left(EngineError.ExtractionFailed(s"cannot create rules directory $directory"))
+          case Some(_) =>
+            val failures = entries.flatMap { case (relativePath, bytes) =>
+              writeAtomically(directory.resolve(relativePath), bytes)
+            }
+            failures.headOption match
+              case Some(error) => Left(error)
+              case None =>
+                writeAtomically(marker, (hash + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8)) match
+                  case Some(error) => Left(error)
+                  case None        => Right(directory)
+
+  def extractedCorpusHash(rulesDir: Path): Option[String] =
+    val entries = RuleCorpus.corpusFiles.flatMap { relativePath =>
+      val file = rulesDir.resolve(relativePath)
+      if Files.exists(file) then Try(Files.readAllBytes(file)).toOption.map(bytes => (relativePath, bytes)) else None
+    }
+    if entries.size == RuleCorpus.corpusFiles.size then Some(RuleCorpus.computeHash(entries)) else None
+
+
   private def withExtractionLock[A](body: => Either[EngineError, A]): Either[EngineError, A] =
     val lockResult = Try {
       Files.createDirectories(versionDir())

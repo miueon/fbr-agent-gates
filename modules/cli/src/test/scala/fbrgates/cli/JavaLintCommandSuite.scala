@@ -24,7 +24,7 @@ class JavaLintCommandSuite extends munit.FunSuite:
     assertEquals(mapped.line, 12)
     assertEquals(mapped.span, None)
     assertEquals(mapped.severity, Severity.Warning)
-    assertEquals(mapped.engine, "java-lint")
+    assertEquals(mapped.engine, EngineId.JavaLint)
     assertEquals(mapped.witness, "java-lint@prefer-strings-format")
     assertEquals(mapped.message, "Use format.")
     assertEquals(JavaLintCommand.toFinding(LintFinding("B.java", 3, "NO_SYSTEM_OUT", "No.", "error")).severity, Severity.Error)

@@ -12,38 +12,86 @@ object ErrorProneCommand:
   private val errorPrefix: String = "FBRGATES_EP_ERROR "
 
   def run(args: List[String]): CliOutcome =
+    FormatExtraction.extract(args) match
+      case Left(formatOutcome) => formatOutcome
+      case Right((format, remaining)) => runWithFormat(remaining, format)
+
+  private def runWithFormat(args: List[String], format: FormatOption): CliOutcome =
+    renderScan(scan(args), format)
+
+  def outcomeFromWorker(
+      childExitCode: Int,
+      stdoutLines: List[String],
+      stderrLines: List[String],
+  ): CliOutcome =
+    outcomeFromWorker(childExitCode, stdoutLines, stderrLines, FormatOption.Human)
+
+  def outcomeFromWorker(
+      childExitCode: Int,
+      stdoutLines: List[String],
+      stderrLines: List[String],
+      format: FormatOption,
+  ): CliOutcome =
+    renderScan(scanWorkerResult(childExitCode, stdoutLines, stderrLines), format)
+
+  def scan(args: List[String]): EngineScanResult =
     ErrorProneChildLauncher.selfJar match
       case None =>
-        CliOutcome(
-          ExitCodes.EngineUnavailable,
+        EngineScanResult(
           Nil,
           List(
             s"fbr-gates: error-prone requires the packaged fbr-gates jar to re-exec itself as a child JVM on ${ErrorProneChildLauncher.jdkDescription}; required flags: ${ErrorProneChildLauncher.requiredFlagsDescription}",
           ),
+          ScanOutcomeClass.EngineUnavailable,
+          ExitCodes.EngineUnavailable,
         )
       case Some(jar) =>
         ErrorProneChildLauncher.launch(args, jar) match
           case Left(spawnError) =>
-            CliOutcome(
-              ExitCodes.EngineUnavailable,
+            EngineScanResult(
               Nil,
               List(
                 s"fbr-gates: could not start the error-prone child JVM on ${ErrorProneChildLauncher.jdkDescription}; required flags: ${ErrorProneChildLauncher.requiredFlagsDescription}; spawn error: $spawnError",
               ),
+              ScanOutcomeClass.EngineUnavailable,
+              ExitCodes.EngineUnavailable,
             )
-          case Right(child) => outcomeFromWorker(child.exitCode, child.stdoutLines, child.stderrLines)
+          case Right(child) => scanWorkerResult(child.exitCode, child.stdoutLines, child.stderrLines)
 
-  def outcomeFromWorker(childExitCode: Int, stdoutLines: List[String], stderrLines: List[String]): CliOutcome =
+  def scanWorkerResult(
+      childExitCode: Int,
+      stdoutLines: List[String],
+      stderrLines: List[String],
+  ): EngineScanResult =
     stdoutLines match
       case header :: payload if header.startsWith(protocolPrefix) =>
         val kind = header.stripPrefix(protocolPrefix).split(" ").headOption.getOrElse("")
         kind match
-          case "help"       => CliOutcome(ExitCodes.Clean, payload, stderrLines)
-          case "usage"      => CliOutcome(ExitCodes.Usage, Nil, payload ++ stderrLines)
-          case "incomplete" => CliOutcome(ExitCodes.EngineUnavailable, Nil, payload ++ stderrLines)
-          case "completed"  => completedOutcome(payload, stderrLines)
-          case _            => flagRejectionOutcome(childExitCode, stderrLines)
-      case _ => flagRejectionOutcome(childExitCode, stderrLines)
+          case "help"       => EngineScanResult(Nil, payload, ScanOutcomeClass.Help, ExitCodes.Clean)
+          case "usage"      => EngineScanResult(Nil, payload ++ stderrLines, ScanOutcomeClass.Usage, ExitCodes.Usage)
+          case "incomplete" => EngineScanResult(Nil, payload ++ stderrLines, ScanOutcomeClass.EngineUnavailable, ExitCodes.EngineUnavailable)
+          case "completed"  => scanCompleted(payload, stderrLines)
+          case _            => flagRejectionResult(childExitCode, stderrLines)
+      case _ => flagRejectionResult(childExitCode, stderrLines)
+
+  private def renderScan(result: EngineScanResult, format: FormatOption): CliOutcome =
+    result match
+      case EngineScanResult(_, lines, ScanOutcomeClass.Help, _) =>
+        CliOutcome(ExitCodes.Clean, lines, Nil)
+      case EngineScanResult(_, diagnostics, ScanOutcomeClass.Usage, _) =>
+        CliOutcome(ExitCodes.Usage, Nil, diagnostics)
+      case EngineScanResult(_, diagnostics, ScanOutcomeClass.EngineUnavailable, _) =>
+        CliOutcome(ExitCodes.EngineUnavailable, Nil, diagnostics)
+      case EngineScanResult(findings, diagnostics, ScanOutcomeClass.Completed, exitFloor) =>
+        CliOutcome(
+          FindingAggregation.exitCode(exitFloor, findings, isEngineFailed = false),
+          findings.map(finding =>
+            if format == FormatOption.Json then ReportRender.json(finding)
+            else ReportRender.human(finding)
+          ),
+          diagnostics,
+        )
+
 
   def toFinding(file: String, line: Int, rule: String, message: String, severity: String): Finding =
     Finding(
@@ -55,12 +103,15 @@ object ErrorProneCommand:
         case "warning" => Severity.Warning
         case "error"   => Severity.Error
         case other     => Severity.fromRender(other),
-      engine = "error-prone",
+      engine = EngineId.ErrorProne,
       message = message,
       witness = s"error-prone@$rule",
     )
 
-  private def completedOutcome(payload: List[String], stderrLines: List[String]): CliOutcome =
+  private def scanCompleted(
+      payload: List[String],
+      stderrLines: List[String],
+  ): EngineScanResult =
     val findings = ListBuffer.empty[Finding]
     val errors = ListBuffer.empty[String]
     var malformed = false
@@ -76,18 +127,18 @@ object ErrorProneCommand:
       else malformed = true
     }
     if malformed then
-      CliOutcome(
-        ExitCodes.EngineUnavailable,
+      EngineScanResult(
         Nil,
         List("fbr-gates: error-prone child produced a malformed protocol line; engine unavailable") ++ stderrLines,
+        ScanOutcomeClass.EngineUnavailable,
+        ExitCodes.EngineUnavailable,
       )
     else
-      CliOutcome(
-        exitCode =
-          if errors.nonEmpty || findings.exists(_.severity == Severity.Error) then ExitCodes.FindingsAtError
-          else ExitCodes.Clean,
-        stdout = findings.map(finding => ReportRender.human(finding)).toList,
-        stderr = errors.map(error => s"error: $error").toList ++ stderrLines,
+      EngineScanResult(
+        findings.toList,
+        errors.map(error => s"error: $error").toList ++ stderrLines,
+        ScanOutcomeClass.Completed,
+        if errors.nonEmpty then ExitCodes.FindingsAtError else ExitCodes.Clean,
       )
 
   private def decodeFinding(payload: String): Option[Finding] =
@@ -104,12 +155,13 @@ object ErrorProneCommand:
   private def decodeText(encoded: String): Option[String] =
     Try(new String(Base64.getDecoder.decode(encoded), StandardCharsets.UTF_8)).toOption
 
-  private def flagRejectionOutcome(childExitCode: Int, stderrLines: List[String]): CliOutcome =
+  private def flagRejectionResult(childExitCode: Int, stderrLines: List[String]): EngineScanResult =
     val childStderr = stderrLines.filter(_.trim.nonEmpty).take(5)
-    CliOutcome(
-      ExitCodes.EngineUnavailable,
+    EngineScanResult(
       Nil,
       List(
         s"fbr-gates: error-prone child JVM did not produce a worker result (child exit $childExitCode) on ${ErrorProneChildLauncher.jdkDescription}; required flags: ${ErrorProneChildLauncher.requiredFlagsDescription}",
       ) ++ childStderr.map(line => s"fbr-gates: child stderr: $line"),
+      ScanOutcomeClass.EngineUnavailable,
+      ExitCodes.EngineUnavailable,
     )

@@ -8,7 +8,7 @@ enum AssetSelection derives CanEqual:
 
 object AssetResolver:
 
-  val nativeAssetCommands: Set[String] = Set("shape", "doctor", "all")
+  val nativeAssetCommands: Set[String] = Set("shape", "doctor", "all", "rules")
 
   def needsNativeAsset(command: String): Boolean = nativeAssetCommands.contains(command)
 

@@ -35,4 +35,4 @@ class AssetResolverSuite extends munit.FunSuite:
     assert(!AssetResolver.needsNativeAsset("version"))
     assert(!AssetResolver.needsNativeAsset("java-lint"))
     assert(!AssetResolver.needsNativeAsset("error-prone"))
-    assert(!AssetResolver.needsNativeAsset("rules"))
+    assert(AssetResolver.needsNativeAsset("rules"))

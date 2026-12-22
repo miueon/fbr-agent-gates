@@ -26,20 +26,21 @@ final case class Finding(
     span: Option[SourceSpan],
     rule: String,
     severity: Severity,
-    engine: String,
+    engine: EngineId,
     message: String,
     witness: String,
 )
 
 object Finding:
 
-  def render(finding: Finding): String =
-    val spanText = finding.span match
-      case Some(span) => s":${span.startLine}:${span.startColumn}-${span.endLine}:${span.endColumn}"
-      case None       => ""
-    s"${finding.file}:${finding.line}$spanText: ${finding.rule} (${finding.severity.render}) ${finding.message} [${finding.engine} ${finding.witness}]"
-
-  def renderAll(findings: Seq[Finding]): List[String] = findings.map(render).toList
+  def sortKey(finding: Finding): (String, Int, String, String, String) =
+    (
+      finding.file,
+      finding.line,
+      finding.rule,
+      finding.engine.render,
+      finding.witness,
+    )
 
 object ExitCodes:
   val Clean: Int = 0
@@ -53,3 +54,35 @@ object FindingAggregation:
     if isEngineFailed then ExitCodes.EngineUnavailable
     else if findings.exists(_.severity == Severity.Error) then ExitCodes.FindingsAtError
     else ExitCodes.Clean
+
+  def exitCode(exitFloor: Int, findings: Seq[Finding], isEngineFailed: Boolean): Int =
+    if isEngineFailed then ExitCodes.EngineUnavailable
+    else if exitFloor == ExitCodes.Usage then ExitCodes.Usage
+    else if exitFloor == ExitCodes.FindingsAtError || findings.exists(_.severity == Severity.Error) then
+      ExitCodes.FindingsAtError
+    else ExitCodes.Clean
+
+object ExitPrecedence:
+
+  /**
+    * Total order over exit codes, strongest first:
+    * 3 engine unavailable dominates everything, 2 usage/configuration next,
+    * 1 error findings next, 0 clean weakest. `worst` computes the maximum
+    * under this order and is the only aggregation used by `all`.
+    */
+  def worst(codes: Iterable[Int]): Int =
+    codes.maxBy(code =>
+      code match
+        case ExitCodes.EngineUnavailable => 3
+        case ExitCodes.Usage             => 2
+        case ExitCodes.FindingsAtError   => 1
+        case _                           => 0
+    )
+
+object FindingPipeline:
+
+  def dedupe(findings: Seq[Finding]): List[Finding] =
+    findings.distinct.toList
+
+  def sort(findings: Seq[Finding]): List[Finding] =
+    findings.sortBy(Finding.sortKey).toList

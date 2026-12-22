@@ -17,14 +17,6 @@ object Commands:
   def versionLine: String =
     s"fbr-gates ${GateVersion.version}  ast-grep ${GateVersion.astGrepVersion}  rules ${RuleCorpus.hash}  engine ${EngineIdentity.name}"
 
-  private def stub(name: String, issue: String): List[String] => CliOutcome =
-    _ =>
-      CliOutcome(
-        ExitCodes.EngineUnavailable,
-        Nil,
-        List(s"fbr-gates: $name is not available in this build (issue $issue)"),
-      )
-
   val version: Command = Command(
     "version",
     "print gate, engine and corpus identity",
@@ -42,10 +34,10 @@ object Commands:
     Command("error-prone", "run the absorbed Error Prone checks", None, args => ErrorProneCommand.run(args))
 
   val all: Command =
-    Command("all", "run every gate and merge the findings", Some("013"), stub("all", "013"))
+    Command("all", "run every gate and merge the findings", None, args => AllCommand.run(args))
 
   val rules: Command =
-    Command("rules", "inspect and test the rule corpus", Some("013"), stub("rules", "013"))
+    Command("rules", "inspect and test the rule corpus", None, args => RulesCommand.run(args))
 
   val doctor: Command =
     Command("doctor", "report platform, engine and corpus health", None, args => DoctorCommand.run(args))
