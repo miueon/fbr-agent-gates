@@ -5,12 +5,31 @@ import com.mylocal.tooling.{LintFinding, ScanReport}
 import fbrgates.rules.EngineId
 import kyo.*
 
+import java.nio.file.{Path, Paths}
+
 object JavaLintCommand:
 
   def run(args: List[String])(using Frame): CliOutcome < Async =
     CliParsing.parseFormat(args) match
-      case Result.Failure(formatOutcome)       => Sync.defer(formatOutcome)
-      case Result.Success((format, remaining)) => scan(remaining).map(result => outcomeFor(result, format))
+      case Result.Failure(formatOutcome) => Sync.defer(formatOutcome)
+      case Result.Success((format, remaining)) =>
+        if ChangedFileSelector.containsChangedOption(remaining) && !CliParsing.containsHelpToken(remaining) then
+          runChanged(remaining, format)
+        else scan(remaining).map(result => outcomeFor(result, format))
+
+  private def runChanged(args: List[String], format: FormatOption)(using Frame): CliOutcome < Async =
+    val stripped = ChangedFileSelector.withoutChangedOption(args)
+    if ChangedFileSelector.explicitFileArguments(stripped).nonEmpty then Sync.defer(ChangedFileSelector.conflictOutcome)
+    else
+      for
+        invocationDir <- Sync.defer(Paths.get("").toAbsolutePath.normalize())
+        selection     <- ChangedFileSelector.select(invocationDir)
+        outcome <- selection match
+          case Result.Failure(outcome) => Sync.defer(outcome)
+          case Result.Success(selected) =>
+            if selected.files.isEmpty then Sync.defer(ChangedFileSelector.emptyOutcome)
+            else scanIn(stripped ++ selected.files, selected.repoRoot).map(result => outcomeFor(result, format))
+      yield outcome
 
   private def outcomeFor(result: EngineScanResult, format: FormatOption): CliOutcome = result match
     case EngineScanResult(findings, diagnostics, ScanOutcomeClass.Help, _) =>
@@ -30,7 +49,13 @@ object JavaLintCommand:
       CliOutcome(ExitCodes.EngineUnavailable, Nil, diagnostics)
 
   def scan(args: List[String])(using Frame): EngineScanResult < Async =
-    Abort.run[Any](JavaLint.invoke(args.toArray)).map {
+    scanEffect(JavaLint.invoke(args.toArray))
+
+  def scanIn(args: List[String], root: Path)(using Frame): EngineScanResult < Async =
+    scanEffect(JavaLint.invokeIn(args.toArray, root))
+
+  private def scanEffect(effect: JavaLintResult < Async)(using Frame): EngineScanResult < Async =
+    Abort.run[Any](effect).map {
       case Result.Success(result) => resultToScanResult(result)
       case Result.Failure(error)  => failedResult(error)
       case Result.Panic(error)    => failedResult(error)

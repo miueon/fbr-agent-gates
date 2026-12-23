@@ -1,6 +1,8 @@
 package fbrgates.cli
 import kyo.*
 
+import java.nio.file.Path
+
 enum ScanOutcomeClass derives CanEqual:
   case Completed, Usage, EngineUnavailable, Help
 
@@ -33,9 +35,11 @@ object EngineScanner:
       )
     }
 
-  def scanJavaLint(args: List[String])(using Frame): EngineScanResult < Async =
-    JavaLintCommand.scan(args)
+  def scanJavaLint(args: List[String], root: Maybe[Path])(using Frame): EngineScanResult < Async =
+    root match
+      case Present(repoRoot) => JavaLintCommand.scanIn(args, repoRoot)
+      case Absent            => JavaLintCommand.scan(args)
 
-  def scanErrorProne(args: List[String])(using Frame): EngineScanResult < (Async & Sync) =
-    ErrorProneCommand.scan(args)
+  def scanErrorProne(args: List[String], workDir: Maybe[kyo.Path])(using Frame): EngineScanResult < (Async & Sync) =
+    ErrorProneCommand.scan(args, workDir)
 end EngineScanner

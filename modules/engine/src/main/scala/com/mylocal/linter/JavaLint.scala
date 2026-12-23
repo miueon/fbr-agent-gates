@@ -102,9 +102,12 @@ object JavaLint:
   )
 
   def invoke(args: Array[String]): JavaLintResult < Async =
+    invokeIn(args, Paths.get("").toAbsolutePath.normalize())
+
+  def invokeIn(args: Array[String], root: Path): JavaLintResult < Async =
     ScanCliOptions.parse(args) match
       case Result.Success(options) =>
-        scan(options).map {
+        scan(options, root).map {
           case Result.Success(report)     => JavaLintResult.Completed(report)
           case Result.Failure(incomplete) => JavaLintResult.Incomplete(incomplete)
           case Result.Panic(t)            => throw t
@@ -123,7 +126,7 @@ object JavaLint:
       "JavaLint -- module-aware local semantic Java lint",
       "",
       "Usage:",
-      "  fbr-gates java-lint [--format human|json] [--module <gradle-module>] [--rules <id,...>] <File.java> [<File2.java> ...]",
+      "  fbr-gates java-lint [--format human|json] [--module <gradle-module>] [--rules <id,...>] [--changed] <File.java> [<File2.java> ...]",
       "",
       "Each file's Gradle module is inferred from its path and semantic checks run per",
       "inferred module, so mixed-module batches are supported; files outside a recognized",
@@ -131,8 +134,16 @@ object JavaLint:
       "of inferring. --rules restricts the scan to the comma-separated rule ids below;",
       "rule aliases are accepted as well.",
       "",
+      "--changed selects the files itself instead of naming them: staged and unstaged",
+      "changes relative to HEAD plus non-ignored untracked files, deduplicated, keeping",
+      "only existing .java files (committed changes are excluded; the baseline is HEAD).",
+      "It cannot be combined with explicit file paths. An empty selection exits 0 without",
+      "running any engine and reports 'no applicable .java files changed relative to HEAD'",
+      "on stderr; a Git discovery or command failure fails closed with exit 3.",
+      "",
       "Examples:",
       "  ./lint.sh java-lint <File.java>...",
+      "  ./lint.sh java-lint --changed",
       "  ./lint.sh java-lint --module :backend:service <File.java>...",
       "  ./lint.sh java-lint --rules NO_SYSTEM_OUT <File.java>...",
       "",
@@ -146,9 +157,8 @@ object JavaLint:
     ) ++ rules.map(rule => s"  - ${rule.id.padTo(42, ' ')}${rule.description}").toList
   end usageLines
 
-  private def scan(options: ScanCliOptions): Result[List[String], ScanReport] < Async =
+  private def scan(options: ScanCliOptions, root: Path): Result[List[String], ScanReport] < Async =
     for
-      root     <- Sync.defer(Paths.get("").toAbsolutePath.normalize)
       metadata <- Sync.defer(RepoMetadata.load(root))
       prepared <- prepareScan(options, root, metadata)
       result <-

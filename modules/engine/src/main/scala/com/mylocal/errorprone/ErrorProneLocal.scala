@@ -38,11 +38,12 @@ object ErrorProneLauncher:
       |Error Prone local semantic scan
       |
       |Usage:
-      |  fbr-gates error-prone [--format human|json] [--module <gradle-module>] [--rules <id,...>] <File.java> [<File2.java> ...]
+      |  fbr-gates error-prone [--format human|json] [--module <gradle-module>] [--rules <id,...>] [--changed] <File.java> [<File2.java> ...]
       |
       |Run `fbr-gates error-prone --help` for the full guide and check catalog.
       |Mixed-module batches are partitioned by owning Gradle module and source set;
-      |--module rejects files owned by a different module.
+      |--module rejects files owned by a different module. --changed selects staged,
+      |unstaged and untracked .java files vs HEAD instead of naming files.
       |""".stripMargin)
 end ErrorProneLauncher
 
@@ -389,7 +390,7 @@ object ErrorProneScan:
       "ErrorProneScan -- module-aware local Error Prone runner",
       "",
       "Usage:",
-      "  fbr-gates error-prone [--format human|json] [--module <gradle-module>] [--rules <id,...>] <File.java> [<File2.java> ...]",
+      "  fbr-gates error-prone [--format human|json] [--module <gradle-module>] [--rules <id,...>] [--changed] <File.java> [<File2.java> ...]",
       "",
       "The owning Gradle module is inferred from the files when --module is absent.",
       "",
@@ -413,6 +414,14 @@ object ErrorProneScan:
       "owner. Files outside every known module take the --module you pass:",
       "  ./lint.sh error-prone <mixed-module-files>...",
       "  ./lint.sh error-prone --module :backend:service <files-of-that-module>...",
+      "",
+      "--changed selects the files itself instead of naming them: staged and unstaged",
+      "changes relative to HEAD plus non-ignored untracked files, deduplicated, keeping",
+      "only existing .java files (committed changes are excluded; the baseline is HEAD).",
+      "It cannot be combined with explicit file paths. An empty selection exits 0 without",
+      "running any engine and reports 'no applicable .java files changed relative to HEAD'",
+      "on stderr; a Git discovery or command failure fails closed with exit 3:",
+      "  ./lint.sh error-prone --changed",
       "",
       "These checks report at warning severity, so warnings alone exit 0; exit 1 means",
       "scan or compiler errors (for example, unresolved ownership or a failed group).",

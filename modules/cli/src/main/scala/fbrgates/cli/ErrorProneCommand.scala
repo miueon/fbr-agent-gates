@@ -4,6 +4,7 @@ import fbrgates.rules.{EngineId, Severity}
 import kyo.*
 
 import java.nio.charset.StandardCharsets
+import java.nio.file.Paths
 import scala.collection.mutable.ListBuffer
 
 object ErrorProneCommand:
@@ -14,8 +15,27 @@ object ErrorProneCommand:
 
   def run(args: List[String])(using Frame): CliOutcome < Async =
     CliParsing.parseFormat(args) match
-      case Result.Failure(formatOutcome)       => Sync.defer(formatOutcome)
-      case Result.Success((format, remaining)) => runWithFormat(remaining, format)
+      case Result.Failure(formatOutcome) => Sync.defer(formatOutcome)
+      case Result.Success((format, remaining)) =>
+        if ChangedFileSelector.containsChangedOption(remaining) && !CliParsing.containsHelpToken(remaining) then
+          runChanged(remaining, format)
+        else runWithFormat(remaining, format)
+
+  private def runChanged(args: List[String], format: FormatOption)(using Frame): CliOutcome < Async =
+    val stripped = ChangedFileSelector.withoutChangedOption(args)
+    if ChangedFileSelector.explicitFileArguments(stripped).nonEmpty then Sync.defer(ChangedFileSelector.conflictOutcome)
+    else
+      for
+        invocationDir <- Sync.defer(Paths.get("").toAbsolutePath.normalize())
+        selection     <- ChangedFileSelector.select(invocationDir)
+        outcome <- selection match
+          case Result.Failure(outcome) => Sync.defer(outcome)
+          case Result.Success(selected) =>
+            if selected.files.isEmpty then Sync.defer(ChangedFileSelector.emptyOutcome)
+            else
+              scan(stripped ++ selected.files, Present(kyo.Path(selected.repoRoot.toString)))
+                .map(result => renderScan(result, format))
+      yield outcome
 
   private def runWithFormat(args: List[String], format: FormatOption)(using Frame): CliOutcome < Async =
     scan(args).map(result => renderScan(result, format))
@@ -35,7 +55,9 @@ object ErrorProneCommand:
   )(using Frame): CliOutcome < Sync =
     scanWorkerResult(childExitCode, stdoutLines, stderrLines).map(result => renderScan(result, format))
 
-  def scan(args: List[String])(using Frame): EngineScanResult < (Async & Sync) =
+  def scan(args: List[String], workDir: Maybe[kyo.Path] = Absent)(using
+      Frame
+  ): EngineScanResult < (Async & Sync) =
     for
       jdk <- ErrorProneChildLauncher.jdkDescription
       result <- ErrorProneChildLauncher.selfJar.fold(
@@ -49,13 +71,13 @@ object ErrorProneCommand:
             ExitCodes.EngineUnavailable
           )
         )
-      )(jar => launchAndScan(args, jar, jdk))
+      )(jar => launchAndScan(args, jar, jdk, workDir))
     yield result
 
-  private def launchAndScan(args: List[String], jar: kyo.Path, jdk: String)(using
+  private def launchAndScan(args: List[String], jar: kyo.Path, jdk: String, workDir: Maybe[kyo.Path])(using
       Frame
   ): EngineScanResult < (Async & Sync) =
-    ErrorProneChildLauncher.launch(args, jar).flatMap {
+    ErrorProneChildLauncher.launch(args, jar, workDir).flatMap {
       case Result.Failure(spawnError) =>
         Sync.defer(
           EngineScanResult(

@@ -2,26 +2,36 @@ package fbrgates.cli
 import caseapp.core.parser.Parser
 import kyo.*
 
-final case class ShapeArgs(format: FormatOption, files: List[String], rules: Set[String])
+final case class ShapeArgs(format: FormatOption, files: List[String], rules: Set[String], changed: Boolean)
 
 final case class ShapeOptions(
     format: String = "human",
-    @caseapp.ExtraName("rule") rules: List[String] = Nil
+    @caseapp.ExtraName("rule") rules: List[String] = Nil,
+    changed: Boolean = false
 )
 
 object ShapeCommand:
 
   def usageLines: List[String] =
     List(
-      "Usage: fbr-gates shape [--format human|json] [--rules <id,...>] <files>...",
+      "Usage: fbr-gates shape [--format human|json] [--rules <id,...>] [--changed] <files>...",
       "Runs the embedded ast-grep shape rules over the given files (at least one file is",
       "required) and reports findings as <file>:<line>: <rule> (<severity>, ast-grep)",
       "<message>, or one JSON object per finding with --format json. --rules restricts",
       "the output to the comma-separated ids (see rules list --engine ast-grep) and may",
       "be repeated.",
       "",
+      "--changed selects the files itself instead of naming them: staged and unstaged",
+      "changes relative to HEAD plus non-ignored untracked files, deduplicated, keeping",
+      "only existing .java files (committed changes are excluded; the baseline is HEAD).",
+      "It cannot be combined with explicit file paths. An empty selection exits 0",
+      "without running any engine and reports 'no applicable .java files changed",
+      "relative to HEAD' on stderr; a Git discovery or command failure fails closed",
+      "with exit 3 on stderr.",
+      "",
       "Examples:",
       "  ./lint.sh shape <files>...",
+      "  ./lint.sh shape --changed",
       "  ./lint.sh shape --format json --rules no-while-loop <files>...",
       ""
     ) ++ CliArgs.exitCodeLines
@@ -31,8 +41,13 @@ object ShapeCommand:
     else
       CliParsing.parse(args, Parser[ShapeOptions]).flatMap { (options, files) =>
         CliArgs.parseFormatValue(options.format).flatMap { format =>
-          if files.isEmpty then Result.fail(CliArgs.usageOutcome("shape requires at least one file"))
-          else Result.succeed(ShapeArgs(format, files, options.rules.flatMap(CliArgs.ruleIds).toSet))
+          if options.changed && files.nonEmpty then Result.fail(ChangedFileSelector.conflictOutcome)
+          else if files.isEmpty && !options.changed then
+            Result.fail(CliArgs.usageOutcome("shape requires at least one file"))
+          else
+            Result.succeed(
+              ShapeArgs(format, files, options.rules.flatMap(CliArgs.ruleIds).toSet, options.changed)
+            )
         }
       }
 
@@ -40,7 +55,25 @@ object ShapeCommand:
     parseArgs(args) match
       case Result.Failure(outcome) => Sync.defer(outcome)
       case Result.Success(shapeArgs) =>
-        EngineScanner.scanShape(shapeArgs).map(result => exitOutcome(result, shapeArgs.format))
+        if shapeArgs.changed then runChanged(shapeArgs)
+        else EngineScanner.scanShape(shapeArgs).map(result => exitOutcome(result, shapeArgs.format))
+
+  private def runChanged(shapeArgs: ShapeArgs)(using Frame): CliOutcome < Async =
+    for
+      invocationDir <- Sync.defer(java.nio.file.Paths.get("").toAbsolutePath.normalize())
+      selection     <- ChangedFileSelector.select(invocationDir)
+      outcome <- selection match
+        case Result.Failure(outcome) => Sync.defer(outcome)
+        case Result.Success(selected) =>
+          if selected.files.isEmpty then Sync.defer(ChangedFileSelector.emptyOutcome)
+          else
+            EngineScanner
+              .scanShape(
+                shapeArgs
+                  .copy(files = selected.files.map(file => selected.repoRoot.resolve(file).toString), changed = false)
+              )
+              .map(result => exitOutcome(result, shapeArgs.format))
+    yield outcome
 
   private def exitOutcome(result: EngineScanResult, format: FormatOption): CliOutcome =
     val stdoutLines =

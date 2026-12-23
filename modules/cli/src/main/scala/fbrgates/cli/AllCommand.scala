@@ -9,13 +9,15 @@ final case class AllArgs(
     format: FormatOption,
     files: List[String],
     rules: Maybe[Set[String]],
-    module: Maybe[String]
+    module: Maybe[String],
+    changed: Boolean
 )
 
 final case class AllOptions(
     format: String = "human",
     @caseapp.ExtraName("rule") rules: List[String] = Nil,
-    module: String = ""
+    module: String = "",
+    changed: Boolean = false
 )
 
 object AllCommand:
@@ -26,7 +28,7 @@ object AllCommand:
 
   def usageLines: List[String] =
     List(
-      "Usage: fbr-gates all [--format human|json] [--rules <id,...>] [--module <gradle-module>] <files>...",
+      "Usage: fbr-gates all [--format human|json] [--rules <id,...>] [--changed] [--module <gradle-module>] <files>...",
       "Runs ast-grep, java-lint and error-prone over the same files (at least one file is",
       "required), merges and de-duplicates their findings, prints them one per line (plus",
       "a count line in human format), and exits with the strongest engine exit code",
@@ -46,8 +48,17 @@ object AllCommand:
       "their versions) and production files keep the main compileClasspath. Gradle is the",
       "only classpath authority and a failed resolution fails that part closed (exit 3).",
       "",
+      "--changed selects the files itself instead of naming them: staged and unstaged",
+      "changes relative to HEAD plus non-ignored untracked files, deduplicated, keeping",
+      "only existing .java files (committed changes are excluded; the baseline is HEAD).",
+      "It cannot be combined with explicit file paths. An empty selection exits 0",
+      "without running any engine and reports 'no applicable .java files changed",
+      "relative to HEAD' on stderr; a Git discovery or command failure fails closed",
+      "with exit 3 on stderr.",
+      "",
       "Examples:",
       "  ./lint.sh all <files>...",
+      "  bash lint.sh all --changed",
       "  ./lint.sh all --format json --rules no-while-loop,NO_SYSTEM_OUT <files>...",
       ""
     ) ++ CliArgs.exitCodeLines
@@ -57,14 +68,17 @@ object AllCommand:
     else
       CliParsing.parse(args, Parser[AllOptions]).flatMap { (options, files) =>
         CliArgs.parseFormatValue(options.format).flatMap { format =>
-          if files.isEmpty then Result.fail(CliArgs.usageOutcome("all requires at least one file"))
+          if options.changed && files.nonEmpty then Result.fail(ChangedFileSelector.conflictOutcome)
+          else if files.isEmpty && !options.changed then
+            Result.fail(CliArgs.usageOutcome("all requires at least one file"))
           else
             Result.succeed(
               AllArgs(
                 format,
                 files,
                 if options.rules.isEmpty then Absent else Present(options.rules.flatMap(CliArgs.ruleIds).toSet),
-                if options.module.isEmpty then Absent else Present(options.module)
+                if options.module.isEmpty then Absent else Present(options.module),
+                options.changed
               )
             )
         }
@@ -110,18 +124,55 @@ object AllCommand:
     ledgerDefectOutcome match
       case Present(outcome) => Sync.defer(outcome)
       case Absent =>
-        val moduleRulesTail =
-          allArgs.module.map(module => List("--module", module)).getOrElse(Nil) ++
-            allArgs.rules.map(rules => List("--rules", rules.toList.sorted.mkString(","))).getOrElse(Nil)
-        val shapeArgs = ShapeArgs(allArgs.format, allArgs.files, allArgs.rules.getOrElse(Set.empty))
         for
           invocationDir <- Sync.defer(Paths.get("").toAbsolutePath.normalize())
-          repoRoot = RepoDiscovery.findRepoRoot(invocationDir)
-          shapeResult      <- EngineScanner.scanShape(shapeArgs)
-          javaLintResult   <- EngineScanner.scanJavaLint(moduleRulesTail ++ allArgs.files)
-          errorProneResult <- EngineScanner.scanErrorProne(moduleRulesTail ++ allArgs.files)
-          trace            <- traceLines
-        yield mergeOutcome(allArgs, invocationDir, repoRoot, shapeResult, javaLintResult, errorProneResult, trace)
+          outcome <-
+            if allArgs.changed then executeChanged(allArgs, invocationDir)
+            else runEngines(allArgs, invocationDir, Absent)
+        yield outcome
+
+  private def executeChanged(allArgs: AllArgs, invocationDir: Path)(using Frame): CliOutcome < Async =
+    ChangedFileSelector.select(invocationDir).flatMap {
+      case Result.Failure(outcome) => Sync.defer(outcome)
+      case Result.Success(selected) =>
+        if selected.files.isEmpty then Sync.defer(ChangedFileSelector.emptyOutcome)
+        else
+          runEngines(allArgs.copy(files = selected.files, changed = false), invocationDir, Present(selected.repoRoot))
+    }
+
+  private def runEngines(allArgs: AllArgs, invocationDir: Path, changedRoot: Maybe[Path])(using
+      Frame
+  ): CliOutcome < Async =
+    val moduleRulesTail =
+      allArgs.module.map(module => List("--module", module)).getOrElse(Nil) ++
+        allArgs.rules.map(rules => List("--rules", rules.toList.sorted.mkString(","))).getOrElse(Nil)
+    val shapeFiles = changedRoot match
+      case Present(root) => allArgs.files.map(file => root.resolve(file).toString)
+      case Absent        => allArgs.files
+    val shapeArgs = ShapeArgs(allArgs.format, shapeFiles, allArgs.rules.getOrElse(Set.empty), changed = false)
+    val repoRoot = changedRoot match
+      case Present(root) => root
+      case Absent        => RepoDiscovery.findRepoRoot(invocationDir)
+    for
+      shapeResult    <- EngineScanner.scanShape(shapeArgs)
+      javaLintResult <- EngineScanner.scanJavaLint(moduleRulesTail ++ allArgs.files, changedRoot)
+      errorProneResult <-
+        EngineScanner.scanErrorProne(
+          moduleRulesTail ++ allArgs.files,
+          changedRoot.map(root => kyo.Path(root.toString))
+        )
+      trace <- traceLines
+    yield mergeOutcome(
+      allArgs,
+      invocationDir,
+      repoRoot,
+      shapeResult,
+      javaLintResult,
+      errorProneResult,
+      trace,
+      changedRoot
+    )
+  end runEngines
 
   private def mergeOutcome(
       allArgs: AllArgs,
@@ -130,12 +181,19 @@ object AllCommand:
       shapeResult: EngineScanResult,
       javaLintResult: EngineScanResult,
       errorProneResult: EngineScanResult,
-      trace: List[String]
+      trace: List[String],
+      changedRoot: Maybe[Path]
   ): CliOutcome =
     val results   = List(shapeResult, javaLintResult, errorProneResult)
     val mergedRaw = results.flatMap(_.findings)
     val merged = FindingPipeline.sort(
-      FindingPipeline.dedupe(mergedRaw.map(finding => relativizeFindingPath(finding, invocationDir, repoRoot)))
+      FindingPipeline.dedupe(
+        mergedRaw.map(finding =>
+          changedRoot match
+            case Present(_) => finding
+            case Absent     => relativizeFindingPath(finding, invocationDir, repoRoot)
+        )
+      )
     )
     val rendered =
       merged.map(finding =>

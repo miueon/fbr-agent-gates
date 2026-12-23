@@ -60,9 +60,11 @@ object ErrorProneChildLauncher:
 
   final case class ChildResult(exitCode: Int, stdoutLines: List[String], stderrLines: List[String])
 
-  def launch(args: List[String], jar: kyo.Path)(using Frame): Result[String, ChildResult] < (Async & Sync) =
+  def launch(args: List[String], jar: kyo.Path, workDir: Maybe[kyo.Path] = Absent)(using
+      Frame
+  ): Result[String, ChildResult] < (Async & Sync) =
     javaExecutable.flatMap { executable =>
-      Abort.run[CommandException](collectChild(executable, args, jar)).map {
+      Abort.run[CommandException](collectChild(executable, args, jar, workDir)).map {
         case Result.Success(child)          => Result.succeed(child)
         case Result.Failure(error)          => Result.fail(spawnErrorText(error))
         case Result.Panic(error: Exception) => Result.fail(spawnErrorText(error))
@@ -73,11 +75,14 @@ object ErrorProneChildLauncher:
   private def spawnErrorText(error: Throwable): String =
     s"${error.getClass.getSimpleName}: ${Maybe(error.getMessage).getOrElse("")}".trim
 
-  private def collectChild(executable: String, args: List[String], jar: kyo.Path)(using
+  private def collectChild(executable: String, args: List[String], jar: kyo.Path, workDir: Maybe[kyo.Path])(using
       Frame
   ): ChildResult < (Async & Abort[CommandException]) =
-    val command = Command((List(executable) ++ requiredFlags ++ List("-jar", jar.toString, workerCommand) ++ args)*)
+    val base = Command((List(executable) ++ requiredFlags ++ List("-jar", jar.toString, workerCommand) ++ args)*)
       .envAppend(Map(markerEnvironmentVariable -> markerValue))
+    val command = workDir match
+      case Present(dir) => base.cwd(dir)
+      case Absent       => base
     Scope.run {
       for
         proc     <- command.spawn
