@@ -52,58 +52,20 @@ NOTICE,"ast-grep 0.45.3 MIT license text and third-party notice"
 
 The supported platform matrix is `linux-x64-gnu, linux-arm64-gnu, darwin-x64, darwin-arm64, windows-x64`, matching the official `@ast-grep/cli-*` 0.45.3 packages (Windows ships as `cli-win32-x64-msvc`). A platform outside the matrix fails closed with exit 3 naming the platform and the matrix; musl Linux is unsupported because no musl asset is pinned.
 
-At runtime the main jar selects the native archive explicitly: `FBR_GATES_NATIVE_JAR` when set, otherwise the sibling `fbr-gates-native-<version>-<platform>.jar` next to the main jar, otherwise the embedded asset (development `just package` jars). The selected archive sha256 is verified against the embedded checksums, and a sibling `release-manifest` is verified (digest, gate version, main jar sha256, corpus hash, native and engine hashes) before activation. Commands that do not consume the native engine (`version`, `java-lint`, `error-prone`, `rules list`) run without any native jar. A failed selection or verification preserves the last verified cache untouched. The download URL is an operator decision: this repository currently has no git remote, so no URL is advertised yet; once published, assets land at the GitHub Release for the tag and `sha256sum -c SHA256SUMS` must pass before use.
+At runtime the main jar selects the native archive explicitly: `FBR_GATES_NATIVE_JAR` when set, otherwise the sibling `fbr-gates-native-<version>-<platform>.jar` next to the main jar, otherwise the embedded asset (development `just package` jars). The selected archive sha256 is verified against the embedded checksums, and a sibling `release-manifest` is verified (digest, gate version, main jar sha256, corpus hash, native and engine hashes) before activation. Commands that do not consume the native engine (`version`, `java-lint`, `error-prone`, `rules list`) run without any native jar. A failed selection or verification preserves the last verified cache untouched. Published assets are available at https://github.com/miueon/fbr-agent-gates/releases. Published versions must never be replaced; repository immutable releases are enabled for future releases.
 
-## Consumer bootstrap and pin upgrade
+## Consumer bootstrap and version upgrade
 
-`fbr-project` carries a tracked `lint.sh` bootstrap plus a local (gitignored) `tools/lint.sh` forwarder. The bootstrap requires only a JDK, `sha256sum`/`shasum`/`openssl`, and curl or wget. Its whole trust surface is two constants at the top of the file:
+The tracked FBR `lint.sh` pins only `GATE_VERSION`. Change that value and commit to upgrade; revert to roll back. No latest lookup, GH CLI, token, or consumer build is required. The public release URL is derived from the version.
 
-```sh
-GATE_VERSION="0.1.0"
-MANIFEST_DIGEST="<sha256 of the release-manifest canonical serialization>"
-```
+The bootstrap installs the main jar, current-platform native jar and release manifest under `$FBR_GATES_HOME/releases/<version>` (default `~/.cache/fbr-gates/releases/<version>`). Cold installation verifies the manifest version and asset checksums before atomic activation under a concurrent installation lock. Warm dispatch uses the installed files without shell rehashing; runtime verification remains unchanged. Delete the version directory to reinstall. Never reuse a published version for a different candidate; use a separate cache root for local development.
 
-Everything else is verified against those two values: a release copy is the pinned release exactly when its `release-manifest` hashes to `MANIFEST_DIGEST`; the manifest then binds the main jar and every platform native jar by sha256. There is no latest-version resolution and no untrusted manifest. The legacy multi-hash pin block (one `MAIN_SHA256` plus per-platform `NATIVE_SHA256_*` constants) is gone; upgrading never rewrites hashes by hand.
+Overrides: `FBR_GATES_HOME`, `FBR_GATES_RELEASE_DIR` (local release copy), `FBR_GATES_DOWNLOAD_BASE_URL`, `FBR_GATES_OFFLINE=1`. The local `tools/lint.sh` forwarder resolves the invoking worktree's tracked root bootstrap.
 
-Behavior:
-
-- **Cache identity.** Verified release files are cached once per immutable release identity under `$FBR_GATES_HOME` (default `~/.cache/fbr-gates`) at `releases/<version>-<manifest digest>`. Two builds sharing a version string never share or collide on a cache entry; a new release identity is a new directory.
-- **Concurrent first use.** The first process wins an exclusive `mkdir` lock (`.lock.<identity>` with a pid file, stale-lock takeover when the owning pid is gone), populates a sibling staging directory (`.staging.<identity>.<pid>`), verifies the trio there, removes any stale or partial entry, and atomically renames the staging directory into place; concurrent launches either wait for a verified entry or take over a dead process's lock, and a corrupt or partial entry is replaced wholesale, never partially activated.
-- **Fail closed.** Any missing, mixed, corrupt or mismatched asset exits 3 before `java` runs, printing expected vs actual sha256. Nothing falls back to a PATH binary.
-- **No consumer-side build.** The bootstrap never compiles anything; it only verifies and dispatches.
-- **Selective native resolution.** The shell resolves the complete release trio (main jar, this platform's native jar, manifest) and the JVM still runs non-native commands (`version`, `java-lint`, `error-prone`, `rules list`) without opening the native archive; per-command selective download in shell would duplicate the CLI's command grammar (`AssetResolver.nativeAssetCommands`) in a second language for one download of a few MB, so the simpler complete-bundle-per-identity choice is deliberate.
-
-Environment variables: `FBR_GATES_HOME` (cache root), `FBR_GATES_RELEASE_DIR` (local release copy to install from), `FBR_GATES_DOWNLOAD_BASE_URL` (operator-set release base URL; refused when unset rather than guessed), `FBR_GATES_OFFLINE=1` (never download).
-
-Invocation: run `<repo>/lint.sh` from the repository root or `<repo>/tools/lint.sh` from anywhere; the forwarder resolves the logical invoking directory (without dereferencing a symlinked `tools/`), verifies the physical match and the tracked root `lint.sh`, and dispatches the calling checkout's own pin, so in a linked worktree whose `tools/` is a symlink to the canonical checkout the calling worktree's pin is what runs.
-
-### Upgrading the pin
+To publish, bump VERSION and GateVersion.scala together, commit, then push the matching new tag. CI builds and publishes the verified assets once. Consumers upgrade by editing only `GATE_VERSION`.
 
 ```bash
-# from a verified release copy (local dist/ or an unpacked release download)
-node /path/to/fbr-agent-gates/scripts/pin-upgrade.mjs \
-  --release /path/to/release-dir \
-  --lint-sh /path/to/fbr-project/lint.sh
-```
-
-The tool verifies the release copy itself (manifest digest, main jar and every platform native jar sha256) before touching the pin, then rewrites exactly the two pin lines. Review the one-line diff and commit; reverting that commit rolls back. A URL argument is refused by design: downloading is the bootstrap's job, and the tool never resolves a latest version. The upgrade tool is deterministic: the same release directory always produces the same two-line diff.
-
-### First hosted release (operator)
-
-```bash
-# 1. bump VERSION and GateVersion.scala together (root-bleep refuses a mismatch)
-# 2. commit, then tag exactly once; the workflow builds and publishes
-git tag v<new-version> && git push origin v<new-version>
-# 3. the GitHub Release for the tag carries: main jar, 5 native jars,
-#    SHA256SUMS, NOTICE, release-manifest
-# 4. set the consumer-facing base once, operator-approved:
-#    FBR_GATES_DOWNLOAD_BASE_URL=https://github.com/<org>/<repo>/releases/download/v<new-version>
-```
-
-Then every consumer upgrades by running `scripts/pin-upgrade.mjs` as above and committing the two-line pin change in `fbr-project`. Until the operator publishes, consumers use `FBR_GATES_RELEASE_DIR` pointing at a local `dist/`.
-
-```bash
-# operator-published release assets (URL pending operator decision)
+# operator-published release assets
 java -jar fbr-gates-<version>.jar doctor
 java -jar fbr-gates-<version>.jar shape <files>
 
