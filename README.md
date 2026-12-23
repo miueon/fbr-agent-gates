@@ -25,7 +25,11 @@ The Gates repository is the distribution authority after the cutover.
 
 ## Gate
 
-Every change runs the gate named by its owning issue, `just check` (tracker consistency) and `just rules-test`.
+Every change runs the gate named by its owning issue plus these permanent gates: `just check` (tracker consistency, maintainer-local), `just lint` and `just rules-test`.
+`just lint` is non-mutating and strict: it compiles every owned project, then runs the Scalafix carrier and import rules, Scalafmt `--check`, `javac -Xlint:all` and `node --check` over owned sources, and the resolved dependency-graph check; the default mode is full coverage, and any diagnostic (warning or error) or tool failure exits nonzero (`1` diagnostics, `2` tool failure or refusal).
+Owned code carries no baseline file, no allowlist of existing findings, no severity demotion, no suppression and no skipped code: a diagnostic is never recorded and then ignored.
+`just fmt` is the only mutating front, and it applies formatting only.
+The release workflow runs `just lint` and the `cli` suite before producing any asset, so neither a landing nor a release can carry a new diagnostic.
 A change that cannot run a gate reports that gate as not run, with the reason.
 
 ## Commit convention
