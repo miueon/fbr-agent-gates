@@ -1,33 +1,72 @@
 package fbrgates.cli
 
 import com.mylocal.errorprone.ErrorProneScan
-import com.mylocal.tooling.{LintFinding, ModuleScanRequest, RepoMetadata, RepoModule, ScanReport}
+import com.mylocal.tooling.{
+  LintFinding,
+  ModuleScanRequest,
+  ModuleSourceRoots,
+  RepoMetadata,
+  RepoModule,
+  ScanReport,
+  SourceSet
+}
 import fbrgates.rules.Severity
 import kyo.{Absent, Present, Result}
 
-import java.nio.file.Paths
+import java.nio.file.{Path, Paths}
 
 class ErrorProneDispatchSuite extends munit.FunSuite:
 
-  private val root = Paths.get("/repo")
-  private val serviceModule =
-    RepoModule(":backend:service", root.resolve("backend/service"), Nil, Set.empty, Set.empty)
-  private val interfaceModule =
-    RepoModule(":backend:interface", root.resolve("backend/interface"), Nil, Set.empty, Set.empty)
+  private val root              = Paths.get("/repo")
+  private val serviceMainRoot   = root.resolve("backend/service/src/main/java")
+  private val serviceTestRoot   = root.resolve("backend/service/src/test/java")
+  private val interfaceMainRoot = root.resolve("backend/interface/src/main/java")
+
+  private def module(modulePath: String, mainRoots: Seq[Path], testRoots: Seq[Path]): RepoModule =
+    RepoModule(
+      modulePath,
+      root.resolve(modulePath.stripPrefix(":").replace(':', '/')),
+      ModuleSourceRoots(mainRoots, testRoots)
+    )
+
+  private val serviceModule   = module(":backend:service", Seq(serviceMainRoot), Seq(serviceTestRoot))
+  private val interfaceModule = module(":backend:interface", Seq(interfaceMainRoot), Nil)
   private val metadata =
     RepoMetadata(root, Map(serviceModule.path -> serviceModule, interfaceModule.path -> interfaceModule))
-  private val serviceFile      = root.resolve("backend/service/src/main/java/Service.java")
-  private val interfaceFile    = root.resolve("backend/interface/src/main/java/Api.java")
-  private val interfaceFileTwo = root.resolve("backend/interface/src/main/java/ApiTwo.java")
+
+  private val serviceFile      = serviceMainRoot.resolve("Service.java")
+  private val serviceTestFile  = serviceTestRoot.resolve("ServiceTest.java")
+  private val interfaceFile    = interfaceMainRoot.resolve("Api.java")
+  private val interfaceFileTwo = interfaceMainRoot.resolve("ApiTwo.java")
   private val outsideFile      = root.resolve("scratch/Outside.java")
 
-  test("mixed-module input partitions once by owning module in deterministic module order"):
+  private def mainGroup(module: RepoModule, files: Seq[Path]): ErrorProneScan.ModuleScanGroup =
+    ErrorProneScan.ModuleScanGroup(SourceSet.Main, ModuleScanRequest(module, files))
+
+  test("mixed-module input partitions once by owning module and source set in deterministic order"):
     ErrorProneScan.partitionModules(metadata, Seq(interfaceFile, serviceFile, interfaceFileTwo), Absent) match
       case Result.Success(partition) =>
-        assertEquals(partition.groups.map(_.module.path), List(":backend:interface", ":backend:service"))
-        assertEquals(partition.groups.flatMap(_.files), Seq(interfaceFile, interfaceFileTwo, serviceFile))
+        assertEquals(
+          partition.groups,
+          Seq(
+            mainGroup(interfaceModule, Seq(interfaceFile, interfaceFileTwo)),
+            mainGroup(serviceModule, Seq(serviceFile))
+          )
+        )
         assertEquals(partition.unresolvedFiles, Nil)
       case other => fail(s"expected a mixed-module partition, got $other")
+
+  test("production and test sources split into separate source-set groups with production first"):
+    ErrorProneScan.partitionModules(metadata, Seq(serviceTestFile, serviceFile), Absent) match
+      case Result.Success(partition) =>
+        assertEquals(
+          partition.groups,
+          Seq(
+            mainGroup(serviceModule, Seq(serviceFile)),
+            ErrorProneScan.ModuleScanGroup(SourceSet.Test, ModuleScanRequest(serviceModule, Seq(serviceTestFile)))
+          )
+        )
+      case other => fail(s"expected a source-set partition, got $other")
 
   test("explicit --module rejects a file owned by a different module naming expected and actual owners"):
     ErrorProneScan.partitionModules(metadata, Seq(serviceFile, interfaceFile), Present(":backend:service")) match
@@ -38,20 +77,24 @@ class ErrorProneDispatchSuite extends munit.FunSuite:
         assert(errors.head.contains("Api.java"))
       case other => fail(s"expected an ownership rejection, got $other")
 
-  test("explicit --module still accepts files outside every known module for targeted scans"):
+  test("explicit --module still accepts files outside every known module as production sources"):
     ErrorProneScan.partitionModules(metadata, Seq(outsideFile), Present(":backend:service")) match
       case Result.Success(partition) =>
-        assertEquals(partition.groups, Seq(ModuleScanRequest(serviceModule, Seq(outsideFile))))
+        assertEquals(partition.groups, Seq(mainGroup(serviceModule, Seq(outsideFile))))
         assertEquals(partition.unresolvedFiles, Nil)
       case other => fail(s"expected the explicit module group, got $other")
 
   test("unresolved ownership is partitioned separately and reported by name in the merged report"):
     ErrorProneScan.partitionModules(metadata, Seq(serviceFile, outsideFile), Absent) match
       case Result.Success(partition) =>
-        assertEquals(partition.groups.map(_.module.path), List(":backend:service"))
+        assertEquals(partition.groups.map(_.request.module.path), List(":backend:service"))
         assertEquals(partition.unresolvedFiles, Seq(outsideFile))
         val cleanGroup: Result[List[String], ScanReport] = Result.succeed(ScanReport(Nil, Nil))
-        ErrorProneScan.mergeGroupReports(root, partition, Seq(serviceModule -> cleanGroup)) match
+        ErrorProneScan.mergeGroupReports(
+          root,
+          partition,
+          Seq(mainGroup(serviceModule, Seq(serviceFile)) -> cleanGroup)
+        ) match
           case Result.Success(report) =>
             assertEquals(report.findings, Nil)
             assertEquals(report.errors.size, 1)
@@ -62,13 +105,9 @@ class ErrorProneDispatchSuite extends munit.FunSuite:
       case other => fail(s"expected a partition with unresolved files, got $other")
 
   test("a compiler-failed group stays in the merged report while a tool-failed group dominates as Result.Failure"):
-    val partition = ErrorProneScan.ModulePartition(
-      Seq(
-        ModuleScanRequest(serviceModule, Seq(serviceFile)),
-        ModuleScanRequest(interfaceModule, Seq(interfaceFile))
-      ),
-      Nil
-    )
+    val serviceGroup   = mainGroup(serviceModule, Seq(serviceFile))
+    val interfaceGroup = mainGroup(interfaceModule, Seq(interfaceFile))
+    val partition      = ErrorProneScan.ModulePartition(Seq(serviceGroup, interfaceGroup), Nil)
     val warning = LintFinding(
       file = "backend/service/Service.java",
       line = 7,
@@ -82,13 +121,13 @@ class ErrorProneDispatchSuite extends munit.FunSuite:
     ErrorProneScan.mergeGroupReports(
       root,
       partition,
-      Seq(serviceModule -> passing, interfaceModule -> compilerFailure)
+      Seq(serviceGroup -> passing, interfaceGroup -> compilerFailure)
     ) match
       case Result.Success(report) =>
         assertEquals(report.findings, Seq(warning))
         assertEquals(
           report.errors,
-          List("Failed module group :backend:interface: backend/interface/Api.java:3: cannot find symbol")
+          List("Failed module group :backend:interface:main: backend/interface/Api.java:3: cannot find symbol")
         )
         assert(report.hasFailures)
       case other => fail(s"expected a successful merged report, got $other")
@@ -98,7 +137,7 @@ class ErrorProneDispatchSuite extends munit.FunSuite:
     ErrorProneScan.mergeGroupReports(
       root,
       incompletePartition,
-      Seq(serviceModule -> passing, interfaceModule -> incomplete)
+      Seq(serviceGroup -> passing, interfaceGroup -> incomplete)
     ) match
       case Result.Failure(diagnostics) =>
         assertEquals(diagnostics.size, 2)

@@ -15,7 +15,7 @@ import com.github.javaparser.ast.stmt.{BlockStmt, DoStmt, ForEachStmt, ForStmt, 
 import com.github.javaparser.ast.{CompilationUnit, Modifier, Node}
 import com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration
 import com.github.javaparser.symbolsolver.javaparsermodel.declarations.JavaParserMethodDeclaration
-import com.mylocal.tooling.RepoMetadata
+import com.mylocal.tooling.RepoModule
 import kyo.{Absent, Maybe, Present, Result}
 
 import java.nio.file.{Files, Path}
@@ -116,7 +116,7 @@ object NullProvenance:
 final class NonNullProvenanceEngine(
     env: ModuleSemanticEnv,
     root: Path,
-    metadata: RepoMetadata
+    dependents: Seq[RepoModule]
 ):
   private val parsedUnits       = mutable.Map.empty[Path, Maybe[CompilationUnit]]
   private val fileTexts         = mutable.Map.empty[Path, String]
@@ -429,13 +429,7 @@ final class NonNullProvenanceEngine(
       val files =
         if env.module.path == adHocModuleName then
           PlacementRepoIndex.walkJavaFiles(root.resolve("tools/fixtures/java-lint"))
-        else
-          val dependents = metadata.modules.values.filter { module =>
-            metadata.transitiveProjectDependencies(module.path).exists(_.path == env.module.path)
-          }
-          (env.module +: dependents.toSeq).distinct.flatMap(module =>
-            PlacementRepoIndex.walkJavaFiles(module.directory)
-          )
+        else (env.module +: dependents).distinct.flatMap(module => PlacementRepoIndex.walkJavaFiles(module.directory))
       val production = files.filter { path =>
         val normalized = path.toString.replace('\\', '/')
         (normalized.contains("/src/main/java/") || normalized.contains("/src/dev/java/") ||

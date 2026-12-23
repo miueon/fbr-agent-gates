@@ -3,17 +3,19 @@ import com.google.errorprone.ErrorProneJavaCompiler
 import com.google.errorprone.bugpatterns.BugChecker
 import com.google.errorprone.scanner.ScannerSupplier
 import com.mylocal.tooling.{
-  ExternalClasspathResolver,
+  ClasspathSnapshot,
+  GradleClasspath,
   LintFinding,
   ModuleScanRequest,
   RepoMetadata,
   RepoModule,
   RuleFilter,
   ScanCliOptions,
-  ScanReport
+  ScanReport,
+  SourceSet
 }
 import fbrgates.rules.Severity
-import kyo.{Absent, Maybe, Present, Result}
+import kyo.*
 
 import java.io.File
 import java.nio.charset.StandardCharsets
@@ -39,7 +41,7 @@ object ErrorProneLauncher:
       |  fbr-gates error-prone [--format human|json] [--module <gradle-module>] [--rules <id,...>] <File.java> [<File2.java> ...]
       |
       |Run `fbr-gates error-prone --help` for the full guide and check catalog.
-      |Mixed-module batches are partitioned by owning Gradle module;
+      |Mixed-module batches are partitioned by owning Gradle module and source set;
       |--module rejects files owned by a different module.
       |""".stripMargin)
 end ErrorProneLauncher
@@ -51,7 +53,10 @@ enum ErrorProneResult:
   case Incomplete(diagnostics: List[String])
 
 object ErrorProneScan:
-  final case class ModulePartition(groups: Seq[ModuleScanRequest], unresolvedFiles: Seq[Path])
+
+  final case class ModuleScanGroup(sourceSet: SourceSet, request: ModuleScanRequest)
+
+  final case class ModulePartition(groups: Seq[ModuleScanGroup], unresolvedFiles: Seq[Path])
 
   private val ruleCatalog = Seq(
     ErrorProneRuleDef(
@@ -132,94 +137,131 @@ object ErrorProneScan:
     )
   )
 
-  def invoke(args: Array[String]): ErrorProneResult =
+  def invoke(args: Array[String])(using Frame): ErrorProneResult < Async =
     ScanCliOptions.parse(args) match
       case Result.Success(options) =>
-        scan(options) match
+        scan(options).map {
           case Result.Success(report)     => ErrorProneResult.Completed(report)
           case Result.Failure(incomplete) => ErrorProneResult.Incomplete(incomplete)
           case Result.Panic(t)            => throw t
+        }
       case Result.Failure(message) =>
         val lines = usageLines(message)
-        if message == ScanCliOptions.helpRequestedMessage then ErrorProneResult.Help(lines)
-        else ErrorProneResult.Usage(lines)
+        if message == ScanCliOptions.helpRequestedMessage then Sync.defer(ErrorProneResult.Help(lines))
+        else Sync.defer(ErrorProneResult.Usage(lines))
       case Result.Panic(t) =>
         throw t
 
-  private def scan(options: ScanCliOptions): Result[List[String], ScanReport] =
-    val root          = Paths.get("").toAbsolutePath.normalize
-    val metadata      = RepoMetadata.load(root)
-    val absoluteFiles = options.filePaths.map(path => toAbsolutePath(root, path))
-    val missingFiles  = absoluteFiles.filterNot(Files.exists(_))
-    if missingFiles.nonEmpty then
-      Result.succeed(ScanReport(Nil, missingFiles.map(path => s"File not found: ${displayPath(root, path)}")))
+  private def scan(options: ScanCliOptions)(using Frame): Result[List[String], ScanReport] < Async =
+    Async
+      .defer {
+        val root = Paths.get("").toAbsolutePath.normalize
+        (root, RepoMetadata.load(root), options.filePaths.map(path => toAbsolutePath(root, path)))
+      }
+      .flatMap { case (root, metadata, absoluteFiles) =>
+        val missingFiles = absoluteFiles.filterNot(Files.exists(_))
+        if missingFiles.nonEmpty then
+          Async.defer(
+            Result.succeed(ScanReport(Nil, missingFiles.map(path => s"File not found: ${displayPath(root, path)}")))
+          )
+        else scanPartition(root, metadata, absoluteFiles, options)
+      }
+
+  private def scanPartition(
+      root: Path,
+      metadata: RepoMetadata,
+      absoluteFiles: Seq[Path],
+      options: ScanCliOptions
+  )(using Frame): Result[List[String], ScanReport] < Async =
+    val selectedRules = ruleCatalog.filter(rule =>
+      RuleFilter.accepts(rule.displayId, rule.aliases + rule.bugPatternName, options.normalizedRuleFilter)
+    )
+    if selectedRules.isEmpty then Async.defer(Result.succeed(ScanReport(Nil, Nil)))
     else
-      val selectedRules = ruleCatalog.filter(rule =>
-        RuleFilter.accepts(rule.displayId, rule.aliases + rule.bugPatternName, options.normalizedRuleFilter)
-      )
       partitionModules(metadata, absoluteFiles, options.moduleOverride) match
+        case Result.Failure(errors) => Async.defer(Result.succeed(ScanReport(Nil, errors)))
+        case Result.Panic(t)        => throw t
         case Result.Success(partition) =>
-          if selectedRules.isEmpty then Result.succeed(ScanReport(Nil, Nil))
-          else
-            partition.groups match
-              case Seq(single) if partition.unresolvedFiles.isEmpty =>
-                runCompiler(root, metadata, single.module, single.files, selectedRules)
-              case _ =>
-                val outcomes = partition.groups.map(group =>
-                  group.module -> runCompiler(root, metadata, group.module, group.files, selectedRules)
-                )
-                mergeGroupReports(root, partition, outcomes)
-        case Result.Failure(errors) =>
-          Result.succeed(ScanReport(Nil, errors))
-        case Result.Panic(t) =>
-          throw t
-    end if
-  end scan
+          val modulePaths = partition.groups.map(group => group.request.module.path).distinct
+          GradleClasspath.snapshot(root, metadata, modulePaths).map { snapshotOutcome =>
+            snapshotOutcome match
+              case Result.Failure(diagnostic) =>
+                Result.fail(List(s"incomplete semantic execution: $diagnostic"))
+              case Result.Panic(t)          => throw t
+              case Result.Success(snapshot) => compileGroups(root, partition, snapshot, selectedRules)
+          }
+  end scanPartition
+
+  private def compileGroups(
+      root: Path,
+      partition: ModulePartition,
+      snapshot: ClasspathSnapshot,
+      selectedRules: Seq[ErrorProneRuleDef]
+  ): Result[List[String], ScanReport] =
+    partition.groups match
+      case Seq(single) if partition.unresolvedFiles.isEmpty =>
+        runCompiler(root, single, snapshot, selectedRules)
+      case _ =>
+        val outcomes = partition.groups.map(group => group -> runCompiler(root, group, snapshot, selectedRules))
+        mergeGroupReports(root, partition, outcomes)
 
   private def runCompiler(
       root: Path,
-      metadata: RepoMetadata,
-      module: RepoModule,
-      absoluteFiles: Seq[Path],
+      group: ModuleScanGroup,
+      snapshot: ClasspathSnapshot,
       selectedRules: Seq[ErrorProneRuleDef]
   ): Result[List[String], ScanReport] =
-    ExternalClasspathResolver.resolve(metadata.transitiveExternalDependencies(module.path)) match
-      case Result.Success(externalClasspathEntries) =>
-        Result.succeed(
-          runCompilerWithClasspath(root, metadata, module, absoluteFiles, selectedRules, externalClasspathEntries)
+    val module    = group.request.module
+    val sourceSet = group.sourceSet
+    snapshot.compilerClasspath(module.path, sourceSet) match
+      case Absent =>
+        Result.fail(
+          List(
+            s"Gradle reported no ${sourceSet.render} compile classpath for module ${module.path}; refusing an inferred classpath"
+          )
         )
-      case Result.Failure(diagnostic) =>
-        Result.fail(List(s"incomplete semantic execution for module ${module.path}: $diagnostic"))
-      case Result.Panic(t) =>
-        throw t
+      case Present(externalClasspathEntries) =>
+        Result.succeed(
+          runCompilerWithClasspath(root, group, snapshot, selectedRules, externalClasspathEntries)
+        )
 
   private def runCompilerWithClasspath(
       root: Path,
-      metadata: RepoMetadata,
-      module: RepoModule,
-      absoluteFiles: Seq[Path],
+      group: ModuleScanGroup,
+      snapshot: ClasspathSnapshot,
       selectedRules: Seq[ErrorProneRuleDef],
       externalClasspathEntries: Seq[Path]
   ): ScanReport =
+    val module          = group.request.module
+    val sourceSet       = group.sourceSet
     val scannerSupplier = ScannerSupplier.fromBugCheckerClasses(selectedRules.map(_.checkerClass)*)
     val compiler        = new ErrorProneJavaCompiler(scannerSupplier)
     val diagnostics     = new DiagnosticCollector[JavaFileObject]()
     val fileManager     = compiler.getStandardFileManager(diagnostics, Locale.ENGLISH, StandardCharsets.UTF_8)
     val outputDirectory = Files.createTempDirectory("error-prone-local-classes")
+    // javac falls back to its own default classpath when -classpath is absent or empty, which would
+    // leak this tool's runtime jars into target compilation, so an isolated empty directory is always supplied.
+    val isolatedDirectory = Files.createTempDirectory("error-prone-isolated-classpath")
 
-    val sourcepathEntries  = metadata.transitiveSourceRoots(module.path).filter(Files.exists(_))
-    val localOutputEntries = moduleAndDependencyOutputs(metadata, module.path)
-    val classpathEntries   = (externalClasspathEntries ++ localOutputEntries).filter(Files.exists(_))
+    val sourcepathEntries = snapshot.sourcePath(module.path, sourceSet).filter(Files.exists(_))
+    val sourcepathTarget  = if sourcepathEntries.isEmpty then Seq(isolatedDirectory) else sourcepathEntries
+    val classpathTarget =
+      if externalClasspathEntries.isEmpty then Seq(isolatedDirectory) else externalClasspathEntries
 
     val compilerOptions =
       baseCompilerOptions ++
         selectedRules.map(rule => s"-Xep:${rule.bugPatternName}:WARN") ++
-        optionPair("-d", outputDirectory.toString) ++
-        optionPair("-sourcepath", joinPath(sourcepathEntries)) ++
-        optionPair("-classpath", joinPath(classpathEntries :+ Paths.get(System.getProperty("java.class.path"))))
+        Seq(
+          "-d",
+          outputDirectory.toString,
+          "-sourcepath",
+          joinPath(sourcepathTarget),
+          "-classpath",
+          joinPath(classpathTarget)
+        )
 
     try
-      val javaFiles = fileManager.getJavaFileObjectsFromFiles(absoluteFiles.map(_.toFile).asJava)
+      val javaFiles = fileManager.getJavaFileObjectsFromFiles(group.request.files.map(_.toFile).asJava)
       val task = compiler.getTask(
         null,
         fileManager,
@@ -229,7 +271,7 @@ object ErrorProneScan:
         javaFiles
       )
       task.call()
-      val targetFileSet = absoluteFiles.map(_.normalize).toSet
+      val targetFileSet = group.request.files.map(_.normalize).toSet
       val rendered = diagnostics.getDiagnostics.asScala.toSeq
         .filter(shouldRender(_, targetFileSet))
         .map(renderDiagnostic(root, _, selectedRules))
@@ -241,6 +283,7 @@ object ErrorProneScan:
     finally
       fileManager.close()
       deleteRecursively(outputDirectory)
+      deleteRecursively(isolatedDirectory)
     end try
   end runCompilerWithClasspath
 
@@ -251,19 +294,8 @@ object ErrorProneScan:
     "-XepDisableAllChecks"
   )
 
-  private def optionPair(flag: String, value: String): Seq[String] =
-    Maybe.when(value.nonEmpty)(Seq(flag, value)).getOrElse(Nil)
-
   private def joinPath(paths: Seq[Path]): String =
     paths.distinct.map(_.toString).mkString(File.pathSeparator)
-
-  private def moduleAndDependencyOutputs(metadata: RepoMetadata, modulePath: String): Seq[Path] =
-    (metadata.module(modulePath).toChunk ++ metadata.transitiveProjectDependencies(modulePath)).flatMap { repoModule =>
-      Seq(
-        repoModule.directory.resolve("build/classes/java/main"),
-        repoModule.directory.resolve("build/resources/main")
-      )
-    }.distinct
 
   def partitionModules(
       metadata: RepoMetadata,
@@ -286,7 +318,7 @@ object ErrorProneScan:
                 case _ => Absent
             }
             if mismatches.nonEmpty then Result.fail(mismatches.toList)
-            else Result.succeed(ModulePartition(Seq(ModuleScanRequest(module, absoluteFiles)), Nil))
+            else Result.succeed(ModulePartition(groupBySourceSet(module, absoluteFiles), Nil))
       case Absent =>
         val grouped = absoluteFiles.foldLeft((Map.empty[RepoModule, Seq[Path]], Seq.empty[Path])) {
           case ((groups, unresolved), file) =>
@@ -294,15 +326,30 @@ object ErrorProneScan:
               case Present(module) => (groups.updated(module, groups.getOrElse(module, Nil) :+ file), unresolved)
               case Absent          => (groups, unresolved :+ file)
         }
-        val groups =
-          grouped._1.toSeq.sortBy(_._1.path).map { case (module, files) => ModuleScanRequest(module, files) }
+        val groups = grouped._1.toSeq.sortBy(_._1.path).flatMap { case (module, files) =>
+          groupBySourceSet(module, files)
+        }
         Result.succeed(ModulePartition(groups, grouped._2))
   end partitionModules
+
+  // A file outside every modeled source root belongs to no Gradle source set we can name,
+  // so it compiles against the production classpath instead of being dropped from the batch.
+  private def groupBySourceSet(module: RepoModule, files: Seq[Path]): Seq[ModuleScanGroup] =
+    val grouped = files.foldLeft(Map.empty[SourceSet, Seq[Path]]) { (groups, file) =>
+      val sourceSet = module.sourceRoots.classify(file) match
+        case Present(sourceSet) => sourceSet
+        case Absent             => SourceSet.Main
+      groups.updated(sourceSet, groups.getOrElse(sourceSet, Nil) :+ file)
+    }
+    SourceSet.ordered.flatMap(sourceSet =>
+      grouped.get(sourceSet).map(files => ModuleScanGroup(sourceSet, ModuleScanRequest(module, files)))
+    )
+  end groupBySourceSet
 
   def mergeGroupReports(
       root: Path,
       partition: ModulePartition,
-      outcomes: Seq[(RepoModule, Result[List[String], ScanReport])]
+      outcomes: Seq[(ModuleScanGroup, Result[List[String], ScanReport])]
   ): Result[List[String], ScanReport] =
     val unresolvedErrors =
       if partition.unresolvedFiles.isEmpty then Nil
@@ -317,9 +364,12 @@ object ErrorProneScan:
           case _                      => Nil
       }
       .sortBy(finding => (finding.file, finding.line, finding.rule))
-    val groupErrors = outcomes.flatMap { case (module, outcome) =>
+    val groupErrors = outcomes.flatMap { case (group, outcome) =>
       outcome match
-        case Result.Success(report)      => report.errors.map(error => s"Failed module group ${module.path}: $error")
+        case Result.Success(report) =>
+          report.errors.map(error =>
+            s"Failed module group ${group.request.module.path}:${group.sourceSet.render}: $error"
+          )
         case Result.Failure(diagnostics) => diagnostics
         case Result.Panic(t)             => throw t
     }
@@ -343,21 +393,26 @@ object ErrorProneScan:
       "",
       "The owning Gradle module is inferred from the files when --module is absent.",
       "",
-      "Without --module, mixed-module batches are supported: each",
-      "file's owning Gradle module is inferred, files are partitioned by owning",
-      "module, module-specific analysis runs per group and findings are merged.",
-      "Files with unresolved ownership and failed module groups are reported by",
-      "name and fail the scan; they are never silently skipped.",
+      "Without --module, mixed-module batches are supported: each file's owning",
+      "Gradle module and source set is inferred, files are partitioned by module and",
+      "source set, each group is analyzed with its own resolved compile classpath and",
+      "findings are merged. Unresolved owners and failed groups are reported by name",
+      "and fail the scan; they are never silently skipped.",
+      "",
+      "Production and test sources are compiled as separate Gradle source-set groups.",
+      "Test files use the module's resolved test compileClasspath, which carries the",
+      "main outputs plus the test dependencies and their versions; production files",
+      "keep the main compileClasspath. Gradle is the only classpath authority: a",
+      "repository without a Gradle wrapper or binary is a standalone fixture with no",
+      "external classpath, and a failed Gradle resolution fails the scan closed",
+      "(exit 3) instead of substituting an inferred classpath. Files outside a modeled",
+      "source root compile against the production classpath.",
       "",
       "Pass --module <gradle-module> only for files owned by that module: it",
       "rejects inputs owned by a different module, naming expected vs actual",
       "owner. Files outside every known module take the --module you pass:",
       "  ./lint.sh error-prone <mixed-module-files>...",
       "  ./lint.sh error-prone --module :backend:service <files-of-that-module>...",
-      "",
-      "Current limitation (issue 032): test source sets are not fully supported yet;",
-      "the compile classpath covers main outputs, so test files may fail with",
-      "unresolved-symbol compiler errors. Prefer production sources today.",
       "",
       "These checks report at warning severity, so warnings alone exit 0; exit 1 means",
       "scan or compiler errors (for example, unresolved ownership or a failed group).",
@@ -366,7 +421,7 @@ object ErrorProneScan:
       "  0  scan completed without errors (warning findings may be reported), or help",
       "  1  scan or compiler errors reported",
       "  2  usage or configuration error (for example, no files given)",
-      "  3  engine unavailable (incomplete semantic execution)",
+      "  3  engine or classpath unavailable (incomplete semantic execution)",
       "",
       "Available rules:"
     ) ++ ruleCatalog.map(rule => s"  - ${rule.displayId.padTo(32, ' ')}${rule.description}").toList

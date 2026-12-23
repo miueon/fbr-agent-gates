@@ -56,7 +56,8 @@ final case class SemanticModuleScan(
     module: RepoModule,
     fileScans: Seq[PreparedFileScan],
     sourceRoots: Seq[Path],
-    externalClasspath: Seq[Path]
+    externalClasspath: Seq[Path],
+    dependents: Seq[RepoModule]
 )
 
 final case class ModuleSemanticEnv(

@@ -49,24 +49,28 @@ class CliHelpSuite extends munit.FunSuite:
     assert(text.contains("Exit codes:"))
     assertNoLegacy(text)
 
-  test("error-prone --help documents mixed-module dispatch, the issue 032 caveat and lists 10 checks"):
-    ErrorProneScan.invoke(Array("--help")) match
+  test("error-prone --help documents module and source-set dispatch and lists 10 checks"):
+    TestRuntime.runAsync(ErrorProneScan.invoke(Array("--help"))) match
       case ErrorProneResult.Help(lines) =>
         val text = lines.mkString("\n")
         assert(text.contains("fbr-gates error-prone [--format human|json] [--module"))
         assert(text.contains("mixed-module batches are supported"))
         assert(!text.contains("issue 031"))
+        assert(!text.contains("issue 032"))
         assert(!text.contains("mixed-module batches are not supported yet"))
+        assert(!text.contains("not fully supported yet"))
         assert(text.contains("rejects inputs owned by a different module"))
         assert(text.contains("never silently skipped"))
-        assert(text.contains("issue 032"))
-        assert(text.contains("test source sets are not fully supported yet"))
+        assert(text.contains("partitioned by module and"))
+        assert(text.contains("resolved test compileClasspath"))
+        assert(text.contains("main compileClasspath"))
+        assert(text.contains("fails the scan closed"))
         assertEquals(lines.count(_.startsWith("  - ")), 10)
         assertNoLegacy(text)
       case other =>
         fail(s"expected error-prone help, got $other")
 
-  test("all --help documents merged exits and mixed-module error-prone dispatch"):
+  test("all --help documents merged exits and module plus source-set error-prone dispatch"):
     val outcome = Cli.run(List("all", "--help"))
     assertEquals(outcome.exitCode, ExitCodes.Clean)
     val text = outcome.stdout.mkString("\n")
@@ -74,9 +78,12 @@ class CliHelpSuite extends munit.FunSuite:
     assert(text.contains("strongest engine exit code"))
     assert(text.contains("supports mixed-module batches"))
     assert(!text.contains("(issue 031)"))
+    assert(!text.contains("issue 032"))
+    assert(!text.contains("not fully"))
     assert(text.contains("--module rejects"))
     assert(!text.contains("mixed-module batch fails that part"))
     assert(text.contains("--module :backend:service"))
+    assert(text.contains("separate Gradle source-set groups"))
     assertNoLegacy(text)
 
   test("rules --help documents list discovery and the corpus test"):

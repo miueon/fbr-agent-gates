@@ -1,18 +1,22 @@
 package fbrgates.cli
 import com.mylocal.errorprone.{ErrorProneResult, ErrorProneScan}
 import fbrgates.rules.Severity
-import kyo.{Base64, Maybe, Span}
+import kyo.*
 
 import java.nio.charset.StandardCharsets
 
 object ErrorProneWorker:
 
-  def run(args: List[String]): CliOutcome =
-    if markerPresent then execute(args) else refused
+  def run(args: List[String])(using Frame): CliOutcome < Async =
+    markerPresent.flatMap {
+      case true  => execute(args)
+      case false => Sync.defer(refused)
+    }
 
-  private def markerPresent: Boolean =
-    Maybe(System.getenv(ErrorProneChildLauncher.markerEnvironmentVariable))
-      .contains(ErrorProneChildLauncher.markerValue)
+  private def markerPresent(using Frame): Boolean < Sync =
+    System
+      .env[String](ErrorProneChildLauncher.markerEnvironmentVariable)
+      .map(env => env.contains(ErrorProneChildLauncher.markerValue))
 
   private def refused: CliOutcome =
     CliOutcome(
@@ -23,8 +27,8 @@ object ErrorProneWorker:
       )
     )
 
-  private def execute(args: List[String]): CliOutcome =
-    ErrorProneScan.invoke(args.toArray) match
+  private def execute(args: List[String])(using Frame): CliOutcome < Async =
+    ErrorProneScan.invoke(args.toArray).map {
       case ErrorProneResult.Help(lines) =>
         CliOutcome(ExitCodes.Clean, header("help") :: lines, Nil)
       case ErrorProneResult.Usage(lines) =>
@@ -41,6 +45,7 @@ object ErrorProneWorker:
         CliOutcome(exitCode, header("completed") :: (findingLines ++ errorLines).toList, Nil)
       case ErrorProneResult.Incomplete(diagnostics) =>
         CliOutcome(ExitCodes.EngineUnavailable, header("incomplete") :: diagnostics, Nil)
+    }
 
   private def header(kind: String): String =
     s"${ErrorProneCommand.protocolPrefix}$kind pid=${ProcessHandle.current().pid()}"

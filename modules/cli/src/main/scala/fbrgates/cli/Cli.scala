@@ -83,7 +83,7 @@ object Cli:
     case head :: _ if head.startsWith("-") =>
       Sync.defer(CliArgs.usageOutcome(s"unknown option $head"))
     case head :: rest if head == ErrorProneChildLauncher.workerCommand =>
-      Sync.defer(ErrorProneWorker.run(rest))
+      ErrorProneWorker.run(rest)
     case head :: rest =>
       Commands
         .find(head)

@@ -13,13 +13,16 @@ import com.github.javaparser.symbolsolver.resolution.typesolvers.{
 }
 import com.github.javaparser.{JavaParser, ParserConfiguration}
 import com.mylocal.tooling.{
-  ExternalClasspathResolver,
+  ClasspathSnapshot,
+  GradleClasspath,
   LintFinding,
+  ModuleSourceRoots,
   RepoMetadata,
   RepoModule,
   RuleFilter,
   ScanCliOptions,
-  ScanReport
+  ScanReport,
+  SourceSet
 }
 import kyo.*
 
@@ -167,73 +170,96 @@ object JavaLint:
             Result.succeed(ScanReport(findings, errors))
     yield result
 
+  private final case class ScanInputs(
+      errors: Seq[String],
+      syntaxFileScans: Seq[PreparedFileScan],
+      semanticFileScans: Seq[PreparedFileScan]
+  )
+
   private def prepareScan(
       options: ScanCliOptions,
       root: Path,
       metadata: RepoMetadata
-  ): PreparedScan < Sync =
-    Sync.defer {
-      val selectedRules = rules.filter(rule => RuleFilter.accepts(rule.id, rule.aliases, options.normalizedRuleFilter))
-      val syntaxRules   = selectedRules.filter(_.phase == JavaLintPhase.SyntaxOnly)
-      val semanticRules = selectedRules.filter(_.phase == JavaLintPhase.Semantic)
-
-      val errors = mutable.ListBuffer.empty[String]
-      val contexts = options.filePaths
-        .flatMap { rawFilePath =>
-          val absolutePath = toAbsolutePath(root, rawFilePath)
-          if !Files.exists(absolutePath) then
-            errors += s"File not found: $rawFilePath"
-            Absent
-          else
-            resolveModule(metadata, absolutePath, options.moduleOverride, root) match
-              case Result.Success(module) =>
-                Present(JavaLintContext(root, displayPath(root, absolutePath, rawFilePath), absolutePath, module))
-              case Result.Failure(error) =>
-                errors += error
-                Absent
-              case Result.Panic(t) => throw t
-        }
-        .sortBy(_.displayPath)
-
-      val syntaxFileScans   = contexts.flatMap(context => prepareFileScan(context, syntaxRules))
-      val semanticFileScans = contexts.flatMap(context => prepareFileScan(context, semanticRules))
-
-      val incompleteSemanticExecution = mutable.ListBuffer.empty[String]
-      val semanticModuleScans = semanticFileScans
-        .groupBy(_.context.module.path)
-        .toSeq
-        .sortBy(_._1)
-        .flatMap { case (_, fileScans) =>
-          val module = fileScans.head.context.module
-          val classpathResult =
-            if module.path == adHocModuleName then Result.succeed(Nil)
-            else ExternalClasspathResolver.resolve(metadata.transitiveExternalDependencies(module.path))
-          classpathResult match
-            case Result.Failure(diagnostic) =>
-              incompleteSemanticExecution += s"incomplete semantic execution for module ${module.path}: $diagnostic"
-              Absent
-            case Result.Success(externalClasspath) =>
-              Present(
-                SemanticModuleScan(
-                  module = module,
-                  fileScans = fileScans.sortBy(_.context.displayPath),
-                  sourceRoots = moduleSourceRoots(metadata, module),
-                  externalClasspath = externalClasspath
-                )
-              )
-            case Result.Panic(t) => throw t
-        }
-
-      val availableProcessors = math.max(1, Runtime.getRuntime.availableProcessors())
-      PreparedScan(
-        errors = errors.toList,
-        syntaxFileScans = syntaxFileScans,
-        semanticModuleScans = semanticModuleScans,
-        syntaxMaxWorkers = math.min(availableProcessors, math.max(1, syntaxFileScans.size)),
-        semanticMaxWorkers = math.min(availableProcessors, math.max(1, semanticModuleScans.size)),
-        incompleteSemanticExecution = incompleteSemanticExecution.toList
-      )
+  ): PreparedScan < Async =
+    Async.defer(collectScanInputs(options, root, metadata)).flatMap { inputs =>
+      val modulePaths = inputs.semanticFileScans.map(_.context.module.path).filterNot(_ == adHocModuleName).distinct
+      GradleClasspath.snapshot(root, metadata, modulePaths).map { snapshotOutcome =>
+        assembleScan(inputs, snapshotOutcome, metadata)
+      }
     }
+
+  private def collectScanInputs(
+      options: ScanCliOptions,
+      root: Path,
+      metadata: RepoMetadata
+  ): ScanInputs =
+    val selectedRules = rules.filter(rule => RuleFilter.accepts(rule.id, rule.aliases, options.normalizedRuleFilter))
+    val syntaxRules   = selectedRules.filter(_.phase == JavaLintPhase.SyntaxOnly)
+    val semanticRules = selectedRules.filter(_.phase == JavaLintPhase.Semantic)
+
+    val errors = mutable.ListBuffer.empty[String]
+    val contexts = options.filePaths
+      .flatMap { rawFilePath =>
+        val absolutePath = toAbsolutePath(root, rawFilePath)
+        if !Files.exists(absolutePath) then
+          errors += s"File not found: $rawFilePath"
+          Absent
+        else
+          resolveModule(metadata, absolutePath, options.moduleOverride, root) match
+            case Result.Success(module) =>
+              Present(JavaLintContext(root, displayPath(root, absolutePath, rawFilePath), absolutePath, module))
+            case Result.Failure(error) =>
+              errors += error
+              Absent
+            case Result.Panic(t) => throw t
+      }
+      .sortBy(_.displayPath)
+
+    val syntaxFileScans   = contexts.flatMap(context => prepareFileScan(context, syntaxRules))
+    val semanticFileScans = contexts.flatMap(context => prepareFileScan(context, semanticRules))
+    ScanInputs(errors.toList, syntaxFileScans, semanticFileScans)
+  end collectScanInputs
+
+  // java-lint resolves each file on its own, so it takes the module's widest compile classpath:
+  // Gradle's test classpath already contains the main outputs and main dependencies.
+  private def assembleScan(
+      inputs: ScanInputs,
+      snapshotOutcome: Result[String, ClasspathSnapshot],
+      metadata: RepoMetadata
+  ): PreparedScan =
+    val incompleteSemanticExecution = mutable.ListBuffer.empty[String]
+    val semanticModuleScans = snapshotOutcome match
+      case Result.Failure(diagnostic) =>
+        incompleteSemanticExecution += s"incomplete semantic execution: $diagnostic"
+        Nil
+      case Result.Panic(t) => throw t
+      case Result.Success(snapshot) =>
+        inputs.semanticFileScans
+          .groupBy(_.context.module.path)
+          .toSeq
+          .sortBy(_._1)
+          .map { case (modulePath, fileScans) =>
+            val module    = fileScans.head.context.module
+            val sourceSet = if modulePath == adHocModuleName then SourceSet.Main else SourceSet.Test
+            SemanticModuleScan(
+              module = module,
+              fileScans = fileScans.sortBy(_.context.displayPath),
+              sourceRoots = snapshot.sourcePath(modulePath, sourceSet).filter(Files.exists(_)),
+              externalClasspath = snapshot.compilerClasspath(modulePath, sourceSet).getOrElse(Nil),
+              dependents = snapshot.dependents(modulePath).flatMap(path => metadata.module(path).toChunk)
+            )
+          }
+
+    val availableProcessors = math.max(1, Runtime.getRuntime.availableProcessors())
+    PreparedScan(
+      errors = inputs.errors,
+      syntaxFileScans = inputs.syntaxFileScans,
+      semanticModuleScans = semanticModuleScans,
+      syntaxMaxWorkers = math.min(availableProcessors, math.max(1, inputs.syntaxFileScans.size)),
+      semanticMaxWorkers = math.min(availableProcessors, math.max(1, semanticModuleScans.size)),
+      incompleteSemanticExecution = incompleteSemanticExecution.toList
+    )
+  end assembleScan
 
   private def prepareFileScan(
       context: JavaLintContext,
@@ -281,7 +307,7 @@ object JavaLint:
   ): FileScanResult < Async =
     for
       env <- Sync.defer(buildSemanticEnv(moduleScan))
-      provenanceEngine = new NonNullProvenanceEngine(env, root, metadata)
+      provenanceEngine = new NonNullProvenanceEngine(env, root, moduleScan.dependents)
       fileResults <- Async.foreach(moduleScan.fileScans.toList, 1)(scanSemanticFile(env, provenanceEngine, _))
     yield fileResults.foldLeft(FileScanResult.empty)(_.combine(_))
 
@@ -385,15 +411,8 @@ object JavaLint:
       packageName = currentPackageName(compilationUnit)
     )
 
-  private def moduleSourceRoots(
-      metadata: RepoMetadata,
-      module: RepoModule
-  ): Seq[Path] =
-    if module.path == adHocModuleName then Nil
-    else metadata.transitiveSourceRoots(module.path).filter(Files.exists(_))
-
   private def adHocModule(root: Path): RepoModule =
-    RepoModule(adHocModuleName, root, Nil, Set.empty, Set.empty)
+    RepoModule(adHocModuleName, root, ModuleSourceRoots.empty)
 
   private def toAbsolutePath(root: Path, rawFilePath: String): Path =
     val path = Paths.get(rawFilePath)

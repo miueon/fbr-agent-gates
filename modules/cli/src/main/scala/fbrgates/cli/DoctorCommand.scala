@@ -9,7 +9,7 @@ object DoctorCommand:
       "Usage: fbr-gates doctor",
       "Takes no arguments. Reports the gate version, platform, embedded ast-grep engine",
       "path and checksum status, extracted rule corpus location and hash, JVM version,",
-      "the error-prone child JVM flags, and the java-lint classpath cache state.",
+      "the error-prone child JVM flags, and the Gradle classpath snapshot cache state.",
       "",
       "Exit 0 means every checked component is healthy; exit 3 names the failing",
       "component on stderr.",
@@ -38,18 +38,19 @@ object DoctorCommand:
   private def rulesLine(rulesDir: String, corpusHash: String): String =
     s"rules    $rulesDir (hash $corpusHash, ${RuleCorpus.activeRuleCount} active)"
 
-  private def javaLintCacheLine(using Frame): String < Sync =
+  private def classpathCacheLine(using Frame): String < Sync =
     for
-      userHome <- System.property[String]("user.home")
-      cacheDir = Path(userHome.getOrElse("")) / ".cache" / "fbr-lint-classpath"
+      environmentHome <- System.env[String]("FBR_GATES_HOME")
+      userHome        <- System.property[String]("user.home")
+      cacheDir = EmbeddedEngine.cacheRoot(environmentHome, userHome.getOrElse("")) / "gradle-classpath"
       present <-
         Abort.run[FileSystemException](Path.runReadOnly(cacheDir.list)).map {
-          case Result.Success(entries) => Present(entries.count(_.name.exists(_.endsWith(".cp"))))
+          case Result.Success(entries) => Present(entries.count(_.name.exists(_.endsWith(".snapshot"))))
           case Result.Failure(_)       => Absent
           case Result.Panic(t)         => throw t
         }
-    yield present.fold(s"java-lint cache $cacheDir (absent)")(count =>
-      s"java-lint cache $cacheDir (present, $count entries)"
+    yield present.fold(s"classpath $cacheDir (absent)")(count =>
+      s"classpath $cacheDir (present, $count Gradle snapshots)"
     )
 
   private def corpusMismatchDiagnostic(rulesDir: Path, expectedHash: String)(using Frame): Maybe[String] < Sync =
@@ -83,7 +84,7 @@ object DoctorCommand:
       case Result.Success(rules) =>
         for
           mismatch  <- corpusMismatchDiagnostic(rules.rulesDir, RuleCorpus.hash)
-          cacheLine <- javaLintCacheLine
+          cacheLine <- classpathCacheLine
           jvm       <- jvmLine
         yield mismatch.fold {
           CliOutcome(
@@ -112,7 +113,7 @@ object DoctorCommand:
         case Result.Success(extracted) =>
           for
             mismatch  <- corpusMismatchDiagnostic(extracted.rulesDir, RuleCorpus.hash)
-            cacheLine <- javaLintCacheLine
+            cacheLine <- classpathCacheLine
             jvm       <- jvmLine
           yield mismatch.fold {
             CliOutcome(
