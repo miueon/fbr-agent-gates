@@ -5,6 +5,7 @@ import com.google.errorprone.scanner.ScannerSupplier
 import com.mylocal.tooling.{
   ExternalClasspathResolver,
   LintFinding,
+  ModuleScanRequest,
   RepoMetadata,
   RepoModule,
   RuleFilter,
@@ -37,8 +38,9 @@ object ErrorProneLauncher:
       |Usage:
       |  fbr-gates error-prone [--format human|json] [--module <gradle-module>] [--rules <id,...>] <File.java> [<File2.java> ...]
       |
-      |Run `fbr-gates error-prone --help` for the full guide and check catalog. One
-      |Gradle module per invocation until mixed-module dispatch lands (issue 031).
+      |Run `fbr-gates error-prone --help` for the full guide and check catalog.
+      |Mixed-module batches are partitioned by owning Gradle module;
+      |--module rejects files owned by a different module.
       |""".stripMargin)
 end ErrorProneLauncher
 
@@ -49,6 +51,8 @@ enum ErrorProneResult:
   case Incomplete(diagnostics: List[String])
 
 object ErrorProneScan:
+  final case class ModulePartition(groups: Seq[ModuleScanRequest], unresolvedFiles: Seq[Path])
+
   private val ruleCatalog = Seq(
     ErrorProneRuleDef(
       displayId = "NO_SYSTEM_OUT_IN_PRODUCTION",
@@ -150,18 +154,26 @@ object ErrorProneScan:
     if missingFiles.nonEmpty then
       Result.succeed(ScanReport(Nil, missingFiles.map(path => s"File not found: ${displayPath(root, path)}")))
     else
-      resolveScanModule(metadata, absoluteFiles, options.moduleOverride) match
-        case Result.Success(module) =>
-          val selectedRules = ruleCatalog.filter(rule =>
-            RuleFilter.accepts(rule.displayId, rule.aliases + rule.bugPatternName, options.normalizedRuleFilter)
-          )
-
+      val selectedRules = ruleCatalog.filter(rule =>
+        RuleFilter.accepts(rule.displayId, rule.aliases + rule.bugPatternName, options.normalizedRuleFilter)
+      )
+      partitionModules(metadata, absoluteFiles, options.moduleOverride) match
+        case Result.Success(partition) =>
           if selectedRules.isEmpty then Result.succeed(ScanReport(Nil, Nil))
-          else runCompiler(root, metadata, module, absoluteFiles, selectedRules)
-        case Result.Failure(error) =>
-          Result.succeed(ScanReport(Nil, List(error)))
+          else
+            partition.groups match
+              case Seq(single) if partition.unresolvedFiles.isEmpty =>
+                runCompiler(root, metadata, single.module, single.files, selectedRules)
+              case _ =>
+                val outcomes = partition.groups.map(group =>
+                  group.module -> runCompiler(root, metadata, group.module, group.files, selectedRules)
+                )
+                mergeGroupReports(root, partition, outcomes)
+        case Result.Failure(errors) =>
+          Result.succeed(ScanReport(Nil, errors))
         case Result.Panic(t) =>
           throw t
+    end if
   end scan
 
   private def runCompiler(
@@ -253,23 +265,72 @@ object ErrorProneScan:
       )
     }.distinct
 
-  private def resolveScanModule(
+  def partitionModules(
       metadata: RepoMetadata,
       absoluteFiles: Seq[Path],
       moduleOverride: Maybe[String]
-  ): Result[String, RepoModule] =
+  ): Result[List[String], ModulePartition] =
     moduleOverride match
-      case Present(modulePath) =>
-        metadata.module(modulePath).toResult(Result.fail(s"Unknown Gradle module override: $modulePath"))
+      case Present(rawModulePath) =>
+        val modulePath = RepoMetadata.normalizeModulePath(rawModulePath)
+        metadata.module(modulePath) match
+          case Absent =>
+            Result.fail(List(s"Unknown Gradle module override: $modulePath"))
+          case Present(module) =>
+            val mismatches = absoluteFiles.flatMap { file =>
+              metadata.inferModule(file) match
+                case Present(actual) if actual.path != module.path =>
+                  Present(
+                    s"Module ownership mismatch: --module ${module.path} does not own ${displayPath(metadata.root, file)} (owned by ${actual.path}); omit --module for mixed-module batches or group files by owning module"
+                  )
+                case _ => Absent
+            }
+            if mismatches.nonEmpty then Result.fail(mismatches.toList)
+            else Result.succeed(ModulePartition(Seq(ModuleScanRequest(module, absoluteFiles)), Nil))
       case Absent =>
-        val inferredModules = absoluteFiles.flatMap(metadata.inferModule).distinct
-        if inferredModules.isEmpty then
-          Result.fail("Unable to infer a single owning module. Pass --module <gradle-module> for targeted scans.")
-        else if inferredModules.size == 1 then Result.succeed(inferredModules.head)
-        else
-          Result.fail(
-            s"Mixed-module input batch is not supported in v1. Group files by module or pass --module explicitly: ${inferredModules.map(_.path).mkString(", ")}"
-          )
+        val grouped = absoluteFiles.foldLeft((Map.empty[RepoModule, Seq[Path]], Seq.empty[Path])) {
+          case ((groups, unresolved), file) =>
+            metadata.inferModule(file) match
+              case Present(module) => (groups.updated(module, groups.getOrElse(module, Nil) :+ file), unresolved)
+              case Absent          => (groups, unresolved :+ file)
+        }
+        val groups =
+          grouped._1.toSeq.sortBy(_._1.path).map { case (module, files) => ModuleScanRequest(module, files) }
+        Result.succeed(ModulePartition(groups, grouped._2))
+  end partitionModules
+
+  def mergeGroupReports(
+      root: Path,
+      partition: ModulePartition,
+      outcomes: Seq[(RepoModule, Result[List[String], ScanReport])]
+  ): Result[List[String], ScanReport] =
+    val unresolvedErrors =
+      if partition.unresolvedFiles.isEmpty then Nil
+      else
+        List(
+          s"Unresolved module ownership for file(s): ${partition.unresolvedFiles.map(file => displayPath(root, file)).mkString(", ")}. Pass --module <gradle-module> for targeted scans."
+        )
+    val findings = outcomes
+      .flatMap { case (_, outcome) =>
+        outcome match
+          case Result.Success(report) => report.findings
+          case _                      => Nil
+      }
+      .sortBy(finding => (finding.file, finding.line, finding.rule))
+    val groupErrors = outcomes.flatMap { case (module, outcome) =>
+      outcome match
+        case Result.Success(report)      => report.errors.map(error => s"Failed module group ${module.path}: $error")
+        case Result.Failure(diagnostics) => diagnostics
+        case Result.Panic(t)             => throw t
+    }
+    val hasGroupFailure = outcomes.exists((_, outcome) =>
+      outcome match
+        case Result.Failure(_) => true
+        case _                 => false
+    )
+    if hasGroupFailure then Result.fail(unresolvedErrors ++ groupErrors)
+    else Result.succeed(ScanReport(findings, unresolvedErrors ++ groupErrors))
+  end mergeGroupReports
 
   private def usageLines(message: String): List[String] =
     val head =
@@ -282,18 +343,24 @@ object ErrorProneScan:
       "",
       "The owning Gradle module is inferred from the files when --module is absent.",
       "",
-      "Current limitation (issue 031): mixed-module batches are not supported yet;",
-      "one invocation handles one module. Group files by module and run one invocation",
-      "per module, or pass --module explicitly:",
+      "Without --module, mixed-module batches are supported: each",
+      "file's owning Gradle module is inferred, files are partitioned by owning",
+      "module, module-specific analysis runs per group and findings are merged.",
+      "Files with unresolved ownership and failed module groups are reported by",
+      "name and fail the scan; they are never silently skipped.",
+      "",
+      "Pass --module <gradle-module> only for files owned by that module: it",
+      "rejects inputs owned by a different module, naming expected vs actual",
+      "owner. Files outside every known module take the --module you pass:",
+      "  ./lint.sh error-prone <mixed-module-files>...",
       "  ./lint.sh error-prone --module :backend:service <files-of-that-module>...",
-      "  ./lint.sh error-prone --module :backend:api <files-of-that-module>...",
       "",
       "Current limitation (issue 032): test source sets are not fully supported yet;",
       "the compile classpath covers main outputs, so test files may fail with",
       "unresolved-symbol compiler errors. Prefer production sources today.",
       "",
       "These checks report at warning severity, so warnings alone exit 0; exit 1 means",
-      "scan or compiler errors (for example, a mixed-module batch).",
+      "scan or compiler errors (for example, unresolved ownership or a failed group).",
       "",
       "Exit codes:",
       "  0  scan completed without errors (warning findings may be reported), or help",

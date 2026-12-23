@@ -49,13 +49,16 @@ class CliHelpSuite extends munit.FunSuite:
     assert(text.contains("Exit codes:"))
     assertNoLegacy(text)
 
-  test("error-prone --help documents the issue 031 and 032 limitations and lists 10 checks"):
+  test("error-prone --help documents mixed-module dispatch, the issue 032 caveat and lists 10 checks"):
     ErrorProneScan.invoke(Array("--help")) match
       case ErrorProneResult.Help(lines) =>
         val text = lines.mkString("\n")
         assert(text.contains("fbr-gates error-prone [--format human|json] [--module"))
-        assert(text.contains("mixed-module batches are not supported yet"))
-        assert(text.contains("issue 031"))
+        assert(text.contains("mixed-module batches are supported"))
+        assert(!text.contains("issue 031"))
+        assert(!text.contains("mixed-module batches are not supported yet"))
+        assert(text.contains("rejects inputs owned by a different module"))
+        assert(text.contains("never silently skipped"))
         assert(text.contains("issue 032"))
         assert(text.contains("test source sets are not fully supported yet"))
         assertEquals(lines.count(_.startsWith("  - ")), 10)
@@ -63,13 +66,16 @@ class CliHelpSuite extends munit.FunSuite:
       case other =>
         fail(s"expected error-prone help, got $other")
 
-  test("all --help documents merged exits and the per-module error-prone grouping"):
+  test("all --help documents merged exits and mixed-module error-prone dispatch"):
     val outcome = Cli.run(List("all", "--help"))
     assertEquals(outcome.exitCode, ExitCodes.Clean)
     val text = outcome.stdout.mkString("\n")
     assert(text.contains("fbr-gates all [--format human|json] [--rules"))
     assert(text.contains("strongest engine exit code"))
-    assert(text.contains("mixed-module batch fails that part"))
+    assert(text.contains("supports mixed-module batches"))
+    assert(!text.contains("(issue 031)"))
+    assert(text.contains("--module rejects"))
+    assert(!text.contains("mixed-module batch fails that part"))
     assert(text.contains("--module :backend:service"))
     assertNoLegacy(text)
 
