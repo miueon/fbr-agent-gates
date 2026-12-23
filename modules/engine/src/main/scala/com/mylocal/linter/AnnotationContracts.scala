@@ -1,5 +1,4 @@
 package com.mylocal.linter
-
 import com.github.javaparser.ast.Node
 import com.github.javaparser.ast.body.{ConstructorDeclaration, FieldDeclaration}
 import com.github.javaparser.ast.expr.{
@@ -21,10 +20,9 @@ import com.github.javaparser.ast.stmt.{BlockStmt, ExpressionStmt, IfStmt, Return
 import com.github.javaparser.resolution.declarations.{ResolvedFieldDeclaration, ResolvedValueDeclaration}
 import com.github.javaparser.symbolsolver.javaparsermodel.declarations.JavaParserFieldDeclaration
 import com.mylocal.tooling.LintFinding
+import kyo.{Absent, Maybe, Present, Result}
 
 import scala.jdk.CollectionConverters.*
-import scala.jdk.OptionConverters.*
-import scala.util.Try
 
 enum AnnotationOwnedValidationKind:
   case NullCheck, BlankCheck, EmptyCheck
@@ -34,7 +32,7 @@ final case class AnnotatedFieldContract(
     ownerQualifiedName: String,
     fieldName: String,
     annotationNames: Set[String],
-    sizeMin: Option[Int],
+    sizeMin: Maybe[Int],
     topLevelAnnotationNames: Set[String],
     ownerDisplayName: String
 ):
@@ -89,13 +87,13 @@ final case class AnnotationContractViolatingAssignmentMatch(
 
 object AnnotationContractRules:
   val scanAnnotationOwnedValidation: RuleScan = (context, fileIndex, semanticMemoOpt) =>
-    semanticMemoOpt.toSeq.flatMap { memo =>
+    semanticMemoOpt.toChunk.flatMap { memo =>
       val directMatches = fileIndex.methodDeclarations.flatMap { method =>
-        methodBody(method).toSeq.flatMap { body =>
+        methodBody(method).toChunk.flatMap { body =>
           body.findAll(classOf[IfStmt]).asScala.toSeq.flatMap { ifStmt =>
-            Option
+            Maybe
               .when(
-                containsThrowStatement(ifStmt.getThenStmt) || ifStmt.getElseStmt.toScala.exists(containsThrowStatement)
+                containsThrowStatement(ifStmt.getThenStmt) || ifStmt.getElseStmt.toMaybe.exists(containsThrowStatement)
               ) {
                 collectDirectValidationMatches(ifStmt.getCondition, memo)
               }
@@ -124,7 +122,7 @@ object AnnotationContractRules:
       case methodCallExpr: MethodCallExpr =>
         methodCallExpr.getNameAsString == "of" &&
         methodCallExpr.getArguments.isEmpty &&
-        methodCallExpr.getScope.toScala.exists(_.toString == "Set")
+        methodCallExpr.getScope.toMaybe.exists(_.toString == "Set")
       case _ =>
         false
 
@@ -133,7 +131,7 @@ object AnnotationContractRules:
       case methodCallExpr: MethodCallExpr =>
         Set("emptyList", "emptySet").contains(methodCallExpr.getNameAsString) &&
         methodCallExpr.getArguments.isEmpty &&
-        methodCallExpr.getScope.toScala.exists(_.toString == "Collections")
+        methodCallExpr.getScope.toMaybe.exists(_.toString == "Collections")
       case _ =>
         false
 
@@ -155,29 +153,33 @@ object AnnotationContractRules:
       .map(_.getAnnotations.asScala.map(_.getNameAsString).toSet)
       .getOrElse(Set.empty)
 
-  def resolvedAnnotatedFieldContract(expression: Expression): Option[AnnotatedFieldContract] =
+  def resolvedAnnotatedFieldContract(expression: Expression): Maybe[AnnotatedFieldContract] =
     unwrapExpression(expression) match
       case fieldAccessExpr: FieldAccessExpr =>
-        Try(fieldAccessExpr.resolve()).toOption
+        Result
+          .catching[Throwable](fieldAccessExpr.resolve())
+          .toMaybe
           .collect { case resolvedField: ResolvedFieldDeclaration =>
             resolvedField
           }
           .flatMap(annotatedFieldContract)
       case nameExpr: NameExpr =>
-        Try(nameExpr.resolve()).toOption
+        Result
+          .catching[Throwable](nameExpr.resolve())
+          .toMaybe
           .collect { case resolvedField: ResolvedFieldDeclaration =>
             resolvedField
           }
           .flatMap(annotatedFieldContract)
       case _ =>
-        None
+        Absent
 
-  def annotatedFieldContract(resolvedField: ResolvedFieldDeclaration): Option[AnnotatedFieldContract] =
-    val ownerQualifiedNameOpt = Try(resolvedField.declaringType().getQualifiedName).toOption
-    val packageName           = Try(resolvedField.declaringType().getPackageName).toOption.getOrElse("")
+  def annotatedFieldContract(resolvedField: ResolvedFieldDeclaration): Maybe[AnnotatedFieldContract] =
+    val ownerQualifiedNameOpt = Result.catching[Throwable](resolvedField.declaringType().getQualifiedName).toMaybe
+    val packageName = Result.catching[Throwable](resolvedField.declaringType().getPackageName).toMaybe.getOrElse("")
     val fieldDeclarationOpt =
-      resolvedField.toAst(classOf[FieldDeclaration]).toScala.orElse {
-        Try(resolvedField.asInstanceOf[JavaParserFieldDeclaration].getWrappedNode).toOption
+      resolvedField.toAst(classOf[FieldDeclaration]).toMaybe.orElse {
+        Result.catching[Throwable](resolvedField.asInstanceOf[JavaParserFieldDeclaration].getWrappedNode).toMaybe
       }
 
     for
@@ -193,28 +195,32 @@ object AnnotationContractRules:
         annotationNames = fieldDeclaration.getAnnotations.asScala.map(_.getNameAsString).toSet,
         sizeMin = sizeMin(fieldDeclaration.getAnnotations.asScala.toSeq),
         topLevelAnnotationNames = topLevelAnnotationNames(fieldDeclaration),
-        ownerDisplayName = Option
+        ownerDisplayName = Maybe
           .when(packageName.nonEmpty)(ownerQualifiedName.stripPrefix(s"$packageName."))
           .getOrElse(ownerQualifiedName)
       )
     yield contract
   end annotatedFieldContract
 
-  def sizeMin(annotations: Seq[AnnotationExpr]): Option[Int] =
-    annotations.collectFirst {
-      case annotationExpr: NormalAnnotationExpr if annotationExpr.getNameAsString == "Size" =>
-        annotationExpr.getPairs.asScala.collectFirst {
-          case pair if pair.getNameAsString == "min" =>
-            parseIntLiteral(pair.getValue)
-        }.flatten
-    }.flatten
+  def sizeMin(annotations: Seq[AnnotationExpr]): Maybe[Int] =
+    Maybe
+      .fromOption(annotations.collectFirst {
+        case annotationExpr: NormalAnnotationExpr if annotationExpr.getNameAsString == "Size" =>
+          Maybe
+            .fromOption(annotationExpr.getPairs.asScala.collectFirst {
+              case pair if pair.getNameAsString == "min" =>
+                parseIntLiteral(pair.getValue)
+            })
+            .flatten
+      })
+      .flatten
 
-  def parseIntLiteral(expression: Expression): Option[Int] =
+  def parseIntLiteral(expression: Expression): Maybe[Int] =
     unwrapExpression(expression) match
       case integerLiteralExpr: IntegerLiteralExpr =>
-        Try(integerLiteralExpr.asNumber().intValue()).toOption
+        Result.catching[Throwable](integerLiteralExpr.asNumber().intValue()).toMaybe
       case _ =>
-        None
+        Absent
 
   private def collectDirectValidationMatches(
       expression: Expression,
@@ -228,9 +234,9 @@ object AnnotationContractRules:
           memo
         )
       case binaryExpr: BinaryExpr if binaryExpr.getOperator == BinaryExpr.Operator.EQUALS =>
-        nullCheckCandidate(binaryExpr, memo).toSeq
+        nullCheckCandidate(binaryExpr, memo).toChunk
       case methodCallExpr: MethodCallExpr =>
-        directMethodValidationMatch(methodCallExpr).toSeq
+        directMethodValidationMatch(methodCallExpr).toChunk
       case _ =>
         Nil
 
@@ -239,16 +245,16 @@ object AnnotationContractRules:
   private def nullCheckCandidate(
       binaryExpr: BinaryExpr,
       memo: JavaLintSemanticMemo
-  ): Option[AnnotationOwnedValidationMatch] =
+  ): Maybe[AnnotationOwnedValidationMatch] =
     val candidateExpressionOpt =
-      if unwrapExpression(binaryExpr.getLeft).isInstanceOf[NullLiteralExpr] then Some(binaryExpr.getRight)
-      else if unwrapExpression(binaryExpr.getRight).isInstanceOf[NullLiteralExpr] then Some(binaryExpr.getLeft)
-      else None
+      if unwrapExpression(binaryExpr.getLeft).isInstanceOf[NullLiteralExpr] then Present(binaryExpr.getRight)
+      else if unwrapExpression(binaryExpr.getRight).isInstanceOf[NullLiteralExpr] then Present(binaryExpr.getLeft)
+      else Absent
 
     candidateExpressionOpt.flatMap { candidateExpression =>
       memo.provenanceOf(candidateExpression) match
         case proven: NullProvenance.ProvenNonNull =>
-          Some(
+          Present(
             AnnotationOwnedValidationMatch(
               binaryExpr,
               proven.originLabels.mkString(", "),
@@ -257,13 +263,13 @@ object AnnotationContractRules:
             )
           )
         case NullProvenance.NotProven =>
-          None
+          Absent
     }
   end nullCheckCandidate
 
   private def directMethodValidationMatch(
       methodCallExpr: MethodCallExpr
-  ): Option[AnnotationOwnedValidationMatch] =
+  ): Maybe[AnnotationOwnedValidationMatch] =
     blankCheckExpression(methodCallExpr)
       .flatMap(expression =>
         resolvedAnnotatedFieldContract(expression)
@@ -297,15 +303,15 @@ object AnnotationContractRules:
       kinds = kinds
     )
 
-  private def optionalValidationMatch(methodCallExpr: MethodCallExpr): Option[AnnotationOwnedValidationMatch] =
-    Option
+  private def optionalValidationMatch(methodCallExpr: MethodCallExpr): Maybe[AnnotationOwnedValidationMatch] =
+    Maybe
       .when(methodCallExpr.getNameAsString == "orElseThrow") {
         val chain                  = methodCallScopeChain(methodCallExpr)
-        val ofNullableCallOpt      = chain.find(_.getNameAsString == "ofNullable")
+        val ofNullableCallOpt      = Maybe.fromOption(chain.find(_.getNameAsString == "ofNullable"))
         val fieldFromOfNullableOpt = ofNullableCallOpt.flatMap(ofNullableValidatedField)
-        val mappedFieldOpt         = chain.find(_.getNameAsString == "map").flatMap(mappedOptionalField)
-        val filterKinds            = chain.filter(_.getNameAsString == "filter").flatMap(optionalFilterKinds).toSet
-        val nullCheckKinds = fieldFromOfNullableOpt.toSeq
+        val mappedFieldOpt = Maybe.fromOption(chain.find(_.getNameAsString == "map")).flatMap(mappedOptionalField)
+        val filterKinds    = chain.filter(_.getNameAsString == "filter").flatMap(optionalFilterKinds).toSet
+        val nullCheckKinds = fieldFromOfNullableOpt.toChunk
           .filter(fieldFromOfNullable =>
             mappedFieldOpt.forall(mappedField =>
               mappedField.ownerQualifiedName == fieldFromOfNullable.ownerQualifiedName &&
@@ -316,7 +322,7 @@ object AnnotationContractRules:
           .map(_ => AnnotationOwnedValidationKind.NullCheck)
           .toSet
         val valueFieldOpt = mappedFieldOpt.orElse(fieldFromOfNullableOpt)
-        val redundantFilterKinds = valueFieldOpt.toSeq.flatMap { contract =>
+        val redundantFilterKinds = valueFieldOpt.toChunk.flatMap { contract =>
           filterKinds.filter(contract.supports)
         }.toSet
         val allKinds = nullCheckKinds ++ redundantFilterKinds
@@ -327,8 +333,8 @@ object AnnotationContractRules:
       }
       .flatten
 
-  private def ofNullableValidatedField(methodCallExpr: MethodCallExpr): Option[AnnotatedFieldContract] =
-    Option
+  private def ofNullableValidatedField(methodCallExpr: MethodCallExpr): Maybe[AnnotatedFieldContract] =
+    Maybe
       .when(
         methodCallExpr.getNameAsString == "ofNullable" &&
           methodCallExpr.getArguments.size() == 1
@@ -336,8 +342,8 @@ object AnnotationContractRules:
       .flatMap(resolvedAnnotatedFieldContract)
       .filter(_.isRequestOwned)
 
-  private def mappedOptionalField(methodCallExpr: MethodCallExpr): Option[AnnotatedFieldContract] =
-    Option
+  private def mappedOptionalField(methodCallExpr: MethodCallExpr): Maybe[AnnotatedFieldContract] =
+    Maybe
       .when(
         methodCallExpr.getNameAsString == "map" &&
           methodCallExpr.getArguments.size() == 1
@@ -347,7 +353,7 @@ object AnnotationContractRules:
       .filter(_.isRequestOwned)
 
   private def optionalFilterKinds(methodCallExpr: MethodCallExpr): Set[AnnotationOwnedValidationKind] =
-    Option
+    Maybe
       .when(
         methodCallExpr.getNameAsString == "filter" &&
           methodCallExpr.getArguments.size() == 1
@@ -369,7 +375,7 @@ object AnnotationContractRules:
           if Set(BinaryExpr.Operator.OR, BinaryExpr.Operator.AND).contains(binaryExpr.getOperator) =>
         filterValidationKinds(binaryExpr.getLeft) ++ filterValidationKinds(binaryExpr.getRight)
       case binaryExpr: BinaryExpr if binaryExpr.getOperator == BinaryExpr.Operator.NOT_EQUALS =>
-        Option
+        Maybe
           .when(
             unwrapExpression(binaryExpr.getLeft).isInstanceOf[NullLiteralExpr] ||
               unwrapExpression(binaryExpr.getRight).isInstanceOf[NullLiteralExpr]
@@ -382,21 +388,21 @@ object AnnotationContractRules:
       lambdaExpr: LambdaExpr,
       memo: JavaLintSemanticMemo
   ): Seq[AnnotationOwnedValidationMatch] =
-    Option
+    Maybe
       .when(lambdaOwningMethodName(lambdaExpr).exists(validationLambdaMethodNames.contains))(lambdaExpr)
-      .toSeq
+      .toChunk
       .flatMap { lambda =>
         lambda.getBody match
           case expressionStmt: ExpressionStmt =>
             collectDirectValidationMatches(expressionStmt.getExpression, memo)
           case blockStmt: BlockStmt =>
             val returnMatches = blockStmt.findAll(classOf[ReturnStmt]).asScala.toSeq.flatMap { returnStmt =>
-              returnStmt.getExpression.toScala.toSeq.flatMap(collectDirectValidationMatches(_, memo))
+              returnStmt.getExpression.toMaybe.toChunk.flatMap(collectDirectValidationMatches(_, memo))
             }
             val guardMatches = blockStmt.findAll(classOf[IfStmt]).asScala.toSeq.flatMap { ifStmt =>
-              Option
+              Maybe
                 .when(
-                  containsThrowStatement(ifStmt.getThenStmt) || ifStmt.getElseStmt.toScala
+                  containsThrowStatement(ifStmt.getThenStmt) || ifStmt.getElseStmt.toMaybe
                     .exists(containsThrowStatement)
                 ) {
                   collectDirectValidationMatches(ifStmt.getCondition, memo)
@@ -457,8 +463,8 @@ object AnnotationContractRules:
 
   private def annotationContractViolatingAssignmentMatch(
       assignExpr: AssignExpr
-  ): Option[AnnotationContractViolatingAssignmentMatch] =
-    Option
+  ): Maybe[AnnotationContractViolatingAssignmentMatch] =
+    Maybe
       .when(assignExpr.getOperator == AssignExpr.Operator.ASSIGN && !isInsideConstructor(assignExpr)) {
         for
           fieldContract <- resolvedAnnotatedFieldContract(assignExpr.getTarget)
@@ -471,14 +477,14 @@ object AnnotationContractRules:
   private def violatingAssignmentKind(
       fieldContract: AnnotatedFieldContract,
       valueExpression: Expression
-  ): Option[AnnotationContractViolationKind] =
+  ): Maybe[AnnotationContractViolationKind] =
     if fieldContract.hasNotNull && isNullLiteral(valueExpression) then
-      Some(AnnotationContractViolationKind.NullAssignment)
+      Present(AnnotationContractViolationKind.NullAssignment)
     else if fieldContract.hasNotNull && fieldContract.hasNotBlank && isWhitespaceOnlyStringLiteral(valueExpression) then
-      Some(AnnotationContractViolationKind.BlankLiteralAssignment)
+      Present(AnnotationContractViolationKind.BlankLiteralAssignment)
     else if fieldContract.hasMinSize && isEmptyCollectionFactoryCall(valueExpression) then
-      Some(AnnotationContractViolationKind.EmptyCollectionAssignment)
-    else None
+      Present(AnnotationContractViolationKind.EmptyCollectionAssignment)
+    else Absent
 
   private def annotationContractViolatingAssignmentFinding(
       context: JavaLintContext,

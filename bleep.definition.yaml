@@ -16,19 +16,20 @@ projects:
     extends: template-jvm
     sources: [src/main/scala]
     resources: [src/main/resources]
-    dependencies: [com.github.javaparser:javaparser-core:3.28.0, com.github.javaparser:javaparser-symbol-solver-core:3.28.0, org.typelevel::cats-effect:3.5.7, io.get-coursier::coursier:2.1.26, com.google.errorprone:error_prone_core:2.49.0, com.google.errorprone:error_prone_annotation:2.49.0, com.google.errorprone:error_prone_check_api:2.49.0]
+    dependencies: [com.github.javaparser:javaparser-core:3.28.0, com.github.javaparser:javaparser-symbol-solver-core:3.28.0, io.getkyo::kyo-core:1.0.0-RC7, io.getkyo::kyo-system:1.0.0-RC7, io.getkyo::kyo-case-app:1.0.0-RC7, io.get-coursier::coursier:2.1.26, com.google.errorprone:error_prone_core:2.49.0, com.google.errorprone:error_prone_annotation:2.49.0, com.google.errorprone:error_prone_check_api:2.49.0]
   rules:
     folder: modules/rules
     extends: template-jvm
     sources: [src/main/scala]
     resources: [../../rules]
+    dependencies: [io.getkyo::kyo-core:1.0.0-RC7]
   cli:
     folder: modules/cli
     extends: template-jvm
     sources: [src/main/scala]
     dependsOn: [engine, rules]
     platform: {mainClass: fbrgates.cli.Main}
-    dependencies: [io.getkyo::kyo-core:1.0.0-RC7]
+    dependencies: [io.getkyo::kyo-core:1.0.0-RC7, io.getkyo::kyo-case-app:1.0.0-RC7, io.getkyo::kyo-schema-json:1.0.0-RC7, io.getkyo::kyo-system:1.0.0-RC7]
   cli-test:
     folder: modules/cli
     isTestProject: true

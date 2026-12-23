@@ -1,9 +1,5 @@
 package com.mylocal.linter
 
-import cats.effect.IO
-import cats.effect.std.Semaphore
-import cats.effect.unsafe.implicits.global
-import cats.syntax.all.*
 import com.github.javaparser.ast.CompilationUnit
 import com.github.javaparser.ast.body.{FieldDeclaration, MethodDeclaration}
 import com.github.javaparser.ast.expr.{AssignExpr, MethodCallExpr}
@@ -25,11 +21,11 @@ import com.mylocal.tooling.{
   ScanCliOptions,
   ScanReport
 }
+import kyo.*
 
 import java.nio.file.{Files, Path, Paths}
 import scala.collection.mutable
 import scala.jdk.CollectionConverters.*
-import scala.util.Try
 
 enum JavaLintResult:
   case Help(lines: List[String])
@@ -102,16 +98,20 @@ object JavaLint:
     preferStringsFormatRule
   )
 
-  def invoke(args: Array[String]): JavaLintResult =
-    parseOptions(args) match
-      case Left(message) =>
+  def invoke(args: Array[String]): JavaLintResult < Async =
+    ScanCliOptions.parse(args) match
+      case Result.Success(options) =>
+        scan(options).map {
+          case Result.Success(report)     => JavaLintResult.Completed(report)
+          case Result.Failure(incomplete) => JavaLintResult.Incomplete(incomplete)
+          case Result.Panic(t)            => throw t
+        }
+      case Result.Failure(message) =>
         val lines = usageLines(message)
         if message == ScanCliOptions.helpRequestedMessage then JavaLintResult.Help(lines)
         else JavaLintResult.Usage(lines)
-      case Right(options) =>
-        scan(options).unsafeRunSync() match
-          case Left(incomplete) => JavaLintResult.Incomplete(incomplete)
-          case Right(report)    => JavaLintResult.Completed(report)
+      case Result.Panic(t) =>
+        throw t
 
   private def usageLines(message: String): List[String] =
     List(
@@ -125,13 +125,14 @@ object JavaLint:
       "Available rules:"
     ) ++ rules.map(rule => s"  - ${rule.id.padTo(42, ' ')}${rule.description}").toList
 
-  private def scan(options: ScanCliOptions): IO[Either[List[String], ScanReport]] =
+  private def scan(options: ScanCliOptions): Result[List[String], ScanReport] < Async =
     for
-      root     <- IO(Paths.get("").toAbsolutePath.normalize)
-      metadata <- IO.blocking(RepoMetadata.load(root))
+      root     <- Sync.defer(Paths.get("").toAbsolutePath.normalize)
+      metadata <- Sync.defer(RepoMetadata.load(root))
       prepared <- prepareScan(options, root, metadata)
       result <-
-        if prepared.incompleteSemanticExecution.nonEmpty then IO.pure(Left(prepared.incompleteSemanticExecution))
+        if prepared.incompleteSemanticExecution.nonEmpty then
+          Sync.defer(Result.fail[List[String], ScanReport](prepared.incompleteSemanticExecution))
         else
           for
             syntaxResults <- runSyntaxPhase(prepared.syntaxFileScans, prepared.syntaxMaxWorkers)
@@ -145,15 +146,15 @@ object JavaLint:
             val findings = (syntaxResults.flatMap(_.findings) ++ semanticResults.flatMap(_.findings))
               .sortBy(finding => (finding.file, finding.line, finding.rule))
             val errors = prepared.errors ++ syntaxResults.flatMap(_.errors) ++ semanticResults.flatMap(_.errors)
-            Right(ScanReport(findings, errors))
+            Result.succeed(ScanReport(findings, errors))
     yield result
 
   private def prepareScan(
       options: ScanCliOptions,
       root: Path,
       metadata: RepoMetadata
-  ): IO[PreparedScan] =
-    IO.blocking {
+  ): PreparedScan < Sync =
+    Sync.defer {
       val selectedRules = rules.filter(rule => RuleFilter.accepts(rule.id, rule.aliases, options.normalizedRuleFilter))
       val syntaxRules   = selectedRules.filter(_.phase == JavaLintPhase.SyntaxOnly)
       val semanticRules = selectedRules.filter(_.phase == JavaLintPhase.Semantic)
@@ -164,14 +165,15 @@ object JavaLint:
           val absolutePath = toAbsolutePath(root, rawFilePath)
           if !Files.exists(absolutePath) then
             errors += s"File not found: $rawFilePath"
-            None
+            Absent
           else
             resolveModule(metadata, absolutePath, options.moduleOverride, root) match
-              case Left(error) =>
+              case Result.Success(module) =>
+                Present(JavaLintContext(root, displayPath(root, absolutePath, rawFilePath), absolutePath, module))
+              case Result.Failure(error) =>
                 errors += error
-                None
-              case Right(module) =>
-                Some(JavaLintContext(root, displayPath(root, absolutePath, rawFilePath), absolutePath, module))
+                Absent
+              case Result.Panic(t) => throw t
         }
         .sortBy(_.displayPath)
 
@@ -186,14 +188,14 @@ object JavaLint:
         .flatMap { case (_, fileScans) =>
           val module = fileScans.head.context.module
           val classpathResult =
-            if module.path == adHocModuleName then Right(Nil)
+            if module.path == adHocModuleName then Result.succeed(Nil)
             else ExternalClasspathResolver.resolve(metadata.transitiveExternalDependencies(module.path))
           classpathResult match
-            case Left(diagnostic) =>
+            case Result.Failure(diagnostic) =>
               incompleteSemanticExecution += s"incomplete semantic execution for module ${module.path}: $diagnostic"
-              None
-            case Right(externalClasspath) =>
-              Some(
+              Absent
+            case Result.Success(externalClasspath) =>
+              Present(
                 SemanticModuleScan(
                   module = module,
                   fileScans = fileScans.sortBy(_.context.displayPath),
@@ -201,6 +203,7 @@ object JavaLint:
                   externalClasspath = externalClasspath
                 )
               )
+            case Result.Panic(t) => throw t
         }
 
       val availableProcessors = math.max(1, Runtime.getRuntime.availableProcessors())
@@ -217,9 +220,9 @@ object JavaLint:
   private def prepareFileScan(
       context: JavaLintContext,
       candidateRules: Seq[JavaLintRule]
-  ): Option[PreparedFileScan] =
+  ): Maybe[PreparedFileScan] =
     val applicableRules = candidateRules.filter(_.applicable(context))
-    Option.when(applicableRules.nonEmpty) {
+    Maybe.when(applicableRules.nonEmpty) {
       PreparedFileScan(
         context = context,
         rules = applicableRules,
@@ -230,85 +233,77 @@ object JavaLint:
   private def runSyntaxPhase(
       syntaxFileScans: Seq[PreparedFileScan],
       maxWorkers: Int
-  ): IO[Seq[FileScanResult]] =
-    parallelTraverseBounded(syntaxFileScans, maxWorkers)(scanSyntaxFile)
+  ): Seq[FileScanResult] < Async =
+    Async.foreach(syntaxFileScans, math.max(1, maxWorkers))(scanSyntaxFile).map(_.toList)
 
   private def runSemanticPhase(
       semanticModuleScans: Seq[SemanticModuleScan],
       maxWorkers: Int,
       root: Path,
       metadata: RepoMetadata
-  ): IO[Seq[FileScanResult]] =
-    parallelTraverseBounded(semanticModuleScans, maxWorkers)(scanSemanticModule(root, metadata, _))
+  ): Seq[FileScanResult] < Async =
+    Async.foreach(semanticModuleScans, math.max(1, maxWorkers))(scanSemanticModule(root, metadata, _)).map(_.toList)
 
-  private def parallelTraverseBounded[A, B](
-      inputs: Seq[A],
-      maxWorkers: Int
-  )(task: A => IO[B]): IO[Seq[B]] =
-    if inputs.isEmpty then IO.pure(Nil)
-    else
-      Semaphore[IO](math.max(1, maxWorkers).toLong).flatMap { semaphore =>
-        inputs.parTraverse(input => semaphore.permit.use(_ => task(input)))
-      }
-
-  private def scanSyntaxFile(fileScan: PreparedFileScan): IO[FileScanResult] =
-    for
-      parser <- IO.blocking(buildSyntaxParser())
-      parsed <- IO.blocking(parseCompilationUnit(parser, fileScan.context))
-    yield parsed match
-      case Left(error) =>
-        FileScanResult(Nil, Seq(error))
-      case Right(compilationUnit) =>
-        val fileIndex = buildFileIndex(compilationUnit, fileScan.needs)
-        FileScanResult(scanRules(fileScan.context, fileScan.rules, fileIndex, None), Nil)
+  private def scanSyntaxFile(fileScan: PreparedFileScan): FileScanResult < Sync =
+    Sync.defer {
+      val parser = buildSyntaxParser()
+      parseCompilationUnit(parser, fileScan.context) match
+        case Result.Success(compilationUnit) =>
+          val fileIndex = buildFileIndex(compilationUnit, fileScan.needs)
+          FileScanResult(scanRules(fileScan.context, fileScan.rules, fileIndex, Absent), Nil)
+        case Result.Failure(error) =>
+          FileScanResult(Nil, Seq(error))
+        case Result.Panic(t) => throw t
+    }
 
   private def scanSemanticModule(
       root: Path,
       metadata: RepoMetadata,
       moduleScan: SemanticModuleScan
-  ): IO[FileScanResult] =
+  ): FileScanResult < Async =
     for
-      env <- IO.blocking(buildSemanticEnv(moduleScan))
+      env <- Sync.defer(buildSemanticEnv(moduleScan))
       provenanceEngine = new NonNullProvenanceEngine(env, root, metadata)
-      fileResults <- moduleScan.fileScans.toList.traverse(scanSemanticFile(env, provenanceEngine, _))
+      fileResults <- Async.foreach(moduleScan.fileScans.toList, 1)(scanSemanticFile(env, provenanceEngine, _))
     yield fileResults.foldLeft(FileScanResult.empty)(_.combine(_))
 
   private def scanSemanticFile(
       env: ModuleSemanticEnv,
       provenanceEngine: NonNullProvenanceEngine,
       fileScan: PreparedFileScan
-  ): IO[FileScanResult] =
-    IO.blocking(parseCompilationUnit(env.parser, fileScan.context)).map {
-      case Left(error) =>
-        FileScanResult(Nil, Seq(error))
-      case Right(compilationUnit) =>
-        val fileIndex    = buildFileIndex(compilationUnit, fileScan.needs)
-        val semanticMemo = new JavaLintSemanticMemo(fileIndex, provenanceEngine)
-        FileScanResult(scanRules(fileScan.context, fileScan.rules, fileIndex, Some(semanticMemo)), Nil)
+  ): FileScanResult < Sync =
+    Sync.defer {
+      parseCompilationUnit(env.parser, fileScan.context) match
+        case Result.Success(compilationUnit) =>
+          val fileIndex    = buildFileIndex(compilationUnit, fileScan.needs)
+          val semanticMemo = new JavaLintSemanticMemo(fileIndex, provenanceEngine)
+          FileScanResult(scanRules(fileScan.context, fileScan.rules, fileIndex, Present(semanticMemo)), Nil)
+        case Result.Failure(error) =>
+          FileScanResult(Nil, Seq(error))
+        case Result.Panic(t) => throw t
     }
 
   private def scanRules(
       context: JavaLintContext,
       rules: Seq[JavaLintRule],
       fileIndex: JavaLintFileIndex,
-      semanticMemoOpt: Option[JavaLintSemanticMemo]
+      semanticMemoOpt: Maybe[JavaLintSemanticMemo]
   ): Seq[LintFinding] =
     rules.flatMap(rule => rule.scan(context, fileIndex, semanticMemoOpt))
-
-  private def parseOptions(args: Array[String]): Either[String, ScanCliOptions] =
-    Try(ScanCliOptions.parse(args)).toEither.left.map(_.getMessage)
 
   private def resolveModule(
       metadata: RepoMetadata,
       absolutePath: Path,
-      moduleOverride: Option[String],
+      moduleOverride: Maybe[String],
       root: Path
-  ): Either[String, RepoModule] =
+  ): Result[String, RepoModule] =
     moduleOverride match
-      case Some(modulePath) =>
-        metadata.module(modulePath).toRight(s"Unknown Gradle module override: $modulePath")
-      case None =>
-        Right(metadata.inferModule(absolutePath).getOrElse(adHocModule(root)))
+      case Present(modulePath) =>
+        metadata.module(modulePath) match
+          case Present(module) => Result.succeed(module)
+          case Absent          => Result.fail(s"Unknown Gradle module override: $modulePath")
+      case Absent =>
+        Result.succeed(metadata.inferModule(absolutePath).getOrElse(adHocModule(root)))
 
   private def buildSyntaxParser(): JavaParser =
     val configuration = new ParserConfiguration()
@@ -318,11 +313,11 @@ object JavaLint:
   private def parseCompilationUnit(
       parser: JavaParser,
       context: JavaLintContext
-  ): Either[String, CompilationUnit] =
+  ): Result[String, CompilationUnit] =
     val parseResult = parser.parse(context.absolutePath)
-    if parseResult.isSuccessful && parseResult.getResult.isPresent then Right(parseResult.getResult.get)
+    if parseResult.isSuccessful && parseResult.getResult.isPresent then Result.succeed(parseResult.getResult.get)
     else
-      Left(
+      Result.fail(
         s"Unable to parse ${context.displayPath}: ${parseResult.getProblems.asScala.map(_.getVerboseMessage).mkString("; ")}"
       )
 
@@ -331,11 +326,11 @@ object JavaLint:
     typeSolver.add(new ReflectionTypeSolver())
 
     moduleScan.sourceRoots.foreach { sourceRoot =>
-      Try(typeSolver.add(new JavaParserTypeSolver(sourceRoot.toFile)))
+      val _ = Result.catching[Throwable](typeSolver.add(new JavaParserTypeSolver(sourceRoot.toFile)))
     }
 
     moduleScan.externalClasspath.foreach { jarPath =>
-      Try(typeSolver.add(new JarTypeSolver(jarPath))).failed.foreach(_ => ())
+      val _ = Result.catching[Throwable](typeSolver.add(new JarTypeSolver(jarPath)))
     }
 
     val configuration = new ParserConfiguration()
@@ -387,7 +382,9 @@ object JavaLint:
     if path.isAbsolute then path.normalize else root.resolve(path).normalize
 
   private def displayPath(root: Path, absolutePath: Path, rawFilePath: String): String =
-    Try(root.relativize(absolutePath).toString).toOption
+    Result
+      .catching[Throwable](root.relativize(absolutePath).toString)
+      .toMaybe
       .filter(_.nonEmpty)
       .getOrElse(rawFilePath)
 

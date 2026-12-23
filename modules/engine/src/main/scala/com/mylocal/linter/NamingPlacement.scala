@@ -1,6 +1,4 @@
 package com.mylocal.linter
-
-import cats.syntax.all.*
 import com.github.javaparser.ast.`type`.ClassOrInterfaceType
 import com.github.javaparser.ast.body.{
   ClassOrInterfaceDeclaration,
@@ -29,12 +27,11 @@ import com.github.javaparser.ast.expr.{
 import com.github.javaparser.ast.stmt.{BlockStmt, ExpressionStmt, ReturnStmt, SwitchStmt}
 import com.github.javaparser.ast.{CompilationUnit, Modifier, Node}
 import com.mylocal.tooling.LintFinding
+import kyo.{Absent, Maybe, Present, Result}
 
 import java.nio.file.Files
 import scala.collection.mutable
 import scala.jdk.CollectionConverters.*
-import scala.jdk.OptionConverters.*
-import scala.util.Try
 
 enum ContainerNamingKind:
   case Optional, Map, Collection
@@ -113,8 +110,8 @@ object NamingPlacementRules:
             ) + 1 && previous.getAnnotations.asScala.exists(frameworkAnnotation(_, "core.framework.inject.Inject")) &&
               next.getAnnotations.asScala.exists(frameworkAnnotation(_, "core.framework.inject.Inject")) =>
           val between = for
-            end   <- previous.getEnd.toScala
-            begin <- next.getBegin.toScala
+            end   <- previous.getEnd.toMaybe
+            begin <- next.getBegin.toMaybe
           yield Files
             .readString(context.absolutePath)
             .linesIterator
@@ -125,24 +122,27 @@ object NamingPlacementRules:
       }
     }
     unit.findAll(classOf[EnumConstantDeclaration]).asScala.foreach { constant =>
-      val annotations = constant.getAnnotations.asScala.toSeq
-      val nameLine = constant.getTokenRange.toScala.toSeq
-        .flatMap(_.iterator().asScala.toSeq)
-        .find(token => token.getText == constant.getNameAsString)
-        .flatMap(_.getRange.toScala)
+      val annotations   = constant.getAnnotations.asScala.toSeq
+      val matchedTokens = constant.getTokenRange.toMaybe.toChunk.flatMap(_.iterator().asScala.toSeq)
+      val nameLine: Maybe[Int] = Maybe
+        .fromOption(matchedTokens.find(token => token.getText == constant.getNameAsString))
+        .flatMap(token => token.getRange.toMaybe)
         .map(_.begin.line)
       annotations.zipWithIndex.foreach { (annotation, index) =>
-        val nextLine = annotations.lift(index + 1).flatMap(_.getBegin.toScala).map(_.line).orElse(nameLine)
-        val endLine  = annotation.getEnd.toScala.map(_.line)
+        val nextLine =
+          Maybe.fromOption(annotations.lift(index + 1)).flatMap(_.getBegin.toMaybe).map(_.line).orElse(nameLine)
+        val endLine = annotation.getEnd.toMaybe.map(_.line)
         if endLine.zip(nextLine).exists((end, next) => next != end + 1) then
           report(annotation, "enum annotation must occupy its own line directly above the next annotation or constant")
       }
     }
     fileIndex.methodDeclarations.foreach { method =>
-      method.getBody.toScala.foreach { body =>
-        body.getBegin.toScala.foreach { begin =>
+      method.getBody.toMaybe.foreach { body =>
+        body.getBegin.toMaybe.foreach { begin =>
           val line =
-            Files.readString(context.absolutePath).linesIterator.drop(begin.line - 1).nextOption().getOrElse("")
+            Maybe
+              .fromOption(Files.readString(context.absolutePath).linesIterator.drop(begin.line - 1).nextOption())
+              .getOrElse("")
           if line.trim.matches("\\)\\s*\\{\\s*") then
             report(method, "method declaration must keep ) { on the last parameter line")
         }
@@ -153,7 +153,7 @@ object NamingPlacementRules:
   val scanNoNarrativeClassJavadoc: RuleScan = (context, fileIndex, _) =>
     fileIndex.compilationUnit.findAll(classOf[ClassOrInterfaceDeclaration]).asScala.toSeq.flatMap { classDecl =>
       for
-        comment <- classDecl.getJavadocComment.toScala.toSeq
+        comment <- classDecl.getJavadocComment.toMaybe.toChunk
         if narrativeJavadocRestates(comment.getContent, classDecl.getNameAsString)
       yield LintFinding(
         file = context.displayPath,
@@ -197,7 +197,7 @@ object NamingPlacementRules:
 
     val methodOwnerFindings = fileIndex.compilationUnit.findAll(classOf[MethodCallExpr]).asScala.toSeq.collect {
       case methodCallExpr
-          if methodCallExpr.getScope.toScala.exists(scope => looksLikeFullyQualifiedTypeOwnerText(scope.toString)) =>
+          if methodCallExpr.getScope.toMaybe.exists(scope => looksLikeFullyQualifiedTypeOwnerText(scope.toString)) =>
         LintFinding(
           file = context.displayPath,
           line = lineOf(methodCallExpr),
@@ -222,7 +222,7 @@ object NamingPlacementRules:
     val fieldAccessFindings = fileIndex.compilationUnit.findAll(classOf[FieldAccessExpr]).asScala.toSeq.collect {
       case fieldAccessExpr
           if !isMethodScope(fieldAccessExpr) &&
-            fieldAccessExpr.getParentNode.toScala.forall(!_.isInstanceOf[FieldAccessExpr]) &&
+            fieldAccessExpr.getParentNode.toMaybe.forall(!_.isInstanceOf[FieldAccessExpr]) &&
             looksLikeFullyQualifiedMemberAccessText(fieldAccessExpr.toString) =>
         LintFinding(
           file = context.displayPath,
@@ -245,7 +245,7 @@ object NamingPlacementRules:
   val scanContainerTypePostfixNaming: RuleScan = (context, fileIndex, _) =>
     val privateFieldMatches =
       fileIndex.compilationUnit.findAll(classOf[FieldDeclaration]).asScala.toSeq.flatMap { fieldDeclaration =>
-        Option
+        Maybe
           .when(fieldDeclaration.isPrivate) {
             fieldDeclaration.getVariables.asScala.toSeq
               .flatMap(variable => containerNamingMatch(variable, "private field"))
@@ -267,12 +267,12 @@ object NamingPlacementRules:
 
   val scanNoRawJdkConcurrency: RuleScan = (context, fileIndex, _) =>
     val methodFindings = fileIndex.compilationUnit.findAll(classOf[MethodCallExpr]).asScala.toSeq.flatMap { call =>
-      val scopeText = call.getScope.toScala.map(_.toString).getOrElse("")
+      val scopeText = call.getScope.toMaybe.map(_.toString).getOrElse("")
       val isRaw =
         rawJdkConcurrencyMethodNames.contains(call.getNameAsString) ||
           (rawJdkExecutorFactoryNames.contains(call.getNameAsString) && scopeText.endsWith("Executors")) ||
           (call.getNameAsString == "mapConcurrent" && scopeText.contains("Gatherers"))
-      Option
+      Maybe
         .when(isRaw)(
           LintFinding(
             file = context.displayPath,
@@ -282,12 +282,12 @@ object NamingPlacementRules:
               s"raw JDK concurrency '${call.getNameAsString}' runs outside core-ng's Executor and loses ScopedValue ActionLogContext (structured Kibana logs); inject core.framework.async.Executor and use executor.submit(...)"
           )
         )
-        .toSeq
+        .toChunk
     }
     val creationFindings =
       fileIndex.compilationUnit.findAll(classOf[ObjectCreationExpr]).asScala.toSeq.flatMap { creation =>
         val simpleName = creation.getType.getNameAsString
-        Option
+        Maybe
           .when(rawJdkConcurrencyTypeNames.contains(simpleName))(
             LintFinding(
               file = context.displayPath,
@@ -297,7 +297,7 @@ object NamingPlacementRules:
                 s"'new $simpleName' runs outside core-ng's Executor and loses ScopedValue ActionLogContext (structured Kibana logs); inject core.framework.async.Executor and use executor.submit(...)"
             )
           )
-          .toSeq
+          .toChunk
       }
     methodFindings ++ creationFindings
 
@@ -307,7 +307,7 @@ object NamingPlacementRules:
     fileIndex.fieldDeclarations.flatMap { field =>
       field.getElementType match
         case classType: ClassOrInterfaceType if classType.getNameAsString == "Logger" =>
-          val enclosingType = field.findAncestor(classOf[TypeDeclaration[?]]).toScala.collectFirst {
+          val enclosingType = field.findAncestor(classOf[TypeDeclaration[?]]).toMaybe.collect {
             case classDecl: ClassOrInterfaceDeclaration => classDecl
           }
           val staticAllowed = enclosingType.exists(
@@ -321,7 +321,7 @@ object NamingPlacementRules:
               field.getVariables.asScala.toSeq
                 .filterNot(_.getNameAsString == expectedFieldName)
                 .map(variable => s"misnamed '${variable.getNameAsString}'") ++
-              foreignLoggerClassLiteral(field).toSeq
+              foreignLoggerClassLiteral(field).toChunk
           if violations.nonEmpty then
             val violationText = violations.mkString(", ")
             Seq(
@@ -395,11 +395,11 @@ object NamingPlacementRules:
     fileIndex.compilationUnit.findAll(classOf[ObjectCreationExpr]).asScala.toSeq.flatMap { creation =>
       val classType = creation.getType
       val replacement = (classType.getNameAsString, creation.getArguments.size()) match
-        case ("ArrayList", 0)                              => Some("Lists.newArrayList()")
-        case ("HashMap", 0)                                => Some("Maps.newHashMap()")
-        case ("HashMap", 1) if isIntLiteralSized(creation) => Some("Maps.newHashMapWithExpectedSize(n)")
-        case _                                             => None
-      replacement.toSeq.map(replacementText =>
+        case ("ArrayList", 0)                              => Present("Lists.newArrayList()")
+        case ("HashMap", 0)                                => Present("Maps.newHashMap()")
+        case ("HashMap", 1) if isIntLiteralSized(creation) => Present("Maps.newHashMapWithExpectedSize(n)")
+        case _                                             => Absent
+      replacement.toChunk.map(replacementText =>
         LintFinding(
           file = context.displayPath,
           line = lineOf(creation),
@@ -415,11 +415,11 @@ object NamingPlacementRules:
 
   val scanPreferStringsFormat: RuleScan = (context, fileIndex, _) =>
     fileIndex.compilationUnit.findAll(classOf[MethodCallExpr]).asScala.toSeq.flatMap { call =>
-      val scopeText = call.getScope.toScala.map(_.toString).getOrElse("")
+      val scopeText = call.getScope.toMaybe.map(_.toString).getOrElse("")
       val firstArgIsLiteral = call.getArguments.size() > 0 && (call.getArgument(0) match
         case _: LiteralStringValueExpr => true
         case _                         => false)
-      Option
+      Maybe
         .when(call.getNameAsString == "format" && scopeText == "String" && firstArgIsLiteral)(
           LintFinding(
             file = context.displayPath,
@@ -429,7 +429,7 @@ object NamingPlacementRules:
               "String.format uses %-style placeholders; prefer core-ng Strings.format(\"... {} ...\", args) for SLF4J-style consistency"
           )
         )
-        .toSeq
+        .toChunk
     }
 
   val preferStringsFormatApplicable: JavaLintContext => Boolean = context => isPlacementGatePath(context.displayPath)
@@ -468,9 +468,9 @@ object NamingPlacementRules:
     isIdentifier(segments.last)
 
   private def isMethodScope(node: Node): Boolean =
-    node.getParentNode.toScala.exists {
+    node.getParentNode.toMaybe.exists {
       case parentMethodCall: MethodCallExpr =>
-        parentMethodCall.getScope.toScala.contains(node)
+        parentMethodCall.getScope.toMaybe.contains(node)
       case parentMethodReference: MethodReferenceExpr =>
         parentMethodReference.getScope == node
       case _ =>
@@ -478,16 +478,16 @@ object NamingPlacementRules:
     }
 
   private def isMethodReferenceScopeType(node: Node): Boolean =
-    node.getParentNode.toScala.exists(_.getParentNode.toScala.exists(_.isInstanceOf[MethodReferenceExpr]))
+    node.getParentNode.toMaybe.exists(_.getParentNode.toMaybe.exists(_.isInstanceOf[MethodReferenceExpr]))
 
-  private def containerNamingKind(typeDescription: String): Option[ContainerNamingKind] =
+  private def containerNamingKind(typeDescription: String): Maybe[ContainerNamingKind] =
     rawTypeName(typeDescription) match
-      case rawType if rawType.endsWith("Optional") => Some(ContainerNamingKind.Optional)
-      case rawType if rawType.endsWith("Map")      => Some(ContainerNamingKind.Map)
+      case rawType if rawType.endsWith("Optional") => Present(ContainerNamingKind.Optional)
+      case rawType if rawType.endsWith("Map")      => Present(ContainerNamingKind.Map)
       case rawType if rawType.endsWith("List") || rawType.endsWith("Set") || rawType.endsWith("Collection") =>
-        Some(ContainerNamingKind.Collection)
+        Present(ContainerNamingKind.Collection)
       case _ =>
-        None
+        Absent
 
   private def normalizedCamelWords(value: String): Seq[String] =
     camelWords(value).map(word =>
@@ -497,11 +497,13 @@ object NamingPlacementRules:
     )
 
   private def stripKnownAccessorPrefix(name: String): String =
-    accessorLikePrefixes.find(prefix =>
-      name.startsWith(prefix) && name.length > prefix.length && name(prefix.length).isUpper
+    Maybe.fromOption(
+      accessorLikePrefixes.find(prefix =>
+        name.startsWith(prefix) && name.length > prefix.length && name(prefix.length).isUpper
+      )
     ) match
-      case Some(prefix) => name.drop(prefix.length)
-      case None         => name
+      case Present(prefix) => name.drop(prefix.length)
+      case Absent          => name
 
   private def mapNameCoreWords(name: String): Seq[String] =
     normalizedCamelWords(name.stripSuffix("Map"))
@@ -515,18 +517,18 @@ object NamingPlacementRules:
     val words = mapNameCoreWords(name)
     hasByKeyDimension(words) || words.exists(word => mapKeyDimensionTokens.contains(word.toLowerCase))
 
-  private def inferredMapKeyDimension(variable: VariableDeclarator): Option[MapKeyDimension] =
-    variable.getInitializer.toScala.flatMap(inferMapKeyDimensionFromExpression)
+  private def inferredMapKeyDimension(variable: VariableDeclarator): Maybe[MapKeyDimension] =
+    variable.getInitializer.toMaybe.flatMap(inferMapKeyDimensionFromExpression)
 
-  private def inferMapKeyDimensionFromExpression(expression: Expression): Option[MapKeyDimension] =
+  private def inferMapKeyDimensionFromExpression(expression: Expression): Maybe[MapKeyDimension] =
     unwrapExpression(expression) match
       case methodCall: MethodCallExpr =>
         inferMapKeyDimensionFromMethodName(methodCall.getNameAsString)
           .orElse(inferMapKeyDimensionFromCollectCall(methodCall))
       case _ =>
-        None
+        Absent
 
-  private def inferMapKeyDimensionFromMethodName(methodName: String): Option[MapKeyDimension] =
+  private def inferMapKeyDimensionFromMethodName(methodName: String): Maybe[MapKeyDimension] =
     val words = normalizedCamelWords(stripKnownAccessorPrefix(methodName))
     val wordsWithoutMap =
       if words.lastOption.contains("Map") then words.dropRight(1)
@@ -534,16 +536,16 @@ object NamingPlacementRules:
 
     wordsWithoutMap.indexWhere(_.equalsIgnoreCase("By")) match
       case index if index >= 0 && index < wordsWithoutMap.size - 1 =>
-        Some(MapKeyDimension(wordsWithoutMap.drop(index + 1)))
+        Present(MapKeyDimension(wordsWithoutMap.drop(index + 1)))
       case _ =>
         val explicitIndex = wordsWithoutMap.lastIndexWhere(word => mapKeyDimensionTokens.contains(word.toLowerCase))
-        Option.when(explicitIndex >= 0) {
+        Maybe.when(explicitIndex >= 0) {
           val startIndex = math.max(0, explicitIndex - 1)
           MapKeyDimension(wordsWithoutMap.slice(startIndex, explicitIndex + 1))
         }
 
-  private def inferMapKeyDimensionFromCollectCall(collectCall: MethodCallExpr): Option[MapKeyDimension] =
-    Option
+  private def inferMapKeyDimensionFromCollectCall(collectCall: MethodCallExpr): Maybe[MapKeyDimension] =
+    Maybe
       .when(collectCall.getNameAsString == "collect" && collectCall.getArguments.size() == 1) {
         unwrapExpression(collectCall.getArgument(0))
       }
@@ -551,18 +553,18 @@ object NamingPlacementRules:
         case collectorFactory: MethodCallExpr if isCollectorsMapFactoryCall(collectorFactory) => collectorFactory
       }
       .flatMap(collectorFactory =>
-        Option
+        Maybe
           .when(collectorFactory.getArguments.size() >= 1)(collectorFactory.getArgument(0))
           .flatMap(inferMapKeyDimensionFromKeyExtractor)
       )
 
   private def isCollectorsMapFactoryCall(methodCall: MethodCallExpr): Boolean =
     Set("toMap", "groupingBy").contains(methodCall.getNameAsString) &&
-      methodCall.getScope.toScala.exists(scope =>
+      methodCall.getScope.toMaybe.exists(scope =>
         scope.toString == "Collectors" || scope.toString.endsWith(".Collectors")
       )
 
-  private def inferMapKeyDimensionFromKeyExtractor(expression: Expression): Option[MapKeyDimension] =
+  private def inferMapKeyDimensionFromKeyExtractor(expression: Expression): Maybe[MapKeyDimension] =
     unwrapExpression(expression) match
       case lambdaExpr: LambdaExpr =>
         lambdaReturnExpression(lambdaExpr).flatMap(inferMapKeyDimensionFromKeyExtractor)
@@ -575,22 +577,22 @@ object NamingPlacementRules:
       case nameExpr: NameExpr =>
         inferMapKeyDimensionFromMemberName(nameExpr.getNameAsString)
       case _ =>
-        None
+        Absent
 
-  private def lambdaReturnExpression(lambdaExpr: LambdaExpr): Option[Expression] =
+  private def lambdaReturnExpression(lambdaExpr: LambdaExpr): Maybe[Expression] =
     lambdaExpr.getBody match
       case expressionStmt: ExpressionStmt =>
-        Some(expressionStmt.getExpression)
+        Present(expressionStmt.getExpression)
       case blockStmt: BlockStmt =>
         blockStmt.getStatements.asScala.toSeq match
-          case Seq(returnStmt: ReturnStmt) => returnStmt.getExpression.toScala
-          case _                           => None
+          case Seq(returnStmt: ReturnStmt) => returnStmt.getExpression.toMaybe
+          case _                           => Absent
       case _ =>
-        None
+        Absent
 
-  private def inferMapKeyDimensionFromMemberName(memberName: String): Option[MapKeyDimension] =
+  private def inferMapKeyDimensionFromMemberName(memberName: String): Maybe[MapKeyDimension] =
     val words = normalizedCamelWords(stripKnownAccessorPrefix(memberName))
-    Option.when(words.nonEmpty && words.exists(word => mapKeyDimensionTokens.contains(word.toLowerCase))) {
+    Maybe.when(words.nonEmpty && words.exists(word => mapKeyDimensionTokens.contains(word.toLowerCase))) {
       MapKeyDimension(words)
     }
 
@@ -599,20 +601,20 @@ object NamingPlacementRules:
     val compactDimension = keyDimension.compactName.toLowerCase
     normalizedName.contains(compactDimension) || normalizedName.contains(s"by$compactDimension")
 
-  private def suggestedMapVariableName(variableName: String, keyDimensionOpt: Option[MapKeyDimension]): Option[String] =
+  private def suggestedMapVariableName(variableName: String, keyDimensionOpt: Maybe[MapKeyDimension]): Maybe[String] =
     val hasMapSuffix     = variableName.endsWith("Map")
     val inferredFromName = hasExplicitMapKeyDimensionShape(variableName)
     keyDimensionOpt match
-      case Some(keyDimension) if !variableNameContainsMapKeyDimension(variableName, keyDimension) =>
+      case Present(keyDimension) if !variableNameContainsMapKeyDimension(variableName, keyDimension) =>
         val baseName         = variableName.stripSuffix("Map")
         val explicitBaseName = if inferredFromName then baseName else s"$baseName${keyDimension.compactName}"
-        Some(s"${explicitBaseName}Map")
-      case None if !hasMapSuffix =>
-        Some(s"${variableName}Map")
+        Present(s"${explicitBaseName}Map")
+      case Absent if !hasMapSuffix =>
+        Present(s"${variableName}Map")
       case _ =>
-        None
+        Absent
 
-  private def mapNamingExpectation(variableName: String, keyDimensionOpt: Option[MapKeyDimension]): String =
+  private def mapNamingExpectation(variableName: String, keyDimensionOpt: Maybe[MapKeyDimension]): String =
     val missingMapSuffix = !variableName.endsWith("Map")
     val missingKeyDimension = !hasExplicitMapKeyDimensionShape(variableName) ||
       keyDimensionOpt.exists(keyDimension => !variableNameContainsMapKeyDimension(variableName, keyDimension))
@@ -635,22 +637,23 @@ object NamingPlacementRules:
         "rename with a Map suffix and explicit lookup dimension"
   end mapNamingExpectation
 
-  private def resolvedTypeDescription(variable: VariableDeclarator): Option[String] =
-    Try(variable.getType.resolve()).toOption.map(resolvedType =>
-      Try(resolvedType.describe()).toOption.getOrElse(resolvedType.toString)
-    )
+  private def resolvedTypeDescription(variable: VariableDeclarator): Maybe[String] =
+    Result
+      .catching[Throwable](variable.getType.resolve())
+      .toMaybe
+      .map(resolvedType => Result.catching[Throwable](resolvedType.describe()).toMaybe.getOrElse(resolvedType.toString))
 
-  private def containerNamingMatch(variable: VariableDeclarator, ownerLabel: String): Option[ContainerNamingMatch] =
+  private def containerNamingMatch(variable: VariableDeclarator, ownerLabel: String): Maybe[ContainerNamingMatch] =
     val variableName = variable.getNameAsString
 
-    Option
+    Maybe
       .when(!isAllCapsConstant(variableName)) {
         resolvedTypeDescription(variable)
           .flatMap(typeDescription =>
             containerNamingKind(typeDescription).flatMap { kind =>
               kind match
                 case ContainerNamingKind.Optional =>
-                  Option.when(!variableName.endsWith("Opt")) {
+                  Maybe.when(!variableName.endsWith("Opt")) {
                     ContainerNamingMatch(
                       variable,
                       variableName,
@@ -667,7 +670,7 @@ object NamingPlacementRules:
                     keyDimensionOpt
                       .forall(keyDimension => variableNameContainsMapKeyDimension(variableName, keyDimension))
 
-                  Option.when(!conforms) {
+                  Maybe.when(!conforms) {
                     ContainerNamingMatch(
                       variable,
                       variableName,
@@ -678,7 +681,7 @@ object NamingPlacementRules:
                     )
                   }
                 case ContainerNamingKind.Collection =>
-                  Option.when(!isPluralLikeName(variableName)) {
+                  Maybe.when(!isPluralLikeName(variableName)) {
                     ContainerNamingMatch(
                       variable,
                       variableName,
@@ -751,11 +754,11 @@ object NamingPlacementRules:
     val words       = """\b[a-zA-Z]{2,}\b""".r.findAllIn(withoutHtml).map(_.toLowerCase).toSet
     words.nonEmpty && words.subsetOf(camelWords(className).map(_.toLowerCase).toSet ++ narrativeDocStopWords)
 
-  private def stringLiteralValue(expression: Expression): Option[String] =
+  private def stringLiteralValue(expression: Expression): Maybe[String] =
     expression match
-      case literal: StringLiteralExpr    => Some(literal.getValue)
-      case literal: TextBlockLiteralExpr => Some(literal.getValue)
-      case _                             => None
+      case literal: StringLiteralExpr    => Present(literal.getValue)
+      case literal: TextBlockLiteralExpr => Present(literal.getValue)
+      case _                             => Absent
 
   private val stringComparisonMethodNames = Set("equals", "equalsIgnoreCase")
 
@@ -766,20 +769,20 @@ object NamingPlacementRules:
       .toSeq
       .filter(call => stringComparisonMethodNames.contains(call.getNameAsString))
       .flatMap { call =>
-        val argument = call.getArguments.asScala.headOption
-        val scope    = call.getScope.toScala
+        val argument = Maybe.fromOption(call.getArguments.asScala.headOption)
+        val scope    = call.getScope.toMaybe
         val literalOnRight = for
-          value    <- argument.flatMap(stringLiteralValue).toSeq
-          receiver <- scope.flatMap(directReceiverName).toSeq
+          value    <- argument.flatMap(stringLiteralValue).toChunk
+          receiver <- scope.flatMap(directReceiverName).toChunk
         yield receiver -> value
         val literalOnLeft = for
-          value    <- scope.flatMap(stringLiteralValue).toSeq
-          receiver <- argument.flatMap(directReceiverName).toSeq
+          value    <- scope.flatMap(stringLiteralValue).toChunk
+          receiver <- argument.flatMap(directReceiverName).toChunk
         yield receiver -> value
         literalOnRight ++ literalOnLeft
       }
     val switchCases = compilationUnit.findAll(classOf[SwitchStmt]).asScala.toSeq.flatMap { switchStmt =>
-      directReceiverName(switchStmt.getSelector).toSeq.flatMap { name =>
+      directReceiverName(switchStmt.getSelector).toChunk.flatMap { name =>
         switchStmt.getEntries.asScala.toSeq.flatMap { entry =>
           entry.getLabels.asScala.toSeq.flatMap(stringLiteralValue).map(literal => name -> literal)
         }
@@ -788,17 +791,19 @@ object NamingPlacementRules:
     (comparisons ++ switchCases).groupMap(_._1)(_._2).view.mapValues(_.toSet).toMap
   end literalComparisonTargets
 
-  private def qualifiedSyntaxName(node: Node, writtenName: String): Option[String] =
-    if writtenName.contains(".") then Some(writtenName)
+  private def qualifiedSyntaxName(node: Node, writtenName: String): Maybe[String] =
+    if writtenName.contains(".") then Present(writtenName)
     else
-      node.findCompilationUnit().toScala.flatMap { unit =>
+      node.findCompilationUnit().toMaybe.flatMap { unit =>
         val shadowed = unit.findAll(classOf[TypeDeclaration[?]]).asScala.exists(_.getNameAsString == writtenName)
-        Option
-          .unless(shadowed) {
-            unit.getImports.asScala
-              .filterNot(_.isAsterisk)
-              .map(_.getNameAsString)
-              .find(_.endsWith(s".$writtenName"))
+        Maybe
+          .when(!shadowed) {
+            Maybe.fromOption(
+              unit.getImports.asScala
+                .filterNot(_.isAsterisk)
+                .map(_.getNameAsString)
+                .find(_.endsWith(s".$writtenName"))
+            )
           }
           .flatten
       }
@@ -837,24 +842,28 @@ object NamingPlacementRules:
   private val rawJdkConcurrencyTypeNames =
     Set("Thread", "ForkJoinPool", "ThreadPoolExecutor", "ScheduledThreadPoolExecutor")
 
-  private def foreignLoggerClassLiteral(field: FieldDeclaration): Option[String] =
-    val enclosingName = field.findAncestor(classOf[TypeDeclaration[?]]).toScala.map(_.getNameAsString)
-    field.getVariables.asScala.toSeq
-      .flatMap(_.getInitializer.toScala)
-      .collectFirst {
-        case call: MethodCallExpr if call.getNameAsString == "getLogger" && call.getArguments.size() == 1 =>
-          call.getArgument(0) match
-            case classExpr: ClassExpr =>
-              classExpr.getType match
-                case classType: ClassOrInterfaceType =>
-                  val ownerName = classType.getNameAsString
-                  enclosingName
-                    .filter(_ != ownerName)
-                    .map(name => s"getLogger(${ownerName}.class) does not reference enclosing '$name'")
-                case _ => None
-            case _ => None
-      }
+  private def foreignLoggerClassLiteral(field: FieldDeclaration): Maybe[String] =
+    val enclosingName = field.findAncestor(classOf[TypeDeclaration[?]]).toMaybe.map(_.getNameAsString)
+    Maybe
+      .fromOption(
+        field.getVariables.asScala.toSeq
+          .flatMap(_.getInitializer.toMaybe)
+          .collectFirst {
+            case call: MethodCallExpr if call.getNameAsString == "getLogger" && call.getArguments.size() == 1 =>
+              call.getArgument(0) match
+                case classExpr: ClassExpr =>
+                  classExpr.getType match
+                    case classType: ClassOrInterfaceType =>
+                      val ownerName = classType.getNameAsString
+                      enclosingName
+                        .filter(_ != ownerName)
+                        .map(name => s"getLogger(${ownerName}.class) does not reference enclosing '$name'")
+                    case _ => Absent
+                case _ => Absent
+          }
+      )
       .flatten
+  end foreignLoggerClassLiteral
 
   private val approvedStaticNamespacePostfixes = Set(
     "Parser",

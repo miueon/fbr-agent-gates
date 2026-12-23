@@ -1,5 +1,4 @@
 package com.mylocal.errorprone
-
 import com.google.errorprone.util.ASTHelpers
 import com.sun.source.tree.{
   AssignmentTree,
@@ -19,6 +18,7 @@ import com.sun.source.tree.{
 import com.sun.source.util.{TreePath, TreePathScanner}
 import com.sun.tools.javac.code.Symbol
 import com.sun.tools.javac.code.Symbol.VarSymbol
+import kyo.{Absent, Maybe}
 
 import scala.collection.mutable
 
@@ -64,18 +64,18 @@ object ErrorProneSupport:
       "java.util.concurrent.ConcurrentHashMap"
     )
 
-  def symbolOf(tree: Tree): Option[VarSymbol] =
-    Option(ASTHelpers.getSymbol(tree)).collect { case symbol: VarSymbol => symbol }
+  def symbolOf(tree: Tree): Maybe[VarSymbol] =
+    Maybe(ASTHelpers.getSymbol(tree)).collect { case symbol: VarSymbol => symbol }
 
   def startPosition(tree: Tree): Int =
     ASTHelpers.getStartPosition(tree)
 
-  def receiverOf(invocation: MethodInvocationTree): Option[ExpressionTree] =
+  def receiverOf(invocation: MethodInvocationTree): Maybe[ExpressionTree] =
     invocation.getMethodSelect match
       case memberSelect: MemberSelectTree =>
-        Option(memberSelect.getExpression)
+        Maybe(memberSelect.getExpression)
       case _ =>
-        None
+        Absent
 
   def methodName(invocation: MethodInvocationTree): String =
     invocation.getMethodSelect match
@@ -83,7 +83,7 @@ object ErrorProneSupport:
       case other                          => other.toString
 
   def isBooleanType(variableTree: VariableTree): Boolean =
-    Option(ASTHelpers.getType(variableTree)).exists { declaredType =>
+    Maybe(ASTHelpers.getType(variableTree)).exists { declaredType =>
       val typeName = declaredType.toString
       typeName == "boolean" || typeName == "java.lang.Boolean"
     }
@@ -120,9 +120,9 @@ object ErrorProneSupport:
     hits.toSet
 
   def looksMutableAccumulator(variableTree: VariableTree): Boolean =
-    Option(variableTree.getInitializer).exists { initializer =>
-      val initializerTypeName = Option(ASTHelpers.getType(initializer)).map(typeName => rawTypeName(typeName.toString))
-      val declaredTypeName    = Option(ASTHelpers.getType(variableTree)).map(typeName => rawTypeName(typeName.toString))
+    Maybe(variableTree.getInitializer).exists { initializer =>
+      val initializerTypeName = Maybe(ASTHelpers.getType(initializer)).map(typeName => rawTypeName(typeName.toString))
+      val declaredTypeName    = Maybe(ASTHelpers.getType(variableTree)).map(typeName => rawTypeName(typeName.toString))
       initializerTypeName.exists(mutableAccumulatorTypes.contains) ||
       declaredTypeName.exists(typeName =>
         mutableAccumulatorTypes.contains(typeName) ||
@@ -137,10 +137,10 @@ object ErrorProneSupport:
     typeName.takeWhile(_ != '<')
 
   def isMutationReceiverIdentifier(path: TreePath, mutatorNames: Set[String]): Boolean =
-    Option(path.getParentPath).exists { parentPath =>
+    Maybe(path.getParentPath).exists { parentPath =>
       parentPath.getLeaf match
         case memberSelect: MemberSelectTree if memberSelect.getExpression eq path.getLeaf =>
-          Option(parentPath.getParentPath).exists { grandParentPath =>
+          Maybe(parentPath.getParentPath).exists { grandParentPath =>
             grandParentPath.getLeaf match
               case invocation: MethodInvocationTree if invocation.getMethodSelect eq memberSelect =>
                 mutatorNames.contains(methodName(invocation))
@@ -152,7 +152,7 @@ object ErrorProneSupport:
     }
 
   def isAssignmentLeftHandSide(path: TreePath): Boolean =
-    Option(path.getParentPath).exists { parentPath =>
+    Maybe(path.getParentPath).exists { parentPath =>
       parentPath.getLeaf match
         case assignment: AssignmentTree =>
           assignment.getVariable eq path.getLeaf

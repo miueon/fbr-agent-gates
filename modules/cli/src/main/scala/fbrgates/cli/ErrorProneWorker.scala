@@ -1,9 +1,8 @@
 package fbrgates.cli
+import com.mylocal.errorprone.{ErrorProneResult, ErrorProneScan}
+import kyo.{Base64, Maybe, Span}
 
-import com.mylocal.errorprone.ErrorProneResult
-import com.mylocal.errorprone.ErrorProneScan
 import java.nio.charset.StandardCharsets
-import java.util.Base64
 
 object ErrorProneWorker:
 
@@ -11,15 +10,16 @@ object ErrorProneWorker:
     if markerPresent then execute(args) else refused
 
   private def markerPresent: Boolean =
-    Option(System.getenv(ErrorProneChildLauncher.markerEnvironmentVariable)).contains(ErrorProneChildLauncher.markerValue)
+    Maybe(System.getenv(ErrorProneChildLauncher.markerEnvironmentVariable))
+      .contains(ErrorProneChildLauncher.markerValue)
 
   private def refused: CliOutcome =
     CliOutcome(
       ExitCodes.EngineUnavailable,
       Nil,
       List(
-        s"fbr-gates: ${ErrorProneChildLauncher.workerCommand} is an internal worker path for the packaged jar re-exec; it requires the ${ErrorProneChildLauncher.markerEnvironmentVariable} launcher marker and refuses to run checks directly",
-      ),
+        s"fbr-gates: ${ErrorProneChildLauncher.workerCommand} is an internal worker path for the packaged jar re-exec; it requires the ${ErrorProneChildLauncher.markerEnvironmentVariable} launcher marker and refuses to run checks directly"
+      )
     )
 
   private def execute(args: List[String]): CliOutcome =
@@ -44,4 +44,5 @@ object ErrorProneWorker:
     s"${ErrorProneCommand.protocolPrefix}$kind pid=${ProcessHandle.current().pid()}"
 
   private def encode(value: String): String =
-    Base64.getEncoder.encodeToString(value.getBytes(StandardCharsets.UTF_8))
+    Base64.encode(Span.from(value.getBytes(StandardCharsets.UTF_8)))
+end ErrorProneWorker

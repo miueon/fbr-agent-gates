@@ -7,10 +7,11 @@ import com.github.javaparser.ast.expr.{AssignExpr, MethodCallExpr}
 import com.github.javaparser.ast.stmt.ReturnStmt
 import com.github.javaparser.symbolsolver.resolution.typesolvers.CombinedTypeSolver
 import com.mylocal.tooling.{LintFinding, RepoModule}
+import kyo.Maybe
 
 import java.nio.file.Path
 
-type RuleScan = (JavaLintContext, JavaLintFileIndex, Option[JavaLintSemanticMemo]) => Seq[LintFinding]
+type RuleScan = (JavaLintContext, JavaLintFileIndex, Maybe[JavaLintSemanticMemo]) => Seq[LintFinding]
 
 enum JavaLintPhase:
   case SyntaxOnly, Semantic

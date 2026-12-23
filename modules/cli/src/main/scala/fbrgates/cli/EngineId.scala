@@ -1,4 +1,5 @@
 package fbrgates.cli
+import kyo.{Absent, Maybe, Present}
 
 enum EngineId derives CanEqual:
   case AstGrep, JavaLint, ErrorProne
@@ -10,9 +11,9 @@ enum EngineId derives CanEqual:
 
 object EngineId:
 
-  def fromRender(value: String): Option[EngineId] =
+  def fromRender(value: String): Maybe[EngineId] =
     value.trim.toLowerCase match
-      case "ast-grep"    => Some(EngineId.AstGrep)
-      case "java-lint"   => Some(EngineId.JavaLint)
-      case "error-prone" => Some(EngineId.ErrorProne)
-      case _             => None
+      case "ast-grep"    => Present(EngineId.AstGrep)
+      case "java-lint"   => Present(EngineId.JavaLint)
+      case "error-prone" => Present(EngineId.ErrorProne)
+      case _             => Absent

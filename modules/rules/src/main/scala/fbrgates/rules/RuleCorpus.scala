@@ -1,14 +1,15 @@
 package fbrgates.rules
 
+import kyo.{Absent, Maybe, Present, Result}
+
 import java.nio.file.{Files, Path, Paths}
 import java.security.MessageDigest
 import java.util.jar.JarFile
 import scala.jdk.CollectionConverters.*
-import scala.util.Try
 
 object RuleCorpus:
 
-  val configResource: String = "sgconfig.yml"
+  val configResource: String   = "sgconfig.yml"
   val rulesDirResource: String = "sg_rules"
 
   private val activeRuleSuffix: String = ".sg.yaml"
@@ -17,34 +18,38 @@ object RuleCorpus:
     val context = Thread.currentThread().getContextClassLoader
     if context != null then context else getClass.getClassLoader
 
-  def readResource(path: String): Option[Array[Byte]] =
+  def readResource(path: String): Maybe[Array[Byte]] =
     val stream = classLoader.getResourceAsStream(path)
-    if stream == null then None
+    if stream == null then Absent
     else
-      try Some(stream.readAllBytes())
+      try Present(stream.readAllBytes())
       finally stream.close()
 
   def listResourceDir(dir: String): List[String] =
     val fromUrl = classLoader.getResource(dir) match
       case url if url != null && url.getProtocol == "file" =>
-        Try {
-          val directory = Paths.get(url.toURI)
-          val stream = Files.list(directory)
-          try stream.iterator().asScala.filter(path => Files.isRegularFile(path)).map(_.getFileName.toString).toList
-          finally stream.close()
-        }.toOption
-      case _ => None
+        Result
+          .catching[Throwable] {
+            val directory = Paths.get(url.toURI)
+            val stream    = Files.list(directory)
+            try stream.iterator().asScala.filter(path => Files.isRegularFile(path)).map(_.getFileName.toString).toList
+            finally stream.close()
+          }
+          .toMaybe
+      case _ => Absent
     fromUrl.getOrElse(listJarResourceDir(dir)).sorted
 
   private def listJarResourceDir(dir: String): List[String] =
-    val location = getClass.getProtectionDomain.getCodeSource.getLocation
-    val codeSourcePath = Try(Paths.get(location.toURI)).toOption
+    val location       = getClass.getProtectionDomain.getCodeSource.getLocation
+    val codeSourcePath = Result.catching[Throwable](Paths.get(location.toURI)).toMaybe
     codeSourcePath match
-      case Some(path) if Files.isRegularFile(path) && path.toString.endsWith(".jar") =>
+      case Present(path) if Files.isRegularFile(path) && path.toString.endsWith(".jar") =>
         val jar = new JarFile(path.toFile)
         try
           val prefix = s"$dir/"
-          jar.entries().asScala
+          jar
+            .entries()
+            .asScala
             .map(_.getName)
             .filter(_.startsWith(prefix))
             .map(_.stripPrefix(prefix))
@@ -68,7 +73,7 @@ object RuleCorpus:
     val stream = Files.newInputStream(path)
     try
       val buffer = new Array[Byte](8192)
-      var read = stream.read(buffer)
+      var read   = stream.read(buffer)
       while read != -1 do
         digest.update(buffer, 0, read)
         read = stream.read(buffer)
@@ -96,3 +101,4 @@ object RuleCorpus:
 
   lazy val activeRuleCount: Int =
     listResourceDir(rulesDirResource).count(_.endsWith(activeRuleSuffix))
+end RuleCorpus

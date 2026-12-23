@@ -6,7 +6,6 @@ import com.github.javaparser.ast.stmt.TryStmt
 import com.mylocal.tooling.LintFinding
 
 import scala.jdk.CollectionConverters.*
-import scala.jdk.OptionConverters.*
 
 object TransactionContractRules:
   val scanTransactionCommitRequired: RuleScan = (context, fileIndex, _) =>
@@ -37,7 +36,7 @@ object TransactionContractRules:
     tryStmt.getResources.asScala.toSeq.flatMap {
       case variableDeclarationExpr: VariableDeclarationExpr =>
         variableDeclarationExpr.getVariables.asScala.toSeq.filter(variable =>
-          variable.getInitializer.toScala.exists(isBeginTransactionCall)
+          variable.getInitializer.toMaybe.exists(isBeginTransactionCall)
         )
       case _ =>
         Nil

@@ -13,7 +13,7 @@ class PlatformSuite extends munit.FunSuite:
   test("the declared matrix covers linux arm64, darwin x64/arm64 and windows x64"):
     assertEquals(
       Platform.supportedMatrix,
-      List("linux-x64-gnu", "linux-arm64-gnu", "darwin-x64", "darwin-arm64", "windows-x64"),
+      List("linux-x64-gnu", "linux-arm64-gnu", "darwin-x64", "darwin-arm64", "windows-x64")
     )
     assertEquals(Platform.platformId("Linux", "aarch64", isMuslDetected = false), "linux-arm64-gnu")
     assertEquals(Platform.platformId("Mac OS X", "x86_64", isMuslDetected = false), "darwin-x64")
@@ -38,3 +38,4 @@ class PlatformSuite extends munit.FunSuite:
     assert(!Platform.isSupported("freebsd-x64"))
     assert(Platform.unsupportedDiagnostic("freebsd-x64").contains(matrixText))
     assert(Platform.unsupportedDiagnostic("freebsd-x64").contains("unsupported platform freebsd-x64"))
+end PlatformSuite

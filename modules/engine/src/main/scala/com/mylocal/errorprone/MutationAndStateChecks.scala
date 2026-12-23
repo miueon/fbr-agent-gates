@@ -1,5 +1,4 @@
 package com.mylocal.errorprone
-
 import com.google.errorprone.BugPattern.SeverityLevel
 import com.google.errorprone.bugpatterns.BugChecker
 import com.google.errorprone.matchers.Description
@@ -28,6 +27,7 @@ import com.sun.source.tree.{
 import com.sun.source.util.{TreePath, TreePathScanner}
 import com.sun.tools.javac.code.Symbol
 import com.sun.tools.javac.code.Symbol.VarSymbol
+import kyo.Maybe
 
 import javax.lang.model.element.ElementKind
 import scala.collection.mutable
@@ -184,10 +184,11 @@ class NoBooleanFlagState extends BugChecker with BugChecker.MethodTreeMatcher:
           .filter(booleanFlags.contains)
           .filter(_ => ErrorProneSupport.isInsideBranchOrLoop(getCurrentPath))
           .foreach { symbol =>
-            mutations.updateWith(symbol) {
-              case Some(existing) => Some(math.min(existing, ErrorProneSupport.startPosition(assignmentTree)))
-              case None           => Some(ErrorProneSupport.startPosition(assignmentTree))
-            }
+            val start = ErrorProneSupport.startPosition(assignmentTree)
+            mutations.update(
+              symbol,
+              Maybe.fromOption(mutations.get(symbol)).map(existing => math.min(existing, start)).getOrElse(start)
+            )
           }
         super.visitAssignment(assignmentTree, unused)
     .scan(new TreePath(state.getPath, tree.getBody), ())
@@ -225,7 +226,7 @@ class NoBooleanFlagState extends BugChecker with BugChecker.MethodTreeMatcher:
         super.visitDoWhileLoop(doWhileLoopTree, unused)
 
       override def visitForLoop(forLoopTree: ForLoopTree, unused: Unit): Unit =
-        Option(forLoopTree.getCondition).foreach { condition =>
+        Maybe(forLoopTree.getCondition).foreach { condition =>
           hits ++= ErrorProneSupport.collectIdentifierReads(
             new TreePath(getCurrentPath, condition),
             firstMutationBySymbol
@@ -244,7 +245,7 @@ class NoBooleanFlagState extends BugChecker with BugChecker.MethodTreeMatcher:
         super.visitConditionalExpression(conditionalExpressionTree, unused)
 
       override def visitReturn(returnTree: ReturnTree, unused: Unit): Unit =
-        Option(returnTree.getExpression).foreach { expression =>
+        Maybe(returnTree.getExpression).foreach { expression =>
           hits ++= ErrorProneSupport.collectIdentifierReads(
             new TreePath(getCurrentPath, expression),
             firstMutationBySymbol
@@ -420,7 +421,7 @@ class NoMutationOnlyLocal extends BugChecker with BugChecker.MethodTreeMatcher:
 
   private def isFreshAllocationLocal(variableTree: VariableTree): Boolean =
     ErrorProneSupport.symbolOf(variableTree).exists(_.getKind == ElementKind.LOCAL_VARIABLE) &&
-      Option(variableTree.getInitializer).exists {
+      Maybe(variableTree.getInitializer).exists {
         case _: NewClassTree                  => true
         case invocation: MethodInvocationTree => ErrorProneSupport.methodName(invocation).startsWith("new")
         case _                                => false
@@ -456,14 +457,14 @@ class NoMutationOnlyLocal extends BugChecker with BugChecker.MethodTreeMatcher:
       super.visitIdentifier(identifierTree, unused)
 
     private def isDiscardedMutatorReceiver(path: TreePath): Boolean =
-      Option(path.getParentPath).exists { selectPath =>
+      Maybe(path.getParentPath).exists { selectPath =>
         selectPath.getLeaf match
           case select: MemberSelectTree if select.getExpression eq path.getLeaf =>
-            Option(selectPath.getParentPath).exists { invocationPath =>
+            Maybe(selectPath.getParentPath).exists { invocationPath =>
               invocationPath.getLeaf match
                 case invocation: MethodInvocationTree if invocation.getMethodSelect eq select =>
                   ErrorProneSupport.accumulatorMutatorNames.contains(ErrorProneSupport.methodName(invocation)) &&
-                  Option(invocationPath.getParentPath).exists(_.getLeaf.isInstanceOf[ExpressionStatementTree])
+                  Maybe(invocationPath.getParentPath).exists(_.getLeaf.isInstanceOf[ExpressionStatementTree])
                 case _ => false
             }
           case _ => false

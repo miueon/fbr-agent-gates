@@ -1,5 +1,4 @@
 package com.mylocal.linter
-
 import com.github.javaparser.ast.Node
 import com.github.javaparser.ast.body.{MethodDeclaration, VariableDeclarator}
 import com.github.javaparser.ast.expr.{
@@ -13,9 +12,9 @@ import com.github.javaparser.ast.expr.{
 }
 import com.github.javaparser.ast.stmt.{DoStmt, ForEachStmt, ForStmt, TryStmt, WhileStmt}
 import com.mylocal.tooling.LintFinding
+import kyo.{Absent, Maybe, Present, Result}
 
 import scala.jdk.CollectionConverters.*
-import scala.jdk.OptionConverters.*
 
 final case class SqlStringAnalysis(
     textFragments: Seq[String] = Nil,
@@ -36,7 +35,7 @@ object SqlStringAnalysis:
 
 final case class MethodSqlContext(
     localVariableInitializers: Map[String, Seq[(Int, Expression)]],
-    stringBuilderInitializers: Map[String, (Int, Option[Expression])],
+    stringBuilderInitializers: Map[String, (Int, Maybe[Expression])],
     stringBuilderAppends: Map[String, Seq[(Int, Expression)]]
 )
 
@@ -124,7 +123,7 @@ object SqlPersistenceRules:
   val scanSqlPreferDbStringUtilTableName: RuleScan = (context, fileIndex, _) =>
     val sqlFormatFindings = fileIndex.methodDeclarations.flatMap { method =>
       val methodContext = methodSqlContext(method)
-      methodBody(method).toSeq.flatMap { body =>
+      methodBody(method).toChunk.flatMap { body =>
         body.findAll(classOf[MethodCallExpr]).asScala.toSeq.collect {
           case methodCallExpr
               if isStringsFormatCall(methodCallExpr) &&
@@ -198,7 +197,7 @@ object SqlPersistenceRules:
       .asScala
       .toSeq
       .flatMap { variable =>
-        variable.getInitializer.toScala.map(initializer => (variable.getNameAsString, lineOf(variable), initializer))
+        variable.getInitializer.toMaybe.map(initializer => (variable.getNameAsString, lineOf(variable), initializer))
       }
       .groupBy(_._1)
       .view
@@ -210,11 +209,11 @@ object SqlPersistenceRules:
       .asScala
       .toSeq
       .flatMap { variable =>
-        variable.getInitializer.toScala.collect {
+        variable.getInitializer.toMaybe.collect {
           case objectCreationExpr: ObjectCreationExpr
               if objectCreationExpr.getType.getNameAsString == "StringBuilder" =>
             val initialValue =
-              Option.when(objectCreationExpr.getArguments.size() >= 1)(objectCreationExpr.getArgument(0))
+              Maybe.when(objectCreationExpr.getArguments.size() >= 1)(objectCreationExpr.getArgument(0))
             variable.getNameAsString -> (lineOf(variable), initialValue)
         }
       }
@@ -225,7 +224,7 @@ object SqlPersistenceRules:
       .asScala
       .toSeq
       .flatMap { methodCallExpr =>
-        Option
+        Maybe
           .when(
             methodCallExpr.getNameAsString == "append" && methodCallExpr.getArguments.size() == 1
           ) {
@@ -246,7 +245,7 @@ object SqlPersistenceRules:
   private def isSqlDatabaseCall(methodCallExpr: MethodCallExpr): Boolean =
     methodCallExpr.getArguments.size() >= 1 &&
       Set("select", "selectOne", "execute").contains(methodCallExpr.getNameAsString) &&
-      methodCallExpr.getScope.toScala.exists {
+      methodCallExpr.getScope.toMaybe.exists {
         case nameExpr: NameExpr =>
           nameExpr.getNameAsString == "database" || nameExpr.getNameAsString.endsWith("Repository")
         case fieldAccessExpr: FieldAccessExpr if fieldAccessExpr.getScope.isThisExpr =>
@@ -263,22 +262,22 @@ object SqlPersistenceRules:
   private def isStringsFormatCall(methodCallExpr: MethodCallExpr): Boolean =
     methodCallExpr.getNameAsString == "format" &&
       methodCallExpr.getArguments.size() >= 1 &&
-      methodCallExpr.getScope.toScala.exists(_.toString == "Strings")
+      methodCallExpr.getScope.toMaybe.exists(_.toString == "Strings")
 
   private def isCollectorsJoiningCommaCall(expression: Expression): Boolean =
     unwrapExpression(expression) match
       case methodCallExpr: MethodCallExpr =>
         methodCallExpr.getNameAsString == "joining" &&
         methodCallExpr.getArguments.size() == 1 &&
-        methodCallExpr.getScope.toScala.exists(_.toString == "Collectors") &&
+        methodCallExpr.getScope.toMaybe.exists(_.toString == "Collectors") &&
         (methodCallExpr.getArgument(0) match
           case literalStringValueExpr: LiteralStringValueExpr => literalStringValueExpr.getValue == ","
           case _                                              => false)
       case _ =>
         false
 
-  private def methodCallWithScope(methodCallExpr: MethodCallExpr, name: String): Option[MethodCallExpr] =
-    methodCallExpr.getScope.toScala.collect {
+  private def methodCallWithScope(methodCallExpr: MethodCallExpr, name: String): Maybe[MethodCallExpr] =
+    methodCallExpr.getScope.toMaybe.collect {
       case innerMethodCallExpr: MethodCallExpr if innerMethodCallExpr.getNameAsString == name =>
         innerMethodCallExpr
     }
@@ -287,7 +286,7 @@ object SqlPersistenceRules:
     expression.findAll(classOf[LiteralStringValueExpr]).asScala.toSeq.map(_.getValue)
 
   private def isManualPlaceholderCollector(methodCallExpr: MethodCallExpr): Boolean =
-    Option
+    Maybe
       .when(
         methodCallExpr.getNameAsString == "collect" &&
           methodCallExpr.getArguments.size() == 1 &&
@@ -295,7 +294,7 @@ object SqlPersistenceRules:
       )(methodCallExpr)
       .flatMap(methodCallWithScope(_, "map"))
       .flatMap(mapCall =>
-        Option.when(mapCall.getArguments.size() == 1)(mapCall.getArgument(0)).flatMap(mapLambdaFieldExpression)
+        Maybe.when(mapCall.getArguments.size() == 1)(mapCall.getArgument(0)).flatMap(mapLambdaFieldExpression)
       )
       .exists { lambdaBody =>
         val lambdaLiteralValues = literalValues(lambdaBody)
@@ -312,12 +311,12 @@ object SqlPersistenceRules:
   private def isTableAnnotationNameCall(methodCallExpr: MethodCallExpr): Boolean =
     methodCallExpr.getNameAsString == "name" &&
       methodCallExpr.getArguments.isEmpty &&
-      methodCallExpr.getScope.toScala.exists {
+      methodCallExpr.getScope.toMaybe.exists {
         case innerMethodCallExpr: MethodCallExpr =>
           innerMethodCallExpr.getNameAsString == "getAnnotation" &&
           innerMethodCallExpr.getArguments.size() == 1 &&
           innerMethodCallExpr.getArgument(0).toString == "Table.class" &&
-          innerMethodCallExpr.getScope.toScala.exists(_.toString.endsWith(".class"))
+          innerMethodCallExpr.getScope.toMaybe.exists(_.toString.endsWith(".class"))
         case _ =>
           false
       }
@@ -326,11 +325,14 @@ object SqlPersistenceRules:
       methodSqlContext: MethodSqlContext,
       variableName: String,
       cutoffLine: Int
-  ): Option[Expression] =
-    methodSqlContext.localVariableInitializers
-      .getOrElse(variableName, Nil)
-      .filter { case (line, _) => line <= cutoffLine }
-      .lastOption
+  ): Maybe[Expression] =
+    Maybe
+      .fromOption(
+        methodSqlContext.localVariableInitializers
+          .getOrElse(variableName, Nil)
+          .filter { case (line, _) => line <= cutoffLine }
+          .lastOption
+      )
       .map(_._2)
 
   private def stringBuilderAnalysis(
@@ -342,8 +344,8 @@ object SqlPersistenceRules:
   ): SqlStringAnalysis =
     if seenBuilders.contains(builderName) then SqlStringAnalysis.empty
     else
-      val initialValueAnalysis = methodSqlContext.stringBuilderInitializers
-        .get(builderName)
+      val initialValueAnalysis = Maybe
+        .fromOption(methodSqlContext.stringBuilderInitializers.get(builderName))
         .filter { case (line, _) => line <= cutoffLine }
         .flatMap(_._2)
         .map(expression =>
@@ -407,8 +409,8 @@ object SqlPersistenceRules:
       case methodCallExpr: MethodCallExpr
           if methodCallExpr.getNameAsString == "toString" &&
             methodCallExpr.getArguments.isEmpty =>
-        methodCallExpr.getScope.toScala.flatMap(directReceiverName) match
-          case Some(builderName) if methodSqlContext.stringBuilderInitializers.contains(builderName) =>
+        methodCallExpr.getScope.toMaybe.flatMap(directReceiverName) match
+          case Present(builderName) if methodSqlContext.stringBuilderInitializers.contains(builderName) =>
             stringBuilderAnalysis(methodSqlContext, builderName, analysisCutoff, seenBuilders, seenVariables)
           case _ =>
             SqlStringAnalysis.empty
@@ -454,7 +456,7 @@ object SqlPersistenceRules:
   private def sqlCallExtractions(method: MethodDeclaration): Seq[SqlCallExtraction] =
     val methodContext = methodSqlContext(method)
 
-    methodBody(method).toSeq.flatMap { body =>
+    methodBody(method).toChunk.flatMap { body =>
       body
         .findAll(classOf[MethodCallExpr])
         .asScala
@@ -462,7 +464,7 @@ object SqlPersistenceRules:
         .collect {
           case methodCallExpr if isSqlDatabaseCall(methodCallExpr) =>
             val sqlAnalysis = sqlStringAnalysis(methodCallExpr.getArgument(0), methodContext, lineOf(methodCallExpr))
-            Option.when(sqlAnalysis.sqlText.nonEmpty && looksLikeSql(sqlAnalysis.sqlText)) {
+            Maybe.when(sqlAnalysis.sqlText.nonEmpty && looksLikeSql(sqlAnalysis.sqlText)) {
               SqlCallExtraction(methodCallExpr, sqlAnalysis)
             }
         }
@@ -472,14 +474,14 @@ object SqlPersistenceRules:
   private def sqlConstructionAnalyses(method: MethodDeclaration): Seq[(Node, SqlStringAnalysis)] =
     val methodContext = methodSqlContext(method)
 
-    methodBody(method).toSeq.flatMap { body =>
+    methodBody(method).toChunk.flatMap { body =>
       val stringBuilderAppendAnalyses = body.findAll(classOf[MethodCallExpr]).asScala.toSeq.flatMap {
         case methodCallExpr
             if methodCallExpr.getNameAsString == "append" &&
               methodCallExpr.getArguments.size() == 1 &&
               directReceiverName(methodCallExpr).exists(methodContext.stringBuilderInitializers.contains) =>
           val sqlAnalysis = sqlStringAnalysis(methodCallExpr.getArgument(0), methodContext, lineOf(methodCallExpr))
-          Option.when(sqlAnalysis.sqlText.nonEmpty && looksLikeSql(sqlAnalysis.sqlText)) {
+          Maybe.when(sqlAnalysis.sqlText.nonEmpty && looksLikeSql(sqlAnalysis.sqlText)) {
             methodCallExpr -> sqlAnalysis
           }
         case _ =>
@@ -489,7 +491,7 @@ object SqlPersistenceRules:
       val stringsFormatAnalyses = body.findAll(classOf[MethodCallExpr]).asScala.toSeq.flatMap {
         case methodCallExpr if isStringsFormatCall(methodCallExpr) =>
           val sqlAnalysis = sqlStringAnalysis(methodCallExpr, methodContext, lineOf(methodCallExpr))
-          Option.when(sqlAnalysis.sqlText.nonEmpty && looksLikeSql(sqlAnalysis.sqlText)) {
+          Maybe.when(sqlAnalysis.sqlText.nonEmpty && looksLikeSql(sqlAnalysis.sqlText)) {
             methodCallExpr -> sqlAnalysis
           }
         case _ =>
@@ -519,13 +521,13 @@ object SqlPersistenceRules:
       write: MethodCallExpr,
       loop: Node,
       loopMethod: MethodDeclaration,
-      helperCallOpt: Option[MethodCallExpr],
-      helperMethodOpt: Option[MethodDeclaration],
+      helperCallOpt: Maybe[MethodCallExpr],
+      helperMethodOpt: Maybe[MethodDeclaration],
       persistenceScope: Node
   )
 
-  private def receiverCollectionOrRepositoryName(call: MethodCallExpr): Option[String] =
-    call.getScope.toScala
+  private def receiverCollectionOrRepositoryName(call: MethodCallExpr): Maybe[String] =
+    call.getScope.toMaybe
       .collect {
         case nameExpr: NameExpr           => nameExpr.getNameAsString
         case fieldAccess: FieldAccessExpr => fieldAccess.getNameAsString
@@ -543,26 +545,26 @@ object SqlPersistenceRules:
       case _                                                      => false
 
   /** Walks up from a write call to the enclosing method boundary and reports which comes first: a loop construct (Left)
-    * or a try-with-catch that isolates this single document (Right). None = no loop and no per-doc try around the write
-    * inside its own method.
+    * or a try-with-catch that isolates this single document (Right). Absent = no loop and no per-doc try around the
+    * write inside its own method.
     */
 
   private def isPerDocIsolationTry(tryStmt: TryStmt): Boolean =
     !tryStmt.getCatchClauses.isEmpty &&
       tryStmt.getCatchClauses.asScala.forall(catchClause => !containsThrowStatement(catchClause.getBody))
 
-  private def firstLoopOrPerDocTry(node: Node): Option[Either[Node, TryStmt]] =
-    node.getParentNode.toScala.flatMap {
-      case _: MethodDeclaration                              => None
-      case tryStmt: TryStmt if isPerDocIsolationTry(tryStmt) => Some(Right(tryStmt))
-      case parent if isLoopConstruct(parent)                 => Some(Left(parent))
+  private def firstLoopOrPerDocTry(node: Node): Maybe[Result[Node, TryStmt]] =
+    node.getParentNode.toMaybe.flatMap {
+      case _: MethodDeclaration                              => Absent
+      case tryStmt: TryStmt if isPerDocIsolationTry(tryStmt) => Present(Result.succeed(tryStmt))
+      case parent if isLoopConstruct(parent)                 => Present(Result.fail(parent))
       case parent                                            => firstLoopOrPerDocTry(parent)
     }
 
   private def rangeContains(outer: Node, inner: Node): Boolean =
     (for
-      outerRange <- outer.getRange.toScala
-      innerRange <- inner.getRange.toScala
+      outerRange <- outer.getRange.toMaybe
+      innerRange <- inner.getRange.toMaybe
     yield outerRange.contains(innerRange)).getOrElse(false)
 
   private def isIdEqualityCall(call: MethodCallExpr): Boolean =
@@ -589,7 +591,7 @@ object SqlPersistenceRules:
       .findAll(classOf[VariableDeclarator])
       .asScala
       .collect {
-        case variable if variable.getInitializer.toScala.exists(containsCollectionFindById) => variable.getNameAsString
+        case variable if variable.getInitializer.toMaybe.exists(containsCollectionFindById) => variable.getNameAsString
       }
       .toSet
 
@@ -609,7 +611,7 @@ object SqlPersistenceRules:
 
   private def effectBoundaryFieldNames(fileIndex: JavaLintFileIndex): Set[String] =
     fileIndex.fieldDeclarations.flatMap { field =>
-      Option
+      Maybe
         .when(isEffectBoundaryType(field.getElementType.asString)) {
           field.getVariables.asScala.toSeq.map(_.getNameAsString)
         }
@@ -627,10 +629,10 @@ object SqlPersistenceRules:
     }
 
   private def hasPerItemIsolationAtCall(site: SingleDocWriteLoopSite): Boolean =
-    site.helperCallOpt.flatMap(firstLoopOrPerDocTry).exists(_.isRight)
+    site.helperCallOpt.flatMap(firstLoopOrPerDocTry).exists(_.isSuccess)
 
   private def isLocalHelperInvocation(call: MethodCallExpr): Boolean =
-    call.getScope.isEmpty || call.getScope.toScala.exists(_.isThisExpr)
+    call.getScope.isEmpty || call.getScope.toMaybe.exists(_.isThisExpr)
 
   private def hasCompetingLocalLoopCall(site: SingleDocWriteLoopSite): Boolean =
     site.helperCallOpt.exists { helperCall =>
@@ -657,15 +659,15 @@ object SqlPersistenceRules:
 
     val directSites =
       fileIndex.methodDeclarations.flatMap { method =>
-        methodBody(method).toSeq.flatMap { body =>
+        methodBody(method).toChunk.flatMap { body =>
           body
             .findAll(classOf[MethodCallExpr])
             .asScala
             .toSeq
             .filter(isSingleDocWriteCall)
             .flatMap { write =>
-              firstLoopOrPerDocTry(write).collect { case Left(loop) =>
-                SingleDocWriteLoopSite(write, loop, method, None, None, loop)
+              firstLoopOrPerDocTry(write).collect { case Result.Failure(loop) =>
+                SingleDocWriteLoopSite(write, loop, method, Absent, Absent, loop)
               }
             }
         }
@@ -673,7 +675,7 @@ object SqlPersistenceRules:
 
     val hopSites =
       fileIndex.methodDeclarations.flatMap { method =>
-        methodBody(method).toSeq.flatMap { body =>
+        methodBody(method).toChunk.flatMap { body =>
           val loops = body.findAll(classOf[Node]).asScala.toSeq.filter(isLoopConstruct)
           loops.flatMap { loop =>
             body
@@ -682,7 +684,7 @@ object SqlPersistenceRules:
               .toSeq
               .filter(call => !isSingleDocWriteCall(call) && call.getNameAsString != method.getNameAsString)
               .filter(call => rangeContains(loop, call))
-              .filterNot(call => firstLoopOrPerDocTry(call).exists(_.isRight))
+              .filterNot(call => firstLoopOrPerDocTry(call).exists(_.isSuccess))
               .flatMap { helperCall =>
                 methodsByName.getOrElse(helperCall.getNameAsString, Nil).flatMap { case (helperMethod, helperBody) =>
                   helperBody
@@ -691,8 +693,15 @@ object SqlPersistenceRules:
                     .toSeq
                     .filter(isSingleDocWriteCall)
                     .flatMap { write =>
-                      Option.when(firstLoopOrPerDocTry(write).isEmpty) {
-                        SingleDocWriteLoopSite(write, loop, method, Some(helperCall), Some(helperMethod), helperBody)
+                      Maybe.when(firstLoopOrPerDocTry(write).isEmpty) {
+                        SingleDocWriteLoopSite(
+                          write,
+                          loop,
+                          method,
+                          Present(helperCall),
+                          Present(helperMethod),
+                          helperBody
+                        )
                       }
                     }
                 }
@@ -711,9 +720,9 @@ object SqlPersistenceRules:
 
   private def strictBatchWriteMessage(site: SingleDocWriteLoopSite): String =
     site.helperMethodOpt match
-      case Some(helperMethod) =>
+      case Present(helperMethod) =>
         s"single-document write '${site.write.getNameAsString}' in '${helperMethod.getNameAsString}' runs once per iteration of the loop at line ${lineOf(site.loop)} in '${site.loopMethod.getNameAsString}'; collect rows and use one guarded bulkReplace/bulkInsert (skill db-mongo-operations.md > Batch persistence)"
-      case None =>
+      case Absent =>
         s"single-document write '${site.write.getNameAsString}' runs once per loop iteration (loop at line ${lineOf(site.loop)} in '${site.loopMethod.getNameAsString}'); collect rows and use one guarded bulkReplace/bulkInsert (skill db-mongo-operations.md > Batch persistence)"
 
   private def candidateBatchWriteMessage(site: SingleDocWriteLoopSite): String =

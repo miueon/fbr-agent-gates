@@ -1,5 +1,4 @@
 package com.mylocal.errorprone
-
 import com.google.errorprone.BugPattern.SeverityLevel
 import com.google.errorprone.bugpatterns.BugChecker
 import com.google.errorprone.matchers.Description
@@ -8,6 +7,7 @@ import com.google.errorprone.{BugPattern, VisitorState}
 import com.sun.source.tree.{ExpressionTree, MethodInvocationTree, ReturnTree, Tree}
 import com.sun.tools.javac.code.Symbol.{MethodSymbol, VarSymbol}
 import com.sun.tools.javac.code.{Symbol, Type}
+import kyo.{Absent, Maybe, Present}
 
 import javax.lang.model.element.ElementKind
 import scala.jdk.CollectionConverters.*
@@ -46,7 +46,7 @@ class NoNotNullFieldUnassignedBeforeValidation
 
   override def matchReturn(tree: ReturnTree, state: VisitorState): Description =
     (for
-      returnedExpression <- Option(tree.getExpression)
+      returnedExpression <- Maybe(tree.getExpression)
       sink               <- returnSink(state, returnedExpression)
     yield reportUncovered(state, tree, sink)).getOrElse(())
     Description.NO_MATCH
@@ -58,23 +58,23 @@ class NoNotNullFieldUnassignedBeforeValidation
       .map(Seq(_))
       .getOrElse(wsClientRequestSinks(tree, state))
 
-  private def publishSink(tree: MethodInvocationTree, state: VisitorState): Option[ResolvedSink] =
-    Option
+  private def publishSink(tree: MethodInvocationTree, state: VisitorState): Maybe[ResolvedSink] =
+    Maybe
       .when(ErrorProneSupport.methodName(tree) == "publish" && receiverIsSubtypeOf(tree, state, publisherTypeName))(
         lastArgumentSink(state, tree)
       )
       .flatten
 
-  private def repositorySink(tree: MethodInvocationTree, state: VisitorState): Option[ResolvedSink] =
-    Option
+  private def repositorySink(tree: MethodInvocationTree, state: VisitorState): Maybe[ResolvedSink] =
+    Maybe
       .when(
         repositoryFullUpdateMethods.contains(ErrorProneSupport.methodName(tree)) &&
           receiverIsSubtypeOf(tree, state, repositoryTypeName)
       )(firstArgumentSink(state, tree))
       .flatten
 
-  private def mongoSink(tree: MethodInvocationTree, state: VisitorState): Option[ResolvedSink] =
-    Option
+  private def mongoSink(tree: MethodInvocationTree, state: VisitorState): Maybe[ResolvedSink] =
+    Maybe
       .when(
         mongoEntityMethods.contains(ErrorProneSupport.methodName(tree)) &&
           receiverIsSubtypeOf(tree, state, mongoCollectionTypeName)
@@ -82,35 +82,35 @@ class NoNotNullFieldUnassignedBeforeValidation
       .flatten
 
   private def wsClientRequestSinks(tree: MethodInvocationTree, state: VisitorState): Seq[ResolvedSink] =
-    Option
+    Maybe
       .when(invokedMethodIsWebServiceClient(tree, state))(
         tree.getArguments.asScala.toSeq.flatMap(argumentSink(state, _))
       )
       .getOrElse(Nil)
 
-  private def returnSink(state: VisitorState, returnedExpression: ExpressionTree): Option[ResolvedSink] =
-    Option.when(enclosingMethodIsWebServiceHandler(state))(argumentSink(state, returnedExpression)).flatten
+  private def returnSink(state: VisitorState, returnedExpression: ExpressionTree): Maybe[ResolvedSink] =
+    Maybe.when(enclosingMethodIsWebServiceHandler(state))(argumentSink(state, returnedExpression)).flatten
 
-  private def argumentSink(state: VisitorState, argument: ExpressionTree): Option[ResolvedSink] =
-    Option(ASTHelpers.getType(argument)).flatMap { dtoType =>
-      if notNullFields(dtoType, state).isEmpty then None
+  private def argumentSink(state: VisitorState, argument: ExpressionTree): Maybe[ResolvedSink] =
+    Maybe(ASTHelpers.getType(argument)).flatMap { dtoType =>
+      if notNullFields(dtoType, state).isEmpty then Absent
       else
         NotNullAssignmentTracing.resolveScope(state, argument, dtoType).map { case (scope, tracked) =>
           ResolvedSink(dtoType, argument, scope, tracked)
         }
     }
 
-  private def lastArgumentSink(state: VisitorState, tree: MethodInvocationTree): Option[ResolvedSink] =
-    tree.getArguments.asScala.lastOption.flatMap(argumentSink(state, _))
+  private def lastArgumentSink(state: VisitorState, tree: MethodInvocationTree): Maybe[ResolvedSink] =
+    Maybe.fromOption(tree.getArguments.asScala.lastOption).flatMap(argumentSink(state, _))
 
-  private def firstArgumentSink(state: VisitorState, tree: MethodInvocationTree): Option[ResolvedSink] =
-    tree.getArguments.asScala.headOption.flatMap(argumentSink(state, _))
+  private def firstArgumentSink(state: VisitorState, tree: MethodInvocationTree): Maybe[ResolvedSink] =
+    Maybe.fromOption(tree.getArguments.asScala.headOption).flatMap(argumentSink(state, _))
 
   private def reportUncovered(state: VisitorState, highlight: Tree, sink: ResolvedSink): Unit =
     val required = notNullFields(sink.dtoType, state)
     val (covered, hadUnresolvedEscape) = (sink.scope, sink.tracked) match
-      case (Some(scope), Some(tracked)) => NotNullAssignmentTracing.assignedFields(state, scope, tracked)
-      case _                            => (Set.empty[String], false)
+      case (Present(scope), Present(tracked)) => NotNullAssignmentTracing.assignedFields(state, scope, tracked)
+      case _                                  => (Set.empty[String], false)
     if !hadUnresolvedEscape then
       val uncovered = required.diff(covered)
       if uncovered.nonEmpty then
@@ -125,13 +125,13 @@ class NoNotNullFieldUnassignedBeforeValidation
 
   private def receiverIsSubtypeOf(tree: MethodInvocationTree, state: VisitorState, qualifiedName: String): Boolean =
     receiverTypeOf(tree).exists { receiverType =>
-      Option(state.getTypeFromString(qualifiedName)).exists(supertype =>
+      Maybe(state.getTypeFromString(qualifiedName)).exists(supertype =>
         ASTHelpers.isSubtype(receiverType, supertype, state)
       )
     }
 
-  private def receiverTypeOf(tree: MethodInvocationTree): Option[Type] =
-    ErrorProneSupport.receiverOf(tree).flatMap(expression => Option(ASTHelpers.getType(expression)))
+  private def receiverTypeOf(tree: MethodInvocationTree): Maybe[Type] =
+    ErrorProneSupport.receiverOf(tree).flatMap(expression => Maybe(ASTHelpers.getType(expression)))
 
   private def invokedMethodIsWebServiceClient(tree: MethodInvocationTree, state: VisitorState): Boolean =
     methodHasWebServiceVerbAnnotation(ASTHelpers.getSymbol(tree), state)
@@ -139,7 +139,7 @@ class NoNotNullFieldUnassignedBeforeValidation
   private def enclosingMethodIsWebServiceHandler(state: VisitorState): Boolean =
     NotNullAssignmentTracing
       .enclosingMethod(state)
-      .flatMap(methodTree => Option(ASTHelpers.getSymbol(methodTree)))
+      .flatMap(methodTree => Maybe(ASTHelpers.getSymbol(methodTree)))
       .exists(methodHasWebServiceVerbAnnotation(_, state))
 
   private def methodHasWebServiceVerbAnnotation(symbol: Symbol, state: VisitorState): Boolean =
@@ -156,15 +156,15 @@ class NoNotNullFieldUnassignedBeforeValidation
   private final case class ResolvedSink(
       dtoType: Type,
       highlight: Tree,
-      scope: Option[Tree],
-      tracked: Option[VarSymbol]
+      scope: Maybe[Tree],
+      tracked: Maybe[VarSymbol]
   )
 
   private def notNullFields(dtoType: Type, state: VisitorState): Set[String] =
-    Option(dtoType.asElement) match
-      case None =>
+    Maybe(dtoType.asElement) match
+      case Absent =>
         Set.empty
-      case Some(element) =>
+      case Present(element) =>
         enclosedFieldSymbols(element)
           .filter(_.getKind == ElementKind.FIELD)
           .filter(symbol => ASTHelpers.hasAnnotation(symbol, notNullAnnotation, state))
@@ -180,5 +180,5 @@ class NoNotNullFieldUnassignedBeforeValidation
       case symbol => symbol.getEnclosedElements.asScala.collect { case enclosed: Symbol => enclosed }.toSeq
 
   private def simpleDtoName(dtoType: Type): String =
-    Option(dtoType.asElement).map(_.getSimpleName.toString).getOrElse(dtoType.toString)
+    Maybe(dtoType.asElement).map(_.getSimpleName.toString).getOrElse(dtoType.toString)
 end NoNotNullFieldUnassignedBeforeValidation

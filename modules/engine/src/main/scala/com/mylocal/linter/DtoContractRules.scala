@@ -1,5 +1,4 @@
 package com.mylocal.linter
-
 import com.github.javaparser.ast.Node
 import com.github.javaparser.ast.`type`.Type
 import com.github.javaparser.ast.body.{
@@ -12,9 +11,9 @@ import com.github.javaparser.ast.body.{
 }
 import com.github.javaparser.ast.expr.AnnotationExpr
 import com.mylocal.tooling.LintFinding
+import kyo.{Absent, Maybe, Present}
 
 import scala.jdk.CollectionConverters.*
-import scala.jdk.OptionConverters.*
 
 final case class BoundaryDtoTypeMatch(
     lineNode: Node,
@@ -206,7 +205,7 @@ object DtoContractRules:
       .groupBy(name => (name.ownerName, name.annotationName, name.serializedName))
       .values
       .flatMap { duplicates =>
-        Option.when(duplicates.size > 1) {
+        Maybe.when(duplicates.size > 1) {
           val first     = duplicates.minBy(lineOfName => lineOf(lineOfName.lineNode))
           val javaNames = duplicates.map(_.javaName).sorted.mkString(", ")
           LintFinding(
@@ -271,11 +270,11 @@ object DtoContractRules:
     isInterfaceDtoPath(context.displayPath)
 
   val scanDtoForbidCrossDtoNestedType: RuleScan = (context, fileIndex, semanticMemoOpt) =>
-    semanticMemoOpt.toSeq.flatMap { semanticMemo =>
+    semanticMemoOpt.toChunk.flatMap { semanticMemo =>
       fileIndex.fieldDeclarations.flatMap { field =>
         for
-          currentTopLevelClass     <- outermostEnclosingClass(field).toSeq
-          nestedOwnerQualifiedName <- semanticMemo.crossDtoNestedOwnerQualifiedName(field).toSeq
+          currentTopLevelClass     <- outermostEnclosingClass(field).toChunk
+          nestedOwnerQualifiedName <- semanticMemo.crossDtoNestedOwnerQualifiedName(field).toChunk
           currentTopLevelQualifiedName = qualifiedClassName(fileIndex.packageName, currentTopLevelClass.getNameAsString)
           if nestedOwnerQualifiedName != currentTopLevelQualifiedName
         yield
@@ -302,7 +301,7 @@ object DtoContractRules:
   private def isRequestResponseContractName(name: String): Boolean =
     requestResponseContractSuffixes.exists(name.endsWith)
 
-  private def enclosingDtoContractClass(node: Node): Option[ClassOrInterfaceDeclaration] =
+  private def enclosingDtoContractClass(node: Node): Maybe[ClassOrInterfaceDeclaration] =
     outermostEnclosingClass(node).filter(owner => isDtoContractName(owner.getNameAsString))
 
   private def isDtoContractClassOrNestedBean(classDeclaration: ClassOrInterfaceDeclaration): Boolean =
@@ -338,7 +337,7 @@ object DtoContractRules:
         .map("Property" -> _)
         .orElse(annotationStringValue(fieldDeclaration, "QueryParam").map("QueryParam" -> _))
 
-    serializedNameOpt.toSeq.flatMap { case (annotationName, serializedName) =>
+    serializedNameOpt.toChunk.flatMap { case (annotationName, serializedName) =>
       fieldDeclaration.getVariables.asScala.toSeq.map(variable =>
         SerializedContractName(fieldDeclaration, ownerName, variable.getNameAsString, serializedName, annotationName)
       )
@@ -348,7 +347,7 @@ object DtoContractRules:
       enumConstantDeclaration: EnumConstantDeclaration,
       ownerName: String
   ): Seq[SerializedContractName] =
-    annotationStringValue(enumConstantDeclaration, "Property").toSeq.map(serializedName =>
+    annotationStringValue(enumConstantDeclaration, "Property").toChunk.map(serializedName =>
       SerializedContractName(
         enumConstantDeclaration,
         ownerName,
@@ -369,12 +368,12 @@ object DtoContractRules:
       methodDeclaration: MethodDeclaration,
       dtoTypeName: String,
       ownerName: String
-  ): Option[BoundaryDtoTypeMatch] =
+  ): Maybe[BoundaryDtoTypeMatch] =
     val isBoBoundary = ownerName.startsWith("BO") || methodDeclaration.getNameAsString.startsWith("bo")
     val isBoDto      = dtoTypeName.startsWith("BO")
 
     if isBoBoundary && !isBoDto then
-      Some(
+      Present(
         BoundaryDtoTypeMatch(
           methodDeclaration,
           dtoTypeName,
@@ -383,7 +382,7 @@ object DtoContractRules:
         )
       )
     else if !isBoBoundary && isBoDto then
-      Some(
+      Present(
         BoundaryDtoTypeMatch(
           methodDeclaration,
           dtoTypeName,
@@ -391,14 +390,14 @@ object DtoContractRules:
           "use a non-BO/AJAX request/response DTO"
         )
       )
-    else None
+    else Absent
   end boundaryDtoTypeMatch
 
   private def boundaryDtoTypeMatches(methodDeclaration: MethodDeclaration): Seq[BoundaryDtoTypeMatch] =
     methodDeclaration
       .findAncestor(classOf[ClassOrInterfaceDeclaration])
-      .toScala
-      .toSeq
+      .toMaybe
+      .toChunk
       .filter(owner => owner.getNameAsString.endsWith("WebService"))
       .flatMap { owner =>
         val ownerName       = owner.getNameAsString
@@ -417,40 +416,42 @@ object DtoContractRules:
         !singularSWordAllowlist.contains(normalizedWord)
     )
 
-  private def singlePluralListMethodResource(methodName: String): Option[String] =
-    Option
+  private def singlePluralListMethodResource(methodName: String): Maybe[String] =
+    Maybe
       .when(methodName.startsWith("list"))(methodName.stripPrefix("list"))
       .filter(_.nonEmpty)
       .flatMap { resource =>
         val resourceWords = camelWords(resource)
-        Option.when(resourceWords.size == 1 && isPluralLikeWord(resourceWords.head))(resourceWords.head)
+        Maybe.when(resourceWords.size == 1 && isPluralLikeWord(resourceWords.head))(resourceWords.head)
       }
 
-  private def singlePluralListDtoResource(className: String): Option[String] =
-    Option
+  private def singlePluralListDtoResource(className: String): Maybe[String] =
+    Maybe
       .when(className.startsWith("List"))(className.stripPrefix("List"))
       .filter(_.nonEmpty)
       .flatMap { resourceAndSuffix =>
-        listContractDtoSuffixes
-          .to(LazyList)
-          .flatMap { suffix =>
-            Option
-              .when(resourceAndSuffix.endsWith(suffix)) {
-                resourceAndSuffix.stripSuffix(suffix)
-              }
-              .filter(_.nonEmpty)
-          }
-          .headOption
+        Maybe.fromOption(
+          listContractDtoSuffixes
+            .to(LazyList)
+            .flatMap { suffix =>
+              Maybe
+                .when(resourceAndSuffix.endsWith(suffix)) {
+                  resourceAndSuffix.stripSuffix(suffix)
+                }
+                .filter(_.nonEmpty)
+            }
+            .headOption
+        )
       }
       .flatMap { resource =>
         val resourceWords = camelWords(resource)
-        Option.when(resourceWords.size == 1 && isPluralLikeWord(resourceWords.head))(resourceWords.head)
+        Maybe.when(resourceWords.size == 1 && isPluralLikeWord(resourceWords.head))(resourceWords.head)
       }
 
-  private def pluralizedListPathResource(pathValue: String): Option[String] =
+  private def pluralizedListPathResource(pathValue: String): Maybe[String] =
     val segments = pathValue.split('/').toSeq.filter(_.nonEmpty)
 
-    Option
+    Maybe
       .when(segments.lastOption.contains("list") && segments.size >= 2) {
         segments(segments.size - 2)
       }

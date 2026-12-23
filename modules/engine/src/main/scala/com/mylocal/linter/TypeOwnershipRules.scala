@@ -1,7 +1,7 @@
 package com.mylocal.linter
-
 import com.github.javaparser.ast.body.{ClassOrInterfaceDeclaration, EnumDeclaration, RecordDeclaration}
 import com.mylocal.tooling.LintFinding
+import kyo.Maybe
 
 import scala.jdk.CollectionConverters.*
 
@@ -34,7 +34,7 @@ object TypeOwnershipRules:
         PlacementRepoIndex.comparisonScopeKey(context.displayPath),
         excludingPath = context.absolutePath
       )
-      Option
+      Maybe
         .when(duplicates.nonEmpty)(
           LintFinding(
             file = context.displayPath,
@@ -48,7 +48,7 @@ object TypeOwnershipRules:
               )
           )
         )
-        .toSeq
+        .toChunk
     }
 
   val duplicateNestedTypeAcrossFilesApplicable: JavaLintContext => Boolean = context =>
@@ -74,7 +74,7 @@ object TypeOwnershipRules:
       line: Int
   ): Seq[LintFinding] =
     val consumers = PlacementRepoIndex.load(context.root).consumerFileCount(simpleName, context.absolutePath)
-    Option
+    Maybe
       .when(consumers < 2)(
         LintFinding(
           file = context.displayPath,
@@ -85,5 +85,5 @@ object TypeOwnershipRules:
             s"top-level $kindKeyword '$simpleName' has $consumers consuming file(s) in the repo; nest it in its owning type, or land it together with the 2+ consumers that justify top-level placement"
         )
       )
-      .toSeq
+      .toChunk
 end TypeOwnershipRules

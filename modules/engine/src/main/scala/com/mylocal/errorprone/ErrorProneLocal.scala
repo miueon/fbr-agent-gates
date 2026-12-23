@@ -1,5 +1,4 @@
 package com.mylocal.errorprone
-
 import com.google.errorprone.ErrorProneJavaCompiler
 import com.google.errorprone.bugpatterns.BugChecker
 import com.google.errorprone.scanner.ScannerSupplier
@@ -12,6 +11,7 @@ import com.mylocal.tooling.{
   ScanCliOptions,
   ScanReport
 }
+import kyo.{Absent, Maybe, Present, Result}
 
 import java.io.File
 import java.nio.charset.StandardCharsets
@@ -19,7 +19,6 @@ import java.nio.file.{Files, Path, Paths}
 import java.util.Locale
 import javax.tools.{Diagnostic, DiagnosticCollector, JavaFileObject}
 import scala.jdk.CollectionConverters.*
-import scala.util.Try
 
 private final case class ErrorProneRuleDef(
     displayId: String,
@@ -140,34 +139,40 @@ object ErrorProneScan:
   )
 
   def invoke(args: Array[String]): ErrorProneResult =
-    parseOptions(args) match
-      case Left(message) =>
+    ScanCliOptions.parse(args) match
+      case Result.Success(options) =>
+        scan(options) match
+          case Result.Success(report)     => ErrorProneResult.Completed(report)
+          case Result.Failure(incomplete) => ErrorProneResult.Incomplete(incomplete)
+          case Result.Panic(t)            => throw t
+      case Result.Failure(message) =>
         val lines = usageLines(message)
         if message == ScanCliOptions.helpRequestedMessage then ErrorProneResult.Help(lines)
         else ErrorProneResult.Usage(lines)
-      case Right(options) =>
-        scan(options) match
-          case Left(incomplete) => ErrorProneResult.Incomplete(incomplete)
-          case Right(report)    => ErrorProneResult.Completed(report)
+      case Result.Panic(t) =>
+        throw t
 
-  private def scan(options: ScanCliOptions): Either[List[String], ScanReport] =
+  private def scan(options: ScanCliOptions): Result[List[String], ScanReport] =
     val root          = Paths.get("").toAbsolutePath.normalize
     val metadata      = RepoMetadata.load(root)
     val absoluteFiles = options.filePaths.map(path => toAbsolutePath(root, path))
     val missingFiles  = absoluteFiles.filterNot(Files.exists(_))
     if missingFiles.nonEmpty then
-      Right(ScanReport(Nil, missingFiles.map(path => s"File not found: ${displayPath(root, path)}")))
+      Result.succeed(ScanReport(Nil, missingFiles.map(path => s"File not found: ${displayPath(root, path)}")))
     else
       resolveScanModule(metadata, absoluteFiles, options.moduleOverride) match
-        case Left(error) =>
-          Right(ScanReport(Nil, List(error)))
-        case Right(module) =>
+        case Result.Success(module) =>
           val selectedRules = ruleCatalog.filter(rule =>
             RuleFilter.accepts(rule.displayId, rule.aliases + rule.bugPatternName, options.normalizedRuleFilter)
           )
 
-          if selectedRules.isEmpty then Right(ScanReport(Nil, Nil))
+          if selectedRules.isEmpty then Result.succeed(ScanReport(Nil, Nil))
           else runCompiler(root, metadata, module, absoluteFiles, selectedRules)
+        case Result.Failure(error) =>
+          Result.succeed(ScanReport(Nil, List(error)))
+        case Result.Panic(t) =>
+          throw t
+  end scan
 
   private def runCompiler(
       root: Path,
@@ -175,12 +180,16 @@ object ErrorProneScan:
       module: RepoModule,
       absoluteFiles: Seq[Path],
       selectedRules: Seq[ErrorProneRuleDef]
-  ): Either[List[String], ScanReport] =
+  ): Result[List[String], ScanReport] =
     ExternalClasspathResolver.resolve(metadata.transitiveExternalDependencies(module.path)) match
-      case Left(diagnostic) =>
-        Left(List(s"incomplete semantic execution for module ${module.path}: $diagnostic"))
-      case Right(externalClasspathEntries) =>
-        Right(runCompilerWithClasspath(root, metadata, module, absoluteFiles, selectedRules, externalClasspathEntries))
+      case Result.Success(externalClasspathEntries) =>
+        Result.succeed(
+          runCompilerWithClasspath(root, metadata, module, absoluteFiles, selectedRules, externalClasspathEntries)
+        )
+      case Result.Failure(diagnostic) =>
+        Result.fail(List(s"incomplete semantic execution for module ${module.path}: $diagnostic"))
+      case Result.Panic(t) =>
+        throw t
 
   private def runCompilerWithClasspath(
       root: Path,
@@ -223,9 +232,9 @@ object ErrorProneScan:
         .filter(shouldRender(_, targetFileSet))
         .map(renderDiagnostic(root, _, selectedRules))
       val findings = rendered
-        .collect { case Right(finding) => finding }
+        .collect { case Result.Success(finding) => finding }
         .sortBy(finding => (finding.file, finding.line, finding.rule))
-      val errors = rendered.collect { case Left(error) => error }
+      val errors = rendered.collect { case Result.Failure(error) => error }
       ScanReport(findings, errors)
     finally
       fileManager.close()
@@ -241,13 +250,13 @@ object ErrorProneScan:
   )
 
   private def optionPair(flag: String, value: String): Seq[String] =
-    Option.when(value.nonEmpty)(Seq(flag, value)).getOrElse(Nil)
+    Maybe.when(value.nonEmpty)(Seq(flag, value)).getOrElse(Nil)
 
   private def joinPath(paths: Seq[Path]): String =
     paths.distinct.map(_.toString).mkString(File.pathSeparator)
 
   private def moduleAndDependencyOutputs(metadata: RepoMetadata, modulePath: String): Seq[Path] =
-    (metadata.module(modulePath).toSeq ++ metadata.transitiveProjectDependencies(modulePath)).flatMap { repoModule =>
+    (metadata.module(modulePath).toChunk ++ metadata.transitiveProjectDependencies(modulePath)).flatMap { repoModule =>
       Seq(
         repoModule.directory.resolve("build/classes/java/main"),
         repoModule.directory.resolve("build/resources/main")
@@ -257,23 +266,20 @@ object ErrorProneScan:
   private def resolveScanModule(
       metadata: RepoMetadata,
       absoluteFiles: Seq[Path],
-      moduleOverride: Option[String]
-  ): Either[String, RepoModule] =
+      moduleOverride: Maybe[String]
+  ): Result[String, RepoModule] =
     moduleOverride match
-      case Some(modulePath) =>
-        metadata.module(modulePath).toRight(s"Unknown Gradle module override: $modulePath")
-      case None =>
+      case Present(modulePath) =>
+        metadata.module(modulePath).toResult(Result.fail(s"Unknown Gradle module override: $modulePath"))
+      case Absent =>
         val inferredModules = absoluteFiles.flatMap(metadata.inferModule).distinct
         if inferredModules.isEmpty then
-          Left("Unable to infer a single owning module. Pass --module <gradle-module> for targeted scans.")
-        else if inferredModules.size == 1 then Right(inferredModules.head)
+          Result.fail("Unable to infer a single owning module. Pass --module <gradle-module> for targeted scans.")
+        else if inferredModules.size == 1 then Result.succeed(inferredModules.head)
         else
-          Left(
+          Result.fail(
             s"Mixed-module input batch is not supported in v1. Group files by module or pass --module explicitly: ${inferredModules.map(_.path).mkString(", ")}"
           )
-
-  private def parseOptions(args: Array[String]): Either[String, ScanCliOptions] =
-    Try(ScanCliOptions.parse(args)).toEither.left.map(_.getMessage)
 
   private def usageLines(message: String): List[String] =
     List(
@@ -289,7 +295,7 @@ object ErrorProneScan:
 
   private def shouldRender(diagnostic: Diagnostic[? <: JavaFileObject], targetFiles: Set[Path]): Boolean =
     val isTargetFile =
-      Option(diagnostic.getSource).exists(source => targetFiles.contains(Paths.get(source.toUri).normalize))
+      Maybe(diagnostic.getSource).exists(source => targetFiles.contains(Paths.get(source.toUri).normalize))
     isTargetFile && (
       diagnostic.getKind == Diagnostic.Kind.ERROR ||
         diagnostic.getKind == Diagnostic.Kind.WARNING ||
@@ -300,27 +306,31 @@ object ErrorProneScan:
       root: Path,
       diagnostic: Diagnostic[? <: JavaFileObject],
       selectedRules: Seq[ErrorProneRuleDef]
-  ): Either[String, LintFinding] =
+  ): Result[String, LintFinding] =
     val sourcePath =
-      Option(diagnostic.getSource).map(source => displayPath(root, Paths.get(source.toUri))).getOrElse("<unknown>")
+      Maybe(diagnostic.getSource).map(source => displayPath(root, Paths.get(source.toUri))).getOrElse("<unknown>")
     val lineNumber = diagnostic.getLineNumber
     val line       = if lineNumber > 0 then lineNumber.toInt else 0
     val lineSuffix = if lineNumber > 0 then s":$lineNumber" else ""
     val message    = diagnostic.getMessage(Locale.ENGLISH)
-    selectedRules.find(rule => message.contains(rule.bugPatternName)) match
-      case Some(rule) =>
-        Right(
+    Maybe.fromOption(selectedRules.find(rule => message.contains(rule.bugPatternName))) match
+      case Present(rule) =>
+        Result.succeed(
           LintFinding(file = sourcePath, line = line, rule = rule.displayId, message = message, severity = "warning")
         )
-      case None =>
-        Left(s"$sourcePath$lineSuffix: $message")
+      case Absent =>
+        Result.fail(s"$sourcePath$lineSuffix: $message")
 
   private def toAbsolutePath(root: Path, rawFilePath: String): Path =
     val path = Paths.get(rawFilePath)
     if path.isAbsolute then path.normalize else root.resolve(path).normalize
 
   private def displayPath(root: Path, absolutePath: Path): String =
-    Try(root.relativize(absolutePath).toString).toOption.filter(_.nonEmpty).getOrElse(absolutePath.toString)
+    Result
+      .catching[Throwable](root.relativize(absolutePath).toString)
+      .toMaybe
+      .filter(_.nonEmpty)
+      .getOrElse(absolutePath.toString)
 
   private def deleteRecursively(path: Path): Unit =
     if Files.exists(path) then

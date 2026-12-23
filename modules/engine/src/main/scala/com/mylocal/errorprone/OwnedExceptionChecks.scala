@@ -1,11 +1,11 @@
 package com.mylocal.errorprone
-
 import com.google.errorprone.BugPattern.SeverityLevel
 import com.google.errorprone.bugpatterns.BugChecker
 import com.google.errorprone.matchers.Description
 import com.google.errorprone.util.ASTHelpers
 import com.google.errorprone.{BugPattern, VisitorState}
 import com.sun.source.tree.ClassTree
+import kyo.{Maybe, Present}
 
 import javax.lang.model.`type`.DeclaredType
 import javax.lang.model.element.{Element, ElementKind, PackageElement, TypeElement}
@@ -19,7 +19,7 @@ object OwnedException:
   private val foreignModulePattern = """(^|/)(library|client)/""".r
 
   def sourcePath(state: VisitorState): String =
-    Option(state.getPath)
+    Maybe(state.getPath)
       .map(path => path.getCompilationUnit.getSourceFile.toUri.getPath.replace('\\', '/'))
       .getOrElse("")
 
@@ -42,7 +42,7 @@ object OwnedException:
         found += current
         current match
           case typeElement: TypeElement =>
-            Option(typeElement.getSuperclass)
+            Maybe(typeElement.getSuperclass)
               .collect { case declared: DeclaredType => declared.asElement }
               .foreach(pending.enqueue)
             typeElement.getInterfaces.asScala.foreach {
@@ -56,7 +56,7 @@ object OwnedException:
   private def closureDeclares(element: Element, annotationName: String): Boolean =
     supertypeElements(element).exists { current =>
       current.getAnnotationMirrors.asScala.exists { mirror =>
-        Option(mirror.getAnnotationType)
+        Maybe(mirror.getAnnotationType)
           .map(_.asElement)
           .exists(annotationElement => qualifiedName(annotationElement) == annotationName)
       }
@@ -75,15 +75,15 @@ object OwnedException:
     closureDeclares(element, responseStatusName)
 
   def packageName(element: Element): String =
-    var current: Option[Element] = Option(element)
-    var resolved                 = Option.empty[String]
+    var current: Maybe[Element] = Maybe(element)
+    var resolved                = Maybe.empty[String]
     while current.isDefined && resolved.isEmpty do
       val item = current.get
       if item.getKind == ElementKind.PACKAGE then
         resolved = item match
-          case packageElement: PackageElement => Some(packageElement.getQualifiedName.toString)
-          case other                          => Some(other.toString)
-      else current = Option(item.getEnclosingElement)
+          case packageElement: PackageElement => Present(packageElement.getQualifiedName.toString)
+          case other                          => Present(other.toString)
+      else current = Maybe(item.getEnclosingElement)
     resolved.getOrElse("")
 
   def inExceptionPackage(element: Element): Boolean =

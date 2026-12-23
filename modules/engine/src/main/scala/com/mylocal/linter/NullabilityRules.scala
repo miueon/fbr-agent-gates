@@ -1,5 +1,4 @@
 package com.mylocal.linter
-
 import com.github.javaparser.ast.Node
 import com.github.javaparser.ast.body.{ClassOrInterfaceDeclaration, FieldDeclaration, MethodDeclaration}
 import com.github.javaparser.ast.expr.{
@@ -27,16 +26,15 @@ import com.github.javaparser.ast.stmt.{
 }
 import com.github.javaparser.resolution.declarations.{ResolvedEnumConstantDeclaration, ResolvedValueDeclaration}
 import com.mylocal.tooling.LintFinding
+import kyo.{Absent, Maybe, Present, Result}
 
 import scala.jdk.CollectionConverters.*
-import scala.jdk.OptionConverters.*
-import scala.util.Try
 
 final case class EnumConverterMatch(
     lineNode: Node,
     sourceExpression: Expression,
     targetEnumOwner: String,
-    defaultExpression: Option[Expression] = None
+    defaultExpression: Maybe[Expression] = Absent
 )
 
 final case class RedundantEnumConverterNullGuardMatch(
@@ -74,16 +72,16 @@ object NullabilityRules:
 
     fileIndex.returnStatements.collect {
       case returnStmt
-          if returnStmt.getExpression.toScala.exists(_.isInstanceOf[NullLiteralExpr]) &&
-            returnStmt.findAncestor(classOf[MethodDeclaration]).toScala.exists { method =>
+          if returnStmt.getExpression.toMaybe.exists(_.isInstanceOf[NullLiteralExpr]) &&
+            returnStmt.findAncestor(classOf[MethodDeclaration]).toMaybe.exists { method =>
               val inWebServiceImpl = method
                 .findAncestor(classOf[ClassOrInterfaceDeclaration])
-                .toScala
+                .toMaybe
                 .exists(_.getNameAsString.endsWith("WebServiceImpl"))
               !inWebServiceImpl && ((isMainPath && method.isPublic) || isDomainPath)
             } =>
         val methodName =
-          returnStmt.findAncestor(classOf[MethodDeclaration]).toScala.map(_.getNameAsString).getOrElse("<unknown>")
+          returnStmt.findAncestor(classOf[MethodDeclaration]).toMaybe.map(_.getNameAsString).getOrElse("<unknown>")
         LintFinding(
           file = context.displayPath,
           line = lineOf(returnStmt),
@@ -131,7 +129,7 @@ object NullabilityRules:
 
   val scanPreferEnumConverterNullableSameName: RuleScan = (context, fileIndex, _) =>
     val findings = fileIndex.methodDeclarations.flatMap { method =>
-      methodBody(method).toSeq.flatMap { body =>
+      methodBody(method).toChunk.flatMap { body =>
         val conditionalMatches =
           body.findAll(classOf[ConditionalExpr]).asScala.toSeq.flatMap(enumConverterConditionalMatch)
         val ifMatches       = body.findAll(classOf[IfStmt]).asScala.toSeq.flatMap(enumConverterIfGuardMatch)
@@ -152,7 +150,7 @@ object NullabilityRules:
 
   val scanNoRedundantEnumConverterNullCheck: RuleScan = (context, fileIndex, _) =>
     val findings = fileIndex.methodDeclarations.flatMap { method =>
-      methodBody(method).toSeq.flatMap { body =>
+      methodBody(method).toChunk.flatMap { body =>
         val ifMatches = body
           .findAll(classOf[IfStmt])
           .asScala
@@ -178,7 +176,7 @@ object NullabilityRules:
     isProductionJavaNonTestOrFixturePath(context.displayPath)
 
   val scanNoEnumConverterNullableForNotNull: RuleScan = (context, fileIndex, semanticMemoOpt) =>
-    semanticMemoOpt.toSeq
+    semanticMemoOpt.toChunk
       .flatMap { memo =>
         fileIndex.methodCalls
           .flatMap(notNullEnumConverterNullableMatch(_, memo))
@@ -196,7 +194,7 @@ object NullabilityRules:
   val scanPreferSameNameEnumConversion: RuleScan = (context, fileIndex, semanticMemoOpt) =>
     fileIndex.methodDeclarations
       .flatMap { method =>
-        methodBody(method).toSeq.flatMap { body =>
+        methodBody(method).toChunk.flatMap { body =>
           val switchExprMatches = body.findAll(classOf[SwitchExpr]).asScala.toSeq.flatMap { switchExpr =>
             sameNameEnumSwitchMatch(switchExpr, switchExpr.getSelector, switchExpr.getEntries.asScala.toSeq)
           }
@@ -217,10 +215,10 @@ object NullabilityRules:
     isProductionJavaNonTestOrFixturePath(context.displayPath)
 
   val scanNoRedundantNullabilityOnProvenNotNull: RuleScan = (context, fileIndex, semanticMemoOpt) =>
-    semanticMemoOpt.toSeq
+    semanticMemoOpt.toChunk
       .flatMap { memo =>
         fileIndex.methodDeclarations.flatMap { method =>
-          methodBody(method).toSeq.flatMap { body =>
+          methodBody(method).toChunk.flatMap { body =>
             val binaryFindings = body.findAll(classOf[BinaryExpr]).asScala.toSeq.flatMap { binaryExpr =>
               for
                 checkedExpression <- nullSensitiveBinaryExpression(binaryExpr)
@@ -249,7 +247,7 @@ object NullabilityRules:
 
   val scanPreferNullUtilsNullLift: RuleScan = (context, fileIndex, _) =>
     val findings = fileIndex.methodDeclarations.flatMap { method =>
-      methodBody(method).toSeq.flatMap { body =>
+      methodBody(method).toChunk.flatMap { body =>
         val conditionalMatches = body.findAll(classOf[ConditionalExpr]).asScala.toSeq.flatMap(nullLiftConditionalMatch)
         val optionalMatches    = body.findAll(classOf[MethodCallExpr]).asScala.toSeq.flatMap(nullUtilsOptionalMatch)
         (conditionalMatches ++ optionalMatches).map(nullLiftFinding(context, _))
@@ -268,7 +266,7 @@ object NullabilityRules:
 
   val scanPreferCollectionUtilNullEmptyCheck: RuleScan = (context, fileIndex, _) =>
     val findings = fileIndex.methodDeclarations.flatMap { method =>
-      methodBody(method).toSeq.flatMap { body =>
+      methodBody(method).toChunk.flatMap { body =>
         body.findAll(classOf[BinaryExpr]).asScala.toSeq.flatMap { binaryExpr =>
           collectionNullEmptyBranches(binaryExpr)
             .flatMap { case (collectionExpression, preferMethod) =>
@@ -293,7 +291,7 @@ object NullabilityRules:
 
   val scanPreferCollectionUtilSafeList: RuleScan = (context, fileIndex, _) =>
     val findings = fileIndex.methodDeclarations.flatMap { method =>
-      methodBody(method).toSeq.flatMap { body =>
+      methodBody(method).toChunk.flatMap { body =>
         val conditionalMatches = body.findAll(classOf[ConditionalExpr]).asScala.toSeq.flatMap(safeListConditionalMatch)
         val optionalMatches    = body.findAll(classOf[MethodCallExpr]).asScala.toSeq.flatMap(safeListOptionalMatch)
         (conditionalMatches ++ optionalMatches).flatMap { matchResult =>
@@ -314,24 +312,24 @@ object NullabilityRules:
   val preferCollectionUtilSafeListApplicable: JavaLintContext => Boolean = context =>
     isProductionJavaNonTestOrFixturePath(context.displayPath)
 
-  private def nullableConditionalBranches(conditionalExpr: ConditionalExpr): Option[(Expression, Expression)] =
+  private def nullableConditionalBranches(conditionalExpr: ConditionalExpr): Maybe[(Expression, Expression)] =
     nullComparedExpression(conditionalExpr.getCondition, BinaryExpr.Operator.EQUALS)
       .flatMap(checkedExpression =>
-        Option.when(isNullLiteral(conditionalExpr.getThenExpr) && !isNullLiteral(conditionalExpr.getElseExpr)) {
+        Maybe.when(isNullLiteral(conditionalExpr.getThenExpr) && !isNullLiteral(conditionalExpr.getElseExpr)) {
           checkedExpression -> conditionalExpr.getElseExpr
         }
       )
       .orElse(
         nullComparedExpression(conditionalExpr.getCondition, BinaryExpr.Operator.NOT_EQUALS)
           .flatMap(checkedExpression =>
-            Option.when(isNullLiteral(conditionalExpr.getElseExpr) && !isNullLiteral(conditionalExpr.getThenExpr)) {
+            Maybe.when(isNullLiteral(conditionalExpr.getElseExpr) && !isNullLiteral(conditionalExpr.getThenExpr)) {
               checkedExpression -> conditionalExpr.getThenExpr
             }
           )
       )
 
-  private def collectionNullEmptyBranches(binaryExpr: BinaryExpr): Option[(Expression, String)] =
-    Option
+  private def collectionNullEmptyBranches(binaryExpr: BinaryExpr): Maybe[(Expression, String)] =
+    Maybe
       .when(isStandaloneLogicalExpression(binaryExpr)) {
         binaryExpr.getOperator match
           case BinaryExpr.Operator.OR =>
@@ -347,19 +345,19 @@ object NullabilityRules:
               if sameExpression(checkedExpression, emptyReceiver)
             yield checkedExpression -> "CollectionUtil.notNullAndEmpty"
           case _ =>
-            None
+            Absent
       }
       .flatten
 
-  private def emptyReceiver(expression: Expression, negated: Boolean): Option[Expression] =
+  private def emptyReceiver(expression: Expression, negated: Boolean): Maybe[Expression] =
     val candidateExpression =
       if negated then
         unwrapExpression(expression) match
           case unaryExpr: UnaryExpr if unaryExpr.getOperator == UnaryExpr.Operator.LOGICAL_COMPLEMENT =>
-            Some(unaryExpr.getExpression)
+            Present(unaryExpr.getExpression)
           case _ =>
-            None
-      else Some(expression)
+            Absent
+      else Present(expression)
 
     candidateExpression.flatMap { candidate =>
       unwrapExpression(candidate) match
@@ -367,22 +365,22 @@ object NullabilityRules:
             if methodCallExpr.getNameAsString == "isEmpty" &&
               methodCallExpr.getArguments.isEmpty &&
               methodCallExpr.getScope.isPresent =>
-          Some(methodCallExpr.getScope.get)
+          Present(methodCallExpr.getScope.get)
         case _ =>
-          None
+          Absent
     }
   end emptyReceiver
 
   private def isStandaloneLogicalExpression(expression: Expression): Boolean =
-    expression.getParentNode.toScala match
-      case Some(_: EnclosedExpr) =>
-        expression.getParentNode.toScala.flatMap(_.getParentNode.toScala) match
-          case Some(parentBinaryExpr: BinaryExpr)
+    expression.getParentNode.toMaybe match
+      case Present(_: EnclosedExpr) =>
+        expression.getParentNode.toMaybe.flatMap(_.getParentNode.toMaybe) match
+          case Present(parentBinaryExpr: BinaryExpr)
               if Set(BinaryExpr.Operator.OR, BinaryExpr.Operator.AND).contains(parentBinaryExpr.getOperator) =>
             false
           case _ =>
             true
-      case Some(parentBinaryExpr: BinaryExpr)
+      case Present(parentBinaryExpr: BinaryExpr)
           if Set(BinaryExpr.Operator.OR, BinaryExpr.Operator.AND).contains(parentBinaryExpr.getOperator) =>
         false
       case _ =>
@@ -393,23 +391,23 @@ object NullabilityRules:
       case methodCallExpr: MethodCallExpr =>
         methodCallExpr.getNameAsString == "name" &&
         methodCallExpr.getArguments.isEmpty &&
-        methodCallExpr.getScope.toScala.exists(scope => sameExpression(scope, checkedExpression))
+        methodCallExpr.getScope.toMaybe.exists(scope => sameExpression(scope, checkedExpression))
       case _ =>
         false
 
-  private def enumValueOfCall(expression: Expression, checkedExpression: Expression): Option[String] =
+  private def enumValueOfCall(expression: Expression, checkedExpression: Expression): Maybe[String] =
     unwrapExpression(expression) match
       case methodCallExpr: MethodCallExpr
           if methodCallExpr.getNameAsString == "valueOf" &&
             methodCallExpr.getArguments.size() == 1 &&
             methodCallExpr.getScope.isPresent &&
             isNameCallOnExpression(methodCallExpr.getArgument(0), checkedExpression) =>
-        Some(methodCallExpr.getScope.get.toString)
+        Present(methodCallExpr.getScope.get.toString)
       case _ =>
-        None
+        Absent
 
-  private def singleLambdaParameterName(lambdaExpr: LambdaExpr): Option[String] =
-    Option.when(lambdaExpr.getParameters.size() == 1)(lambdaExpr.getParameter(0).getNameAsString)
+  private def singleLambdaParameterName(lambdaExpr: LambdaExpr): Maybe[String] =
+    Maybe.when(lambdaExpr.getParameters.size() == 1)(lambdaExpr.getParameter(0).getNameAsString)
 
   private def isParameterReference(expression: Expression, parameterName: String): Boolean =
     unwrapExpression(expression) match
@@ -452,23 +450,23 @@ object NullabilityRules:
       case _ =>
         false
 
-  private def optionalChainSource(methodCallExpr: MethodCallExpr): Option[Expression] =
+  private def optionalChainSource(methodCallExpr: MethodCallExpr): Maybe[Expression] =
     val chain           = methodCallScopeChain(methodCallExpr)
     val ofNullableCalls = chain.filter(_.getNameAsString == "ofNullable")
-    Option.when(ofNullableCalls.size == 1 && ofNullableCalls.head.getArguments.size() == 1)(
+    Maybe.when(ofNullableCalls.size == 1 && ofNullableCalls.head.getArguments.size() == 1)(
       ofNullableCalls.head.getArgument(0)
     )
 
   private def exactOptionalChain(methodCallExpr: MethodCallExpr, expectedMethodNames: Set[String]): Boolean =
     methodCallScopeChain(methodCallExpr).map(_.getNameAsString).toSet == expectedMethodNames
 
-  private def optionalSingleMapArgument(methodCallExpr: MethodCallExpr): Option[Expression] =
+  private def optionalSingleMapArgument(methodCallExpr: MethodCallExpr): Maybe[Expression] =
     val chain    = methodCallScopeChain(methodCallExpr)
     val mapCalls = chain.filter(_.getNameAsString == "map")
-    Option.when(mapCalls.size == 1 && mapCalls.head.getArguments.size() == 1)(mapCalls.head.getArgument(0))
+    Maybe.when(mapCalls.size == 1 && mapCalls.head.getArguments.size() == 1)(mapCalls.head.getArgument(0))
 
-  private def nullUtilsOptionalMatch(methodCallExpr: MethodCallExpr): Option[NullLiftMatch] =
-    Option
+  private def nullUtilsOptionalMatch(methodCallExpr: MethodCallExpr): Maybe[NullLiftMatch] =
+    Maybe
       .when(
         methodCallExpr.getNameAsString == "orElse" &&
           methodCallExpr.getArguments.size() == 1 &&
@@ -483,8 +481,8 @@ object NullabilityRules:
         yield NullLiftMatch(orElseCall, sourceExpression)
       }
 
-  private def enumConverterOptionalMatch(methodCallExpr: MethodCallExpr): Option[EnumConverterMatch] =
-    Option
+  private def enumConverterOptionalMatch(methodCallExpr: MethodCallExpr): Maybe[EnumConverterMatch] =
+    Maybe
       .when(
         methodCallExpr.getNameAsString == "orElse" &&
           methodCallExpr.getArguments.size() == 1 &&
@@ -496,16 +494,16 @@ object NullabilityRules:
           sourceExpression <- optionalChainSource(orElseCall)
           mapArgument      <- optionalSingleMapArgument(orElseCall)
           lambdaExpr <- unwrapExpression(mapArgument) match
-            case lambdaExpr: LambdaExpr => Some(lambdaExpr)
-            case _                      => None
+            case lambdaExpr: LambdaExpr => Present(lambdaExpr)
+            case _                      => Absent
           parameterName   <- singleLambdaParameterName(lambdaExpr)
           lambdaBody      <- lambdaBodyExpression(lambdaExpr)
           targetEnumOwner <- enumValueOfCall(lambdaBody, new NameExpr(parameterName))
         yield EnumConverterMatch(orElseCall, sourceExpression, targetEnumOwner)
       }
 
-  private def safeListOptionalMatch(methodCallExpr: MethodCallExpr): Option[SafeListMatch] =
-    Option
+  private def safeListOptionalMatch(methodCallExpr: MethodCallExpr): Maybe[SafeListMatch] =
+    Maybe
       .when(
         methodCallExpr.getNameAsString == "orElse" &&
           methodCallExpr.getArguments.size() == 1 &&
@@ -516,40 +514,42 @@ object NullabilityRules:
         optionalChainSource(orElseCall).map(sourceExpression => SafeListMatch(orElseCall, sourceExpression))
       }
 
-  private def enumConverterConditionalMatch(conditionalExpr: ConditionalExpr): Option[EnumConverterMatch] =
+  private def enumConverterConditionalMatch(conditionalExpr: ConditionalExpr): Maybe[EnumConverterMatch] =
     nullGuardedConditionalBranches(conditionalExpr).flatMap { case (checkedExpression, nullBranch, nonNullBranch) =>
       enumValueOfCallInExpression(nonNullBranch, checkedExpression).map(targetEnumOwner =>
         EnumConverterMatch(
           conditionalExpr,
           checkedExpression,
           targetEnumOwner,
-          Option.unless(isNullLiteral(nullBranch))(nullBranch)
+          Maybe.when(!isNullLiteral(nullBranch))(nullBranch)
         )
       )
     }
 
-  private def enumValueOfCallInExpression(expression: Expression, checkedExpression: Expression): Option[String] =
-    unwrapExpression(expression)
-      .findAll(classOf[MethodCallExpr])
-      .asScala
-      .toSeq
-      .flatMap(methodCallExpr => enumValueOfCall(methodCallExpr, checkedExpression))
-      .headOption
+  private def enumValueOfCallInExpression(expression: Expression, checkedExpression: Expression): Maybe[String] =
+    Maybe.fromOption(
+      unwrapExpression(expression)
+        .findAll(classOf[MethodCallExpr])
+        .asScala
+        .toSeq
+        .flatMap(methodCallExpr => enumValueOfCall(methodCallExpr, checkedExpression))
+        .headOption
+    )
 
-  private def enumValueOfCallInStatement(statement: Statement, checkedExpression: Expression): Option[String] =
+  private def enumValueOfCallInStatement(statement: Statement, checkedExpression: Expression): Maybe[String] =
     statement match
       case expressionStmt: ExpressionStmt =>
         enumValueOfCallInExpression(expressionStmt.getExpression, checkedExpression)
       case returnStmt: ReturnStmt =>
-        returnStmt.getExpression.toScala.flatMap(enumValueOfCallInExpression(_, checkedExpression))
+        returnStmt.getExpression.toMaybe.flatMap(enumValueOfCallInExpression(_, checkedExpression))
       case _ =>
-        None
+        Absent
 
-  private def enumConverterValueOfNullableSource(methodCallExpr: MethodCallExpr): Option[(Expression, String)] =
-    Option.when(
+  private def enumConverterValueOfNullableSource(methodCallExpr: MethodCallExpr): Maybe[(Expression, String)] =
+    Maybe.when(
       methodCallExpr.getNameAsString == "valueOfNullable" &&
         methodCallExpr.getArguments.size() >= 2 &&
-        methodCallExpr.getScope.toScala.exists(scope =>
+        methodCallExpr.getScope.toMaybe.exists(scope =>
           scope.toString == "EnumConverter" || scope.toString.endsWith(".EnumConverter")
         )
     ) {
@@ -559,39 +559,41 @@ object NullabilityRules:
   private def enumConverterValueOfNullableCallInExpression(
       expression: Expression,
       checkedExpression: Expression
-  ): Option[(MethodCallExpr, String)] =
-    unwrapExpression(expression)
-      .findAll(classOf[MethodCallExpr])
-      .asScala
-      .toSeq
-      .flatMap { methodCallExpr =>
-        enumConverterValueOfNullableSource(methodCallExpr).flatMap { case (sourceExpression, targetEnumOwner) =>
-          Option.when(sameExpression(sourceExpression, checkedExpression))(methodCallExpr -> targetEnumOwner)
+  ): Maybe[(MethodCallExpr, String)] =
+    Maybe.fromOption(
+      unwrapExpression(expression)
+        .findAll(classOf[MethodCallExpr])
+        .asScala
+        .toSeq
+        .flatMap { methodCallExpr =>
+          enumConverterValueOfNullableSource(methodCallExpr).flatMap { case (sourceExpression, targetEnumOwner) =>
+            Maybe.when(sameExpression(sourceExpression, checkedExpression))(methodCallExpr -> targetEnumOwner)
+          }
         }
-      }
-      .headOption
+        .headOption
+    )
 
   private def enumConverterValueOfNullableCallInStatement(
       statement: Statement,
       checkedExpression: Expression
-  ): Option[(MethodCallExpr, String)] =
+  ): Maybe[(MethodCallExpr, String)] =
     statement match
       case expressionStmt: ExpressionStmt =>
         enumConverterValueOfNullableCallInExpression(expressionStmt.getExpression, checkedExpression)
       case returnStmt: ReturnStmt =>
-        returnStmt.getExpression.toScala.flatMap(enumConverterValueOfNullableCallInExpression(_, checkedExpression))
+        returnStmt.getExpression.toMaybe.flatMap(enumConverterValueOfNullableCallInExpression(_, checkedExpression))
       case _ =>
-        None
+        Absent
 
-  private def singleThenStatement(ifStmt: IfStmt): Option[Statement] =
+  private def singleThenStatement(ifStmt: IfStmt): Maybe[Statement] =
     ifStmt.getThenStmt match
       case blockStmt: BlockStmt =>
-        Option.when(blockStmt.getStatements.size() == 1)(blockStmt.getStatement(0))
+        Maybe.when(blockStmt.getStatements.size() == 1)(blockStmt.getStatement(0))
       case statement =>
-        Some(statement)
+        Present(statement)
 
-  private def redundantEnumConverterNullGuardMatch(ifStmt: IfStmt): Option[RedundantEnumConverterNullGuardMatch] =
-    Option.when(ifStmt.getElseStmt.isEmpty)(ifStmt).flatMap { guardedIfStmt =>
+  private def redundantEnumConverterNullGuardMatch(ifStmt: IfStmt): Maybe[RedundantEnumConverterNullGuardMatch] =
+    Maybe.when(ifStmt.getElseStmt.isEmpty)(ifStmt).flatMap { guardedIfStmt =>
       for
         checkedExpression <- nullComparedExpression(guardedIfStmt.getCondition, BinaryExpr.Operator.NOT_EQUALS)
         statement         <- singleThenStatement(guardedIfStmt)
@@ -601,15 +603,15 @@ object NullabilityRules:
 
   private def redundantEnumConverterNullGuardMatch(
       conditionalExpr: ConditionalExpr
-  ): Option[RedundantEnumConverterNullGuardMatch] =
+  ): Maybe[RedundantEnumConverterNullGuardMatch] =
     nullGuardedConditionalBranches(conditionalExpr).flatMap { case (checkedExpression, _, nonNullBranch) =>
       enumConverterValueOfNullableCallInExpression(nonNullBranch, checkedExpression).map(_ =>
         RedundantEnumConverterNullGuardMatch(conditionalExpr, checkedExpression)
       )
     }
 
-  private def enumConverterIfGuardMatch(ifStmt: IfStmt): Option[EnumConverterMatch] =
-    Option.when(ifStmt.getElseStmt.isEmpty)(ifStmt).flatMap { guardedIfStmt =>
+  private def enumConverterIfGuardMatch(ifStmt: IfStmt): Maybe[EnumConverterMatch] =
+    Maybe.when(ifStmt.getElseStmt.isEmpty)(ifStmt).flatMap { guardedIfStmt =>
       for
         checkedExpression <- nullComparedExpression(guardedIfStmt.getCondition, BinaryExpr.Operator.NOT_EQUALS)
         statement         <- singleThenStatement(guardedIfStmt)
@@ -620,7 +622,7 @@ object NullabilityRules:
   private def notNullEnumConverterNullableMatch(
       methodCallExpr: MethodCallExpr,
       memo: JavaLintSemanticMemo
-  ): Option[NotNullEnumConverterNullableMatch] =
+  ): Maybe[NotNullEnumConverterNullableMatch] =
     for
       (sourceExpression, targetEnumOwner) <- enumConverterValueOfNullableSource(methodCallExpr)
       proven                              <- provenNonNullOf(memo, sourceExpression)
@@ -629,16 +631,16 @@ object NullabilityRules:
   private def provenNonNullOf(
       memo: JavaLintSemanticMemo,
       expression: Expression
-  ): Option[NullProvenance.ProvenNonNull] =
+  ): Maybe[NullProvenance.ProvenNonNull] =
     memo.provenanceOf(expression) match
-      case proven: NullProvenance.ProvenNonNull => Some(proven)
-      case NullProvenance.NotProven             => None
+      case proven: NullProvenance.ProvenNonNull => Present(proven)
+      case NullProvenance.NotProven             => Absent
 
-  private def resolvedEnumDeclaration(expression: Expression): Option[(String, Set[String])] =
+  private def resolvedEnumDeclaration(expression: Expression): Maybe[(String, Set[String])] =
     for
-      resolvedType <- Try(expression.calculateResolvedType()).toOption
+      resolvedType <- Result.catching[Throwable](expression.calculateResolvedType()).toMaybe
       if resolvedType.isReferenceType
-      declaration <- resolvedType.asReferenceType().getTypeDeclaration.toScala
+      declaration <- resolvedType.asReferenceType().getTypeDeclaration.toMaybe
       if declaration.isEnum
     yield (declaration.getQualifiedName, declaration.asEnum().getEnumConstants.asScala.map(_.getName).toSet)
 
@@ -648,38 +650,38 @@ object NullabilityRules:
       typeConstants: Set[String]
   )
 
-  private def enumConstantAccess(expression: Expression): Option[EnumConstantAccess] =
+  private def enumConstantAccess(expression: Expression): Maybe[EnumConstantAccess] =
     unwrapExpression(expression) match
       case fieldAccessExpr: FieldAccessExpr =>
         for
-          resolvedConstant <- Try(fieldAccessExpr.resolve()).toOption.collect {
+          resolvedConstant <- Result.catching[Throwable](fieldAccessExpr.resolve()).toMaybe.collect {
             case enumConstant: ResolvedEnumConstantDeclaration => enumConstant
           }
-          resolvedType <- Try(fieldAccessExpr.calculateResolvedType()).toOption
+          resolvedType <- Result.catching[Throwable](fieldAccessExpr.calculateResolvedType()).toMaybe
           if resolvedType.isReferenceType
-          declaration <- resolvedType.asReferenceType().getTypeDeclaration.toScala
+          declaration <- resolvedType.asReferenceType().getTypeDeclaration.toMaybe
           if declaration.isEnum
         yield EnumConstantAccess(
           constantName = resolvedConstant.getName,
           typeName = declaration.getQualifiedName,
           typeConstants = declaration.asEnum().getEnumConstants.asScala.map(_.getName).toSet
         )
-      case _ => None
+      case _ => Absent
 
-  private def identitySwitchArm(entry: SwitchEntry): Option[(String, Expression)] =
+  private def identitySwitchArm(entry: SwitchEntry): Maybe[(String, Expression)] =
     val labels = entry.getLabels.asScala.toSeq
     for
-      _         <- Option.unless(entry.isDefault)(())
-      _         <- Option.when(entry.getGuard.isEmpty)(())
-      label     <- Option.when(labels.sizeIs == 1)(labels.head)
-      labelName <- Option(label).collect { case nameExpr: NameExpr => nameExpr.getNameAsString }
+      _         <- Maybe.when(!entry.isDefault)(())
+      _         <- Maybe.when(entry.getGuard.isEmpty)(())
+      label     <- Maybe.when(labels.sizeIs == 1)(labels.head)
+      labelName <- Maybe(label).collect { case nameExpr: NameExpr => nameExpr.getNameAsString }
       statements = entry.getStatements.asScala.toSeq
-      expression <- Option
+      expression <- Maybe
         .when(statements.sizeIs == 1) {
           statements.head match
-            case expressionStmt: ExpressionStmt => Some(expressionStmt.getExpression)
-            case returnStmt: ReturnStmt         => returnStmt.getExpression.toScala
-            case _                              => None
+            case expressionStmt: ExpressionStmt => Present(expressionStmt.getExpression)
+            case returnStmt: ReturnStmt         => returnStmt.getExpression.toMaybe
+            case _                              => Absent
         }
         .flatten
     yield (labelName, expression)
@@ -695,63 +697,63 @@ object NullabilityRules:
       lineNode: Node,
       selector: Expression,
       entries: Seq[SwitchEntry]
-  ): Option[SameNameEnumSwitchMatch] =
+  ): Maybe[SameNameEnumSwitchMatch] =
     val armOptions = entries.map(identitySwitchArm)
     for
       (sourceTypeName, sourceConstants) <- resolvedEnumDeclaration(selector)
-      arms <- Option.when(armOptions.nonEmpty && armOptions.forall(_.isDefined))(armOptions.flatten)
-      _    <- Option.when(arms.map(_._1).toSet == sourceConstants && arms.size == sourceConstants.size)(())
+      arms <- Maybe.when(armOptions.nonEmpty && armOptions.forall(_.isDefined))(armOptions.flatten)
+      _    <- Maybe.when(arms.map(_._1).toSet == sourceConstants && arms.size == sourceConstants.size)(())
       targets = arms.flatMap((_, expression) => enumConstantAccess(expression))
-      _ <- Option.when(targets.sizeIs == arms.size)(())
+      _ <- Maybe.when(targets.sizeIs == arms.size)(())
       targetTypes = targets.map(_.typeName).distinct
-      targetType <- Option.when(targetTypes.sizeIs == 1)(targetTypes.head)
+      targetType <- Maybe.when(targetTypes.sizeIs == 1)(targetTypes.head)
       // every arm maps case X -> Target.X with identical constant names
-      _ <- Option
+      _ <- Maybe
         .when(arms.zip(targets).forall { case ((labelName, _), target) => labelName == target.constantName })(())
       targetConstants = targets.head.typeConstants
       // mandatory constant-set equality: genuine translation vocabularies are never flagged
-      _ <- Option.when(sourceConstants == targetConstants)(())
+      _ <- Maybe.when(sourceConstants == targetConstants)(())
     yield SameNameEnumSwitchMatch(lineNode, selector, sourceTypeName, targetType)
   end sameNameEnumSwitchMatch
 
-  private def nullSensitiveBinaryExpression(binaryExpr: BinaryExpr): Option[Expression] =
-    Option
+  private def nullSensitiveBinaryExpression(binaryExpr: BinaryExpr): Maybe[Expression] =
+    Maybe
       .when(Set(BinaryExpr.Operator.EQUALS, BinaryExpr.Operator.NOT_EQUALS).contains(binaryExpr.getOperator)) {
-        if isNullLiteral(binaryExpr.getLeft) then Some(binaryExpr.getRight)
-        else if isNullLiteral(binaryExpr.getRight) then Some(binaryExpr.getLeft)
-        else None
+        if isNullLiteral(binaryExpr.getLeft) then Present(binaryExpr.getRight)
+        else if isNullLiteral(binaryExpr.getRight) then Present(binaryExpr.getLeft)
+        else Absent
       }
       .flatten
 
-  private def nullSensitiveCallArgument(methodCallExpr: MethodCallExpr): Option[Expression] =
-    val scopeText     = methodCallExpr.getScope.toScala.map(_.toString).getOrElse("")
+  private def nullSensitiveCallArgument(methodCallExpr: MethodCallExpr): Maybe[Expression] =
+    val scopeText     = methodCallExpr.getScope.toMaybe.map(_.toString).getOrElse("")
     val argumentCount = methodCallExpr.getArguments.size()
     val name          = methodCallExpr.getNameAsString
     val nullSensitive =
       (name == "ofNullable" && scopeText == "Optional" && argumentCount == 1) ||
         (Set("isNull", "nonNull").contains(name) && scopeText == "Objects" && argumentCount == 1) ||
         (name == "requireNonNullElse" && scopeText == "Objects" && argumentCount == 2)
-    Option.when(nullSensitive)(methodCallExpr.getArgument(0))
+    Maybe.when(nullSensitive)(methodCallExpr.getArgument(0))
 
   // if-throw null checks are owned by no-annotation-owned-validation; lambda slices are owned by its validation-lambda scan
   private def ownedByAnnotationOwnedValidation(node: Node): Boolean =
     insideThrowingIfCondition(node) || insideValidationLambda(node)
 
   private def insideThrowingIfCondition(node: Node): Boolean =
-    node.getParentNode.toScala match
-      case Some(ifStmt: IfStmt) =>
-        containsThrowStatement(ifStmt.getThenStmt) || ifStmt.getElseStmt.toScala.exists(containsThrowStatement)
-      case Some(parentExpression: Expression) => insideThrowingIfCondition(parentExpression)
-      case _                                  => false
+    node.getParentNode.toMaybe match
+      case Present(ifStmt: IfStmt) =>
+        containsThrowStatement(ifStmt.getThenStmt) || ifStmt.getElseStmt.toMaybe.exists(containsThrowStatement)
+      case Present(parentExpression: Expression) => insideThrowingIfCondition(parentExpression)
+      case _                                     => false
 
   private def insideValidationLambda(node: Node): Boolean =
-    node.findAncestor(classOf[LambdaExpr]).toScala.exists { lambdaExpr =>
+    node.findAncestor(classOf[LambdaExpr]).toMaybe.exists { lambdaExpr =>
       lambdaOwningMethodName(lambdaExpr).exists(validationLambdaMethodNames.contains)
     }
 
-  private def nullLiftConditionalMatch(conditionalExpr: ConditionalExpr): Option[NullLiftMatch] =
+  private def nullLiftConditionalMatch(conditionalExpr: ConditionalExpr): Maybe[NullLiftMatch] =
     nullableConditionalBranches(conditionalExpr).flatMap { case (checkedExpression, nonNullBranch) =>
-      Option.when(
+      Maybe.when(
         fieldAccessOnCheckedExpression(nonNullBranch, checkedExpression) ||
           helperCallOnExpression(nonNullBranch, checkedExpression)
       )(
@@ -765,10 +767,10 @@ object NullabilityRules:
       case _ =>
         false
 
-  private def safeListConditionalMatch(conditionalExpr: ConditionalExpr): Option[SafeListMatch] =
+  private def safeListConditionalMatch(conditionalExpr: ConditionalExpr): Maybe[SafeListMatch] =
     nullComparedExpression(conditionalExpr.getCondition, BinaryExpr.Operator.EQUALS)
       .flatMap(checkedExpression =>
-        Option.when(
+        Maybe.when(
           isListOfCall(conditionalExpr.getThenExpr) && sameExpression(conditionalExpr.getElseExpr, checkedExpression)
         ) {
           SafeListMatch(conditionalExpr, checkedExpression)
@@ -777,7 +779,7 @@ object NullabilityRules:
       .orElse(
         nullComparedExpression(conditionalExpr.getCondition, BinaryExpr.Operator.NOT_EQUALS)
           .flatMap(checkedExpression =>
-            Option.when(
+            Maybe.when(
               isListOfCall(conditionalExpr.getElseExpr) && sameExpression(
                 conditionalExpr.getThenExpr,
                 checkedExpression
@@ -788,10 +790,11 @@ object NullabilityRules:
           )
       )
 
-  private def resolvedExpressionTypeDescription(expression: Expression): Option[String] =
-    Try(expression.calculateResolvedType()).toOption.map(resolvedType =>
-      Try(resolvedType.describe()).toOption.getOrElse(resolvedType.toString)
-    )
+  private def resolvedExpressionTypeDescription(expression: Expression): Maybe[String] =
+    Result
+      .catching[Throwable](expression.calculateResolvedType())
+      .toMaybe
+      .map(resolvedType => Result.catching[Throwable](resolvedType.describe()).toMaybe.getOrElse(resolvedType.toString))
 
   private def looksLikeCollectionTypeDescription(typeDescription: String): Boolean =
     val rawType = rawTypeName(typeDescription)
@@ -810,7 +813,7 @@ object NullabilityRules:
 
   private def cacheReceiverNames(fileIndex: JavaLintFileIndex): Set[String] =
     fileIndex.fieldDeclarations.flatMap { fieldDeclaration =>
-      Option
+      Maybe
         .when(rawTypeText(fieldDeclaration.getElementType.asString) == "Cache") {
           fieldDeclaration.getVariables.asScala.toSeq.map(_.getNameAsString)
         }
@@ -821,7 +824,7 @@ object NullabilityRules:
     methodCallExpr.getNameAsString == "get" &&
       methodCallExpr.getArguments.size() == 2 &&
       (
-        methodCallExpr.getScope.toScala
+        methodCallExpr.getScope.toMaybe
           .flatMap(resolvedExpressionTypeDescription)
           .exists(typeDescription => rawTypeText(typeDescription) == "Cache") ||
           directReceiverName(methodCallExpr).exists(cacheReceiverNames(fileIndex).contains)
@@ -845,15 +848,15 @@ object NullabilityRules:
         blockStmt
           .findAll(classOf[ReturnStmt])
           .asScala
-          .exists(returnStmt => returnStmt.getExpression.toScala.exists(expressionReturnsNull))
+          .exists(returnStmt => returnStmt.getExpression.toMaybe.exists(expressionReturnsNull))
       case _ =>
         false
 
   private def enumConverterFinding(context: JavaLintContext, matchResult: EnumConverterMatch): LintFinding =
     val replacement = matchResult.defaultExpression match
-      case Some(defaultExpression) =>
+      case Present(defaultExpression) =>
         s"EnumConverter.valueOfNullable(${matchResult.sourceExpression}, ${matchResult.targetEnumOwner}.class, $defaultExpression)"
-      case None =>
+      case Absent =>
         s"EnumConverter.valueOfNullable(${matchResult.sourceExpression}, ${matchResult.targetEnumOwner}.class)"
     LintFinding(
       file = context.displayPath,
@@ -918,7 +921,7 @@ object NullabilityRules:
   private def sameNameEnumConversionFinding(
       context: JavaLintContext,
       matchResult: SameNameEnumSwitchMatch,
-      semanticMemoOpt: Option[JavaLintSemanticMemo]
+      semanticMemoOpt: Maybe[JavaLintSemanticMemo]
   ): LintFinding =
     val sourceSimple   = matchResult.sourceTypeName.split('.').lastOption.getOrElse(matchResult.sourceTypeName)
     val targetSimple   = matchResult.targetTypeName.split('.').lastOption.getOrElse(matchResult.targetTypeName)

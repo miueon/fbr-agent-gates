@@ -22,31 +22,35 @@ import com.github.javaparser.ast.{CompilationUnit, Modifier, Node}
 import com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration
 import com.github.javaparser.symbolsolver.javaparsermodel.declarations.JavaParserMethodDeclaration
 import com.mylocal.tooling.RepoMetadata
+import kyo.{Absent, Maybe, Present, Result}
 
 import java.nio.file.{Files, Path}
 import scala.collection.mutable
 import scala.jdk.CollectionConverters.*
-import scala.jdk.OptionConverters.*
-import scala.util.Try
+
+def maybeFromOptional[A](optional: java.util.Optional[A]): Maybe[A] =
+  if optional.isPresent then Present(optional.get) else Absent
+
+extension [A](optional: java.util.Optional[A]) def toMaybe: Maybe[A] = maybeFromOptional(optional)
 
 def qualifiedClassName(packageName: String, className: String): String =
-  Option.when(packageName.nonEmpty)(s"$packageName.$className").getOrElse(className)
+  Maybe.when(packageName.nonEmpty)(s"$packageName.$className").getOrElse(className)
 
-def nestedOwnerQualifiedName(packageName: String, qualifiedName: String): Option[String] =
-  val prefix        = Option.when(packageName.nonEmpty)(s"$packageName.").getOrElse("")
+def nestedOwnerQualifiedName(packageName: String, qualifiedName: String): Maybe[String] =
+  val prefix        = Maybe.when(packageName.nonEmpty)(s"$packageName.").getOrElse("")
   val relativeName  = qualifiedName.stripPrefix(prefix)
   val relativeParts = relativeName.split('.').toList
 
   relativeParts match
     case owner :: _ :: _ =>
-      Some(qualifiedClassName(packageName, owner))
+      Present(qualifiedClassName(packageName, owner))
     case _ =>
-      None
+      Absent
 
 final class JavaLintSemanticMemo(fileIndex: JavaLintFileIndex, provenanceEngine: NonNullProvenanceEngine):
-  private val resolvedMethodOwnerCache = mutable.Map.empty[MethodCallExpr, Option[String]]
-  private val typeDescriptionCache     = mutable.Map.empty[Expression, Option[String]]
-  private val crossDtoNestedOwnerCache = mutable.Map.empty[FieldDeclaration, Option[String]]
+  private val resolvedMethodOwnerCache = mutable.Map.empty[MethodCallExpr, Maybe[String]]
+  private val typeDescriptionCache     = mutable.Map.empty[Expression, Maybe[String]]
+  private val crossDtoNestedOwnerCache = mutable.Map.empty[FieldDeclaration, Maybe[String]]
   private val privateHelperAnalysisCache =
     mutable.Map.empty[ClassOrInterfaceDeclaration, PrivateHelperTopology.Analysis]
 
@@ -56,28 +60,33 @@ final class JavaLintSemanticMemo(fileIndex: JavaLintFileIndex, provenanceEngine:
   def parameterProvenance(method: MethodDeclaration, parameterIndex: Int): NullProvenance =
     provenanceEngine.parameterProvenance(method, parameterIndex)
 
-  def resolvedMethodOwner(call: MethodCallExpr): Option[String] =
+  def resolvedMethodOwner(call: MethodCallExpr): Maybe[String] =
     resolvedMethodOwnerCache.getOrElseUpdate(
       call,
-      Try(call.resolve().declaringType().getQualifiedName).toOption
+      Result.catching[Throwable](call.resolve().declaringType().getQualifiedName).toMaybe
     )
 
-  def typeDescription(expression: Expression): Option[String] =
+  def typeDescription(expression: Expression): Maybe[String] =
     typeDescriptionCache.getOrElseUpdate(
       expression,
-      Try(expression.calculateResolvedType()).toOption.map(resolvedType =>
-        Try(resolvedType.describe()).toOption.getOrElse(resolvedType.toString)
-      )
+      Result
+        .catching[Throwable](expression.calculateResolvedType())
+        .toMaybe
+        .map(resolvedType =>
+          Result.catching[Throwable](resolvedType.describe()).toMaybe.getOrElse(resolvedType.toString)
+        )
     )
 
-  def crossDtoNestedOwnerQualifiedName(field: FieldDeclaration): Option[String] =
+  def crossDtoNestedOwnerQualifiedName(field: FieldDeclaration): Maybe[String] =
     crossDtoNestedOwnerCache.getOrElseUpdate(
       field,
-      Try(field.getElementType.resolve()).toOption
+      Result
+        .catching[Throwable](field.getElementType.resolve())
+        .toMaybe
         .filter(_.isReferenceType)
-        .flatMap(_.asReferenceType().getTypeDeclaration.toScala)
+        .flatMap(resolvedType => maybeFromOptional(resolvedType.asReferenceType().getTypeDeclaration))
         .flatMap { declaration =>
-          Option
+          Maybe
             .when(declaration.getPackageName.startsWith("app.")) {
               nestedOwnerQualifiedName(declaration.getPackageName, declaration.getQualifiedName)
             }
@@ -90,7 +99,7 @@ final class JavaLintSemanticMemo(fileIndex: JavaLintFileIndex, provenanceEngine:
 
   def looksLikeStreamCall(call: MethodCallExpr): Boolean =
     resolvedMethodOwner(call).exists(looksLikeStreamType) ||
-      call.getScope.toScala.exists(scope => typeDescription(scope).exists(looksLikeStreamType)) ||
+      maybeFromOptional(call.getScope).exists(scope => typeDescription(scope).exists(looksLikeStreamType)) ||
       call.toString.contains(".stream()") ||
       streamRootText(call).exists(rootText =>
         rootText.contains(".stream(") ||
@@ -101,7 +110,7 @@ final class JavaLintSemanticMemo(fileIndex: JavaLintFileIndex, provenanceEngine:
     fileIndex.methodCalls.collect {
       case call if streamRelevantMethodNames.contains(call.getNameAsString) =>
         val isStream        = looksLikeStreamCall(call)
-        val scopeMethodCall = call.getScope.toScala.collect { case innerCall: MethodCallExpr => innerCall }
+        val scopeMethodCall = maybeFromOptional(call.getScope).collect { case innerCall: MethodCallExpr => innerCall }
         StreamMethodCallAnalysis(
           call = call,
           isStreamCall = isStream,
@@ -111,7 +120,7 @@ final class JavaLintSemanticMemo(fileIndex: JavaLintFileIndex, provenanceEngine:
             call.getNameAsString == "filter" && scopeMethodCall.exists(_.getNameAsString == "filter") && isStream,
           isOutermostMapOrFilter = isMapOrFilterCall(call) && parentMapOrFilterCall(call).isEmpty,
           contiguousMapFilterStageCount =
-            Option.when(isMapOrFilterCall(call))(contiguousMapFilterStageCount(call)).getOrElse(0),
+            Maybe.when(isMapOrFilterCall(call))(contiguousMapFilterStageCount(call)).getOrElse(0),
           isCollectorsToListCollect = call.getNameAsString == "collect" &&
             call.getArguments.size() == 1 &&
             isCollectorsToListCall(call.getArgument(0)) &&
@@ -151,18 +160,18 @@ final class NonNullProvenanceEngine(
     root: Path,
     metadata: RepoMetadata
 ):
-  private val parsedUnits = mutable.Map.empty[Path, Option[CompilationUnit]]
+  private val parsedUnits = mutable.Map.empty[Path, Maybe[CompilationUnit]]
   private val fileTexts   = mutable.Map.empty[Path, String]
   // JavaParser AST nodes implement structural equals/hashCode, so caches must be identity-based to stay file-scoped
   private val expressionCache = new java.util.IdentityHashMap[Expression, NullProvenance]()
   private val parameterCache  = new java.util.IdentityHashMap[MethodDeclaration, mutable.Map[Int, NullProvenance]]()
   private val inProgressParameters = new java.util.IdentityHashMap[MethodDeclaration, mutable.Set[Int]]()
-  private val passthroughCache     = mutable.Map.empty[String, Option[Int]]
+  private val passthroughCache     = mutable.Map.empty[String, Maybe[Int]]
   private val candidateFilesCache  = mutable.Map.empty[String, Seq[Path]]
-  private var productionCallerFilesCache: Option[Seq[Path]] = None
+  private var productionCallerFilesCache: Maybe[Seq[Path]] = Absent
 
   def provenanceOf(expression: Expression): NullProvenance =
-    Option(expressionCache.get(expression)).getOrElse {
+    Maybe(expressionCache.get(expression)).getOrElse {
       expressionCache.put(expression, NullProvenance.NotProven)
       val computed = computeProvenance(expression)
       expressionCache.put(expression, computed)
@@ -182,7 +191,7 @@ final class NonNullProvenanceEngine(
   private def fieldOrLocalProvenance(expression: Expression): NullProvenance =
     trustedFieldProvenance(expression).getOrElse(localOrParameterProvenance(expression))
 
-  private def trustedFieldProvenance(expression: Expression): Option[NullProvenance] =
+  private def trustedFieldProvenance(expression: Expression): Maybe[NullProvenance] =
     AnnotationContractRules
       .resolvedAnnotatedFieldContract(expression)
       .filter(contract => contract.hasNotNull && contract.isTrustedContractSource)
@@ -194,20 +203,22 @@ final class NonNullProvenanceEngine(
       case fieldAccessExpr: FieldAccessExpr if fieldAccessExpr.getScope.isThisExpr => fieldAccessExpr.getNameAsString
       case _                                                                       => return NullProvenance.NotProven
 
-    expression.findAncestor(classOf[MethodDeclaration]).toScala match
-      case None => NullProvenance.NotProven
-      case Some(method) =>
+    maybeFromOptional(expression.findAncestor(classOf[MethodDeclaration])) match
+      case Absent => NullProvenance.NotProven
+      case Present(method) =>
         val resolvedLocal = unwrapExpression(expression) match
-          case reference: NameExpr => Try(reference.resolve()).toOption
-          case _                   => None
+          case reference: NameExpr => Result.catching[Throwable](reference.resolve()).toMaybe
+          case _                   => Absent
         if resolvedLocal.isEmpty || resolvedLocal.exists(_.isField) then return NullProvenance.NotProven
-        val body = method.getBody.toScala
-        val parameterIndex = method.getParameters.asScala.zipWithIndex
-          .collectFirst { case (parameter, index) if parameter.getNameAsString == name => index }
+        val body = maybeFromOptional(method.getBody)
+        val parameterIndex = Maybe.fromOption(
+          method.getParameters.asScala.zipWithIndex
+            .collectFirst { case (parameter, index) if parameter.getNameAsString == name => index }
+        )
         val hasLocalDeclaration =
           body.exists(_.findAll(classOf[VariableDeclarator]).asScala.exists(_.getNameAsString == name))
         parameterIndex match
-          case Some(index) if !hasLocalDeclaration =>
+          case Present(index) if !hasLocalDeclaration =>
             val reassigned = body.exists(_.findAll(classOf[AssignExpr]).asScala.exists { assignment =>
               assignment.getTarget.isNameExpr && assignment.getTarget.asNameExpr().getNameAsString == name
             })
@@ -220,10 +231,10 @@ final class NonNullProvenanceEngine(
   end localOrParameterProvenance
 
   // flow-insensitive must-over-assignments: any declaration initializer or assignment whose right side is NotProven collapses the local
-  private def localNameProvenance(bodyOpt: Option[BlockStmt], name: String): NullProvenance =
+  private def localNameProvenance(bodyOpt: Maybe[BlockStmt], name: String): NullProvenance =
     bodyOpt match
-      case None       => NullProvenance.NotProven
-      case Some(body) => localNameProvenance(body, name)
+      case Absent        => NullProvenance.NotProven
+      case Present(body) => localNameProvenance(body, name)
 
   private def localNameProvenance(body: BlockStmt, name: String): NullProvenance =
     val declarations = body.findAll(classOf[VariableDeclarator]).asScala.toSeq.filter(_.getNameAsString == name)
@@ -243,7 +254,7 @@ final class NonNullProvenanceEngine(
     else if compoundMutated || loopCarried then NullProvenance.NotProven
     else
       val declarationValues = declarations.map(declarator =>
-        declarator.getInitializer.toScala.map(provenanceOf).getOrElse(NullProvenance.NotProven)
+        maybeFromOptional(declarator.getInitializer).map(provenanceOf).getOrElse(NullProvenance.NotProven)
       )
       val assignmentValues = assignments.map(assignExpr => provenanceOf(assignExpr.getValue))
       NullProvenance.joinAll(declarationValues ++ assignmentValues)
@@ -251,50 +262,53 @@ final class NonNullProvenanceEngine(
 
   private def callResultProvenance(methodCallExpr: MethodCallExpr): NullProvenance =
     resolvedSourceMethod(methodCallExpr) match
-      case Some(declaration) if declaration.isStatic || declaration.isPrivate || declaration.isFinal =>
+      case Present(declaration) if declaration.isStatic || declaration.isPrivate || declaration.isFinal =>
         declarationSignature(declaration) match
-          case Some(signature) =>
+          case Present(signature) =>
             passthroughParameterIndex(signature, declaration) match
-              case Some(parameterIndex) if methodCallExpr.getArguments.size() > parameterIndex =>
+              case Present(parameterIndex) if methodCallExpr.getArguments.size() > parameterIndex =>
                 provenanceOf(methodCallExpr.getArgument(parameterIndex))
               case _ => NullProvenance.NotProven
-          case None => NullProvenance.NotProven
+          case Absent => NullProvenance.NotProven
       case _ => NullProvenance.NotProven
 
-  private def resolvedSourceMethod(methodCallExpr: MethodCallExpr): Option[MethodDeclaration] =
-    Try(methodCallExpr.resolve()).toOption.collect { case javaParserMethod: JavaParserMethodDeclaration =>
-      javaParserMethod.getWrappedNode
+  private def resolvedSourceMethod(methodCallExpr: MethodCallExpr): Maybe[MethodDeclaration] =
+    Result.catching[Throwable](methodCallExpr.resolve()).toMaybe.collect {
+      case javaParserMethod: JavaParserMethodDeclaration =>
+        javaParserMethod.getWrappedNode
     }
 
   // simple passthrough summary: a source method whose whole body is exactly `return <parameter>;`
-  private def passthroughParameterIndex(signature: String, declaration: MethodDeclaration): Option[Int] =
+  private def passthroughParameterIndex(signature: String, declaration: MethodDeclaration): Maybe[Int] =
     passthroughCache.getOrElseUpdate(
       signature,
-      declaration.getBody.toScala.flatMap { body =>
+      maybeFromOptional(declaration.getBody).flatMap { body =>
         val statements = body.getStatements.asScala.toSeq
-        Option
+        Maybe
           .when(statements.sizeIs == 1) {
             statements.head match
               case returnStmt: ReturnStmt =>
-                returnStmt.getExpression.toScala.flatMap {
+                maybeFromOptional(returnStmt.getExpression).flatMap {
                   case returnedName: NameExpr =>
-                    declaration.getParameters.asScala.zipWithIndex
-                      .collectFirst {
-                        case (parameter, index) if parameter.getNameAsString == returnedName.getNameAsString => index
-                      }
-                  case _ => None
+                    Maybe.fromOption(
+                      declaration.getParameters.asScala.zipWithIndex
+                        .collectFirst {
+                          case (parameter, index) if parameter.getNameAsString == returnedName.getNameAsString => index
+                        }
+                    )
+                  case _ => Absent
                 }
-              case _ => None
+              case _ => Absent
           }
           .flatten
       }
     )
 
   def parameterProvenance(method: MethodDeclaration, parameterIndex: Int): NullProvenance =
-    Option(parameterCache.get(method)).flatMap(_.get(parameterIndex)) match
-      case Some(cached) => cached
-      case None =>
-        val inProgress = Option(inProgressParameters.get(method)).getOrElse {
+    Maybe(parameterCache.get(method)).flatMap(map => Maybe.fromOption(map.get(parameterIndex))) match
+      case Present(cached) => cached
+      case Absent =>
+        val inProgress = Maybe(inProgressParameters.get(method)).getOrElse {
           val created = mutable.Set.empty[Int]
           inProgressParameters.put(method, created)
           created
@@ -305,7 +319,7 @@ final class NonNullProvenanceEngine(
           inProgress.add(parameterIndex)
           val computed = computeParameterProvenance(method, parameterIndex)
           inProgress.remove(parameterIndex)
-          val results = Option(parameterCache.get(method)).getOrElse {
+          val results = Maybe(parameterCache.get(method)).getOrElse {
             val created = mutable.Map.empty[Int, NullProvenance]
             parameterCache.put(method, created)
             created
@@ -321,16 +335,19 @@ final class NonNullProvenanceEngine(
     if method.isPublic || method.isProtected || (!isStatic && !isPrivate) then return NullProvenance.NotProven
 
     declarationSignature(method) match
-      case None => NullProvenance.NotProven
-      case Some(signature) =>
+      case Absent => NullProvenance.NotProven
+      case Present(signature) =>
         if isPrivate then closedTypeCallerProvenance(method, signature, parameterIndex)
         else closureCallerProvenance(method, signature, parameterIndex)
 
-  private def declarationSignature(method: MethodDeclaration): Option[String] =
-    Try(method.resolve().getQualifiedSignature).toOption
+  private def declarationSignature(method: MethodDeclaration): Maybe[String] =
+    Result.catching[Throwable](method.resolve().getQualifiedSignature).toMaybe
 
-  private def resolvedCallSignature(call: MethodCallExpr): Either[Unit, Option[String]] =
-    Try(call.resolve().getQualifiedSignature).toEither.left.map(_ => ()).map(Some(_))
+  private def resolvedCallSignature(call: MethodCallExpr): Result[Unit, Maybe[String]] =
+    Result.catching[Throwable](call.resolve().getQualifiedSignature) match
+      case Result.Success(signature) => Result.succeed(Present(signature))
+      case Result.Failure(_)         => Result.fail(())
+      case Result.Panic(t)           => throw t
 
 // private helper: the enclosing top-level type is the complete caller scope
   private def closedTypeCallerProvenance(
@@ -339,8 +356,8 @@ final class NonNullProvenanceEngine(
       parameterIndex: Int
   ): NullProvenance =
     outermostEnclosingType(method) match
-      case None => NullProvenance.NotProven
-      case Some(scope) =>
+      case Absent => NullProvenance.NotProven
+      case Present(scope) =>
         val calls =
           scope.findAll(classOf[MethodCallExpr]).asScala.toSeq.filter(_.getNameAsString == method.getNameAsString)
         val methodRefs =
@@ -354,18 +371,17 @@ final class NonNullProvenanceEngine(
       signature: String,
       parameterIndex: Int
   ): NullProvenance =
-    val packageName = method
-      .findCompilationUnit()
-      .toScala
-      .flatMap(_.getPackageDeclaration.toScala)
+    val packageName = maybeFromOptional(method.findCompilationUnit())
+      .flatMap(unit => maybeFromOptional(unit.getPackageDeclaration))
       .map(_.getNameAsString)
       .getOrElse("")
     val evidence = candidateFilesByName(method.getNameAsString).map { path =>
       parsedUnit(path) match
-        case None => NullProvenance.NotProven
-        case Some(unit) if unit.getPackageDeclaration.toScala.map(_.getNameAsString).getOrElse("") == packageName =>
+        case Absent => NullProvenance.NotProven
+        case Present(unit)
+            if maybeFromOptional(unit.getPackageDeclaration).map(_.getNameAsString).getOrElse("") == packageName =>
           candidateFileProvenance(path, method.getNameAsString, signature, parameterIndex)
-        case Some(_) => NullProvenance.ProvenNonNull(Vector.empty)
+        case Present(_) => NullProvenance.ProvenNonNull(Vector.empty)
     }
     NullProvenance.joinAll(evidence) match
       case proven: NullProvenance.ProvenNonNull if proven.originLabels.nonEmpty => proven
@@ -379,14 +395,17 @@ final class NonNullProvenanceEngine(
       parameterIndex: Int
   ): NullProvenance =
     parsedUnit(path) match
-      case None => NullProvenance.NotProven // unparseable candidate file: fail open
-      case Some(cu) =>
-        val rawText     = fileTexts.getOrElseUpdate(path, Try(Files.readString(path)).toOption.getOrElse(""))
+      case Absent => NullProvenance.NotProven // unparseable candidate file: fail open
+      case Present(cu) =>
+        val rawText =
+          fileTexts.getOrElseUpdate(path, Result.catching[Throwable](Files.readString(path)).toMaybe.getOrElse(""))
         val stripped    = PlacementRepoIndex.stripCommentsAndLiterals(rawText)
         val namePattern = s"\\b$methodName\\b".r
         // a name that survives only inside string literals hints at reflective access: fail open
-        if namePattern.findFirstIn(stripped).isEmpty && namePattern.findFirstIn(rawText).isDefined then
-          NullProvenance.NotProven
+        if Maybe
+            .fromOption(namePattern.findFirstIn(stripped))
+            .isEmpty && Maybe.fromOption(namePattern.findFirstIn(rawText)).nonEmpty
+        then NullProvenance.NotProven
         else
           val calls      = cu.findAll(classOf[MethodCallExpr]).asScala.toSeq.filter(_.getNameAsString == methodName)
           val methodRefs = cu.findAll(classOf[MethodReferenceExpr]).asScala.toSeq.filter(_.getIdentifier == methodName)
@@ -400,41 +419,49 @@ final class NonNullProvenanceEngine(
   ): NullProvenance =
     val callerEdges = calls.map { call =>
       resolvedCallSignature(call) match
-        case Right(Some(resolvedSignature)) if resolvedSignature == signature =>
-          Option
+        case Result.Success(Present(resolvedSignature)) if resolvedSignature == signature =>
+          Maybe
             .when(call.getArguments.size() > parameterIndex)(provenanceOf(call.getArgument(parameterIndex)))
             .getOrElse(NullProvenance.NotProven)
-        case Right(_) => NullProvenance.ProvenNonNull(Vector.empty) // verified call to a different method: not a caller
-        case Left(_) => NullProvenance.NotProven // unresolvable same-name call: potential open caller
+        case Result.Success(_) =>
+          NullProvenance.ProvenNonNull(Vector.empty) // verified call to a different method: not a caller
+        case Result.Failure(_) => NullProvenance.NotProven // unresolvable same-name call: potential open caller
+        case Result.Panic(t)   => throw t
     }
     if callerEdges.isEmpty then NullProvenance.NotProven
     else
       NullProvenance.joinAll(callerEdges) match
         case proven: NullProvenance.ProvenNonNull if proven.originLabels.nonEmpty => proven
         case _                                                                    => NullProvenance.NotProven
+  end callerJoin
 
-  private def outermostEnclosingType(node: Node): Option[TypeDeclaration[?]] =
+  private def outermostEnclosingType(node: Node): Maybe[TypeDeclaration[?]] =
     val ancestors = Iterator
-      .iterate(node.getParentNode.toScala)(_.flatMap(_.getParentNode.toScala))
+      .iterate(maybeFromOptional(node.getParentNode))(_.flatMap(parent => maybeFromOptional(parent.getParentNode)))
       .takeWhile(_.nonEmpty)
       .flatten
       .toList
-    ancestors.collect { case typeDecl: TypeDeclaration[?] => typeDecl }.lastOption
+    Maybe.fromOption(ancestors.collect { case typeDecl: TypeDeclaration[?] => typeDecl }.lastOption)
 
-  private def parsedUnit(path: Path): Option[CompilationUnit] =
+  private def parsedUnit(path: Path): Maybe[CompilationUnit] =
     parsedUnits.getOrElseUpdate(
       path,
-      Try(env.parser.parse(path)).toOption.flatMap(parseResult =>
-        Option.when(parseResult.isSuccessful && parseResult.getResult.isPresent)(parseResult.getResult.get)
-      )
+      Result
+        .catching[Throwable](env.parser.parse(path))
+        .toMaybe
+        .flatMap(parseResult =>
+          if parseResult.isSuccessful && parseResult.getResult.isPresent then Present(parseResult.getResult.get)
+          else Absent
+        )
     )
 
   private def candidateFilesByName(methodName: String): Seq[Path] =
     candidateFilesCache.getOrElseUpdate(
       methodName,
       productionCallerFiles.flatMap { path =>
-        val text = fileTexts.getOrElseUpdate(path, Try(Files.readString(path)).toOption.getOrElse(""))
-        Option.when(text.isEmpty || s"\\b$methodName\\b".r.findFirstIn(text).isDefined)(path)
+        val text =
+          fileTexts.getOrElseUpdate(path, Result.catching[Throwable](Files.readString(path)).toMaybe.getOrElse(""))
+        Maybe.when(text.isEmpty || Maybe.fromOption(s"\\b$methodName\\b".r.findFirstIn(text)).nonEmpty)(path).toChunk
       }
     )
 
@@ -456,7 +483,7 @@ final class NonNullProvenanceEngine(
           (env.module.path == adHocModuleName && normalized.contains("/tools/fixtures/java-lint/"))) &&
         !normalized.contains("/src/test/java/")
       }
-      productionCallerFilesCache = Some(production)
+      productionCallerFilesCache = Present(production)
       production
     }
 end NonNullProvenanceEngine

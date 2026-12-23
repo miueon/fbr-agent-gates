@@ -1,4 +1,5 @@
 package fbrgates.cli
+import kyo.{Absent, Maybe, Present}
 
 class AstGrepJsonSuite extends munit.FunSuite:
 
@@ -9,36 +10,41 @@ class AstGrepJsonSuite extends munit.FunSuite:
     val finding = AstGrepFinding.parseLine(sampleLine, "ast-grep@0.45.3")
     assertEquals(
       finding,
-      Some(
+      Present(
         Finding(
           file = "src/A.java",
           line = 4,
-          span = Some(SourceSpan(4, 5, 4, 21)),
+          span = Present(SourceSpan(4, 5, 4, 21)),
           rule = "no-while-loop",
           severity = Severity.Warning,
           engine = EngineId.AstGrep,
           message = "While loop detected. Stream-first: prefer a Stream encoding.\n    Second paragraph.",
-          witness = "ast-grep@0.45.3",
-        ),
-      ),
+          witness = "ast-grep@0.45.3"
+        )
+      )
     )
 
   test("human rendering follows the Target DX shape with the first message sentence"):
     val finding = AstGrepFinding.parseLine(sampleLine, "ast-grep@0.45.3").get
     assertEquals(
       ReportRender.human(finding),
-      "src/A.java:4: no-while-loop (warning, ast-grep) While loop detected.",
+      "src/A.java:4: no-while-loop (warning, ast-grep) While loop detected."
     )
 
   test("json rendering keeps stable field order on one physical line"):
     val finding = AstGrepFinding.parseLine(sampleLine, "ast-grep@0.45.3").get
-    val json = ReportRender.json(finding)
-    assert(json.startsWith("""{"file":"src/A.java","line":4,"rule":"no-while-loop","severity":"warning","engine":"ast-grep","message":"""))
+    val json    = ReportRender.json(finding)
+    assert(
+      json.startsWith(
+        """{"file":"src/A.java","line":4,"rule":"no-while-loop","severity":"warning","engine":"ast-grep","message":"""
+      )
+    )
     assert(json.contains(""""span":{"startLine":4,"startColumn":5,"endLine":4,"endColumn":21}"""))
     assert(json.endsWith(""","witness":"ast-grep@0.45.3"}"""), s"actual json: $json")
     assert(!json.contains("\n"))
     assert(json.contains("\\n"))
 
   test("malformed stream lines and lines without a rule id do not become findings"):
-    assertEquals(AstGrepFinding.parseLine("""{"file":""", "witness"), None)
-    assertEquals(AstGrepFinding.parseLine("""{"file":"src/A.java","severity":"error"}""", "witness"), None)
+    assertEquals(AstGrepFinding.parseLine("""{"file":""", "witness"), Absent)
+    assertEquals(AstGrepFinding.parseLine("""{"file":"src/A.java","severity":"error"}""", "witness"), Absent)
+end AstGrepJsonSuite

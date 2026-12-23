@@ -1,9 +1,9 @@
 package com.mylocal.linter
+import kyo.{Absent, Maybe, Present, Result}
 
 import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.{FileVisitResult, Files, Path, SimpleFileVisitor}
 import scala.collection.mutable
-import scala.util.Try
 
 final case class NestedTypeDeclarationSite(
     absolutePath: Path,
@@ -43,8 +43,8 @@ final class PlacementRepoIndex(
 
   def moduleScopedConsumerFileCount(simpleName: String, declaringPath: Path): Int =
     PlacementRepoIndex.bindScopeKey(declaringPath) match
-      case None => 0
-      case Some(declaringScope) =>
+      case Absent => 0
+      case Present(declaringScope) =>
         identifierFiles.count { (path, identifiers) =>
           path != declaringPath &&
           identifiers.contains(simpleName) &&
@@ -87,7 +87,7 @@ object PlacementRepoIndex:
   def moduleFamilyPrefix(displayPath: String): String =
     val normalized = displayPath.replace('\\', '/')
     val pattern    = """(.*?/(?:backend|frontend|integration|library)/[^/]+?)(?:-interface|-api)?/""".r
-    pattern.findFirstMatchIn(normalized).map(_.group(1)).getOrElse("")
+    Maybe.fromOption(pattern.findFirstMatchIn(normalized)).map(_.group(1)).getOrElse("")
 
   // fixture files count as one module so consumer-evidence rules stay testable without production sources
   def isCapabilityCollaboratorSource(path: String): Boolean =
@@ -98,12 +98,12 @@ object PlacementRepoIndex:
     cache.synchronized(cache.getOrElseUpdate(root, build(root)))
 
   // unqualified core-ng Module.bind(...) calls are the only reliable bind evidence; qualified x.bind(...) belongs to foreign APIs
-  def bindScopeKey(path: Path): Option[String] =
+  def bindScopeKey(path: Path): Maybe[String] =
     val normalized = path.toString.replace('\\', '/')
-    if normalized.contains("/tools/fixtures/java-lint") then Some("tools/fixtures/java-lint")
+    if normalized.contains("/tools/fixtures/java-lint") then Present("tools/fixtures/java-lint")
     else
-      moduleScopePattern
-        .findFirstMatchIn(normalized)
+      Maybe
+        .fromOption(moduleScopePattern.findFirstMatchIn(normalized))
         .map(matchResult => s"${matchResult.group(1)}/${matchResult.group(2)}")
 
   def extractBindTargetNames(stripped: String): Set[String] =
@@ -115,7 +115,7 @@ object PlacementRepoIndex:
     val bindTargetSites = Vector.newBuilder[(Path, Set[String])]
     val nestedSites     = mutable.Map.empty[String, Vector[NestedTypeDeclarationSite]]
     walkJavaFiles(root).foreach { file =>
-      Try(Files.readString(file)).toOption.foreach { text =>
+      Result.catching[Throwable](Files.readString(file)).toMaybe.foreach { text =>
         val stripped = stripCommentsAndLiterals(text)
         identifierFiles += ((file, identifierPattern.findAllIn(stripped).toSet))
         val boundNames = extractBindTargetNames(stripped)
@@ -141,13 +141,13 @@ object PlacementRepoIndex:
     val javaFiles = mutable.ArrayBuffer.empty[Path]
     val visitor = new SimpleFileVisitor[Path]:
       override def preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult =
-        val name = Option(dir.getFileName).map(_.toString).getOrElse("")
+        val name = Maybe(dir.getFileName).map(_.toString).getOrElse("")
         if name.startsWith(".") || skippedDirectoryNames.contains(name) then FileVisitResult.SKIP_SUBTREE
         else FileVisitResult.CONTINUE
       override def visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult =
         if file.getFileName.toString.endsWith(".java") then javaFiles += file
         FileVisitResult.CONTINUE
-    Try(Files.walkFileTree(root, visitor))
+    val _ = Result.catching[Throwable](Files.walkFileTree(root, visitor))
     javaFiles.toSeq.sortBy(_.toString)
 
   // masks comment and literal contents with spaces (length- and newline-preserving) so brace counting is safe
@@ -160,7 +160,7 @@ object PlacementRepoIndex:
     var inChar         = false
     while index < text.length do
       val current = text.charAt(index)
-      val next    = if index + 1 < text.length then Some(text.charAt(index + 1)) else None
+      val next    = if index + 1 < text.length then Present(text.charAt(index + 1)) else Absent
       if inLineComment then
         if current == '\n' then inLineComment = false
         masked(index) = current
@@ -191,12 +191,12 @@ object PlacementRepoIndex:
         else masked(index) = ' '
       else
         (current, next) match
-          case ('/', Some('/')) =>
+          case ('/', Present('/')) =>
             inLineComment = true
             masked(index) = ' '
             masked(index + 1) = ' '
             index += 1
-          case ('/', Some('*')) =>
+          case ('/', Present('*')) =>
             inBlockComment = true
             masked(index) = ' '
             masked(index + 1) = ' '
@@ -227,7 +227,7 @@ object PlacementRepoIndex:
       val keyword          = headMatch.group(1)
       val simpleName       = headMatch.group(2)
       val headerStart      = headMatch.start
-      val braceStartOption = (headMatch.end until stripped.length).find(stripped.charAt(_) == '{')
+      val braceStartOption = Maybe.fromOption((headMatch.end until stripped.length).find(stripped.charAt(_) == '{'))
       // a declaration header must reach its '{' without a statement separator in between
       braceStartOption
         .filter(braceStart => !stripped.substring(headMatch.end, braceStart).contains(';'))
@@ -248,7 +248,7 @@ object PlacementRepoIndex:
         }
     }
 
-  private def matchingBraceEnd(stripped: String, braceStart: Int): Option[Int] =
+  private def matchingBraceEnd(stripped: String, braceStart: Int): Maybe[Int] =
     var depth = 0
     var index = braceStart
     while index < stripped.length do
@@ -256,10 +256,10 @@ object PlacementRepoIndex:
         case '{' => depth += 1
         case '}' =>
           depth -= 1
-          if depth == 0 then return Some(index)
+          if depth == 0 then return Present(index)
         case _ => ()
       index += 1
-    None
+    Absent
 
   private def meetsNoiseFloor(keyword: String, body: String): Boolean =
     if keyword == "enum" then topLevelEnumConstantCount(body) >= 3

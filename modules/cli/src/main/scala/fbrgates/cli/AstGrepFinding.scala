@@ -1,49 +1,52 @@
 package fbrgates.cli
+import kyo.{Absent, Json, Maybe, Present}
+
+final case class AstGrepPosWire(line: Double, column: Double) derives kyo.Schema
+
+final case class AstGrepRangeWire(start: Maybe[AstGrepPosWire], end: Maybe[AstGrepPosWire]) derives kyo.Schema
+
+final case class AstGrepWire(
+    file: String,
+    ruleId: String,
+    severity: Maybe[String],
+    message: Maybe[String],
+    note: Maybe[String],
+    range: Maybe[AstGrepRangeWire]
+) derives kyo.Schema
 
 object AstGrepFinding:
 
-  def parseLine(line: String, witness: String): Option[Finding] =
-    MiniJson.parse(line).flatMap(root => toFinding(root, witness))
+  def parseLine(line: String, witness: String): Maybe[Finding] =
+    Json.decode[AstGrepWire](line, maxDepth = 16).toMaybe.flatMap(wire => toFinding(wire, witness))
 
-  private def toFinding(root: JsonValue, witness: String): Option[Finding] =
-    val fileValue = root.get("file").flatMap(_.asString).filter(_.nonEmpty)
-    val ruleValue = root.get("ruleId").flatMap(_.asString).filter(_.nonEmpty)
-    (fileValue, ruleValue) match
-      case (Some(rawFile), Some(rule)) =>
-        val file = if rawFile.startsWith("./") then rawFile.substring(2) else rawFile
-        val severity = root.get("severity").flatMap(_.asString).map(Severity.fromRender).getOrElse(Severity.Warning)
-        val message = root
-          .get("message")
-          .flatMap(_.asString)
-          .orElse(root.get("note").flatMap(_.asString))
-          .getOrElse("")
-          .trim
-        val range = root.get("range")
-        val start = range.flatMap(_.get("start"))
-        val end = range.flatMap(_.get("end"))
-        val startLineZero = start.flatMap(_.get("line")).flatMap(_.asLong).getOrElse(0L)
-        val startColumnZero = start.flatMap(_.get("column")).flatMap(_.asLong).getOrElse(0L)
-        val endLineZero = end.flatMap(_.get("line")).flatMap(_.asLong).getOrElse(startLineZero)
-        val endColumnZero = end.flatMap(_.get("column")).flatMap(_.asLong).getOrElse(startColumnZero)
-        val line = (startLineZero + 1).toInt
-        val span = Some(
-          SourceSpan(
-            startLine = line,
-            startColumn = (startColumnZero + 1).toInt,
-            endLine = (endLineZero + 1).toInt,
-            endColumn = (endColumnZero + 1).toInt,
+  private def toFinding(wire: AstGrepWire, witness: String): Maybe[Finding] =
+    if wire.file.isEmpty || wire.ruleId.isEmpty then Absent
+    else
+      val file            = if wire.file.startsWith("./") then wire.file.substring(2) else wire.file
+      val severity        = wire.severity.map(Severity.fromRender).getOrElse(Severity.Warning)
+      val message         = wire.message.orElse(wire.note).getOrElse("").trim
+      val startLineZero   = wire.range.flatMap(_.start).map(_.line.toLong).getOrElse(0L)
+      val startColumnZero = wire.range.flatMap(_.start).map(_.column.toLong).getOrElse(0L)
+      val endLineZero     = wire.range.flatMap(_.end).map(_.line.toLong).getOrElse(startLineZero)
+      val endColumnZero   = wire.range.flatMap(_.end).map(_.column.toLong).getOrElse(startColumnZero)
+      val line            = (startLineZero + 1).toInt
+      Present(
+        Finding(
+          file = file,
+          line = line,
+          span = Present(
+            SourceSpan(
+              startLine = line,
+              startColumn = (startColumnZero + 1).toInt,
+              endLine = (endLineZero + 1).toInt,
+              endColumn = (endColumnZero + 1).toInt
+            )
           ),
+          rule = wire.ruleId,
+          severity = severity,
+          engine = EngineId.AstGrep,
+          message = message,
+          witness = witness
         )
-        Some(
-          Finding(
-            file = file,
-            line = line,
-            span = span,
-            rule = rule,
-            severity = severity,
-            engine = EngineId.AstGrep,
-            message = message,
-            witness = witness,
-          ),
-        )
-      case _ => None
+      )
+end AstGrepFinding

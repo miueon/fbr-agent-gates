@@ -1,15 +1,15 @@
 package fbrgates.cli
-
 import fbrgates.engine.EngineIdentity
 import fbrgates.rules.RuleCorpus
+import kyo.*
 
 final case class CliOutcome(exitCode: Int, stdout: List[String], stderr: List[String])
 
 final case class Command(
     name: String,
     summary: String,
-    owningIssue: Option[String],
-    handler: List[String] => CliOutcome,
+    owningIssue: Maybe[String],
+    handler: List[String] => CliOutcome < Async
 )
 
 object Commands:
@@ -20,28 +20,29 @@ object Commands:
   val version: Command = Command(
     "version",
     "print gate, engine and corpus identity",
-    None,
-    _ => CliOutcome(ExitCodes.Clean, List(versionLine), Nil),
+    Absent,
+    _ => Sync.defer(CliOutcome(ExitCodes.Clean, List(versionLine), Nil))
   )
 
   val shape: Command =
-    Command("shape", "run the ast-grep shape rules", None, args => ShapeCommand.run(args))
+    Command("shape", "run the ast-grep shape rules", Absent, args => ShapeCommand.run(args))
 
   val javaLint: Command =
-    Command("java-lint", "run the absorbed JavaLint engine", None, args => JavaLintCommand.run(args))
+    Command("java-lint", "run the absorbed JavaLint engine", Absent, args => JavaLintCommand.run(args))
 
   val errorProne: Command =
-    Command("error-prone", "run the absorbed Error Prone checks", None, args => ErrorProneCommand.run(args))
+    Command("error-prone", "run the absorbed Error Prone checks", Absent, args => ErrorProneCommand.run(args))
 
   val all: Command =
-    Command("all", "run every gate and merge the findings", None, args => AllCommand.run(args))
+    Command("all", "run every gate and merge the findings", Absent, args => AllCommand.run(args))
 
   val rules: Command =
-    Command("rules", "inspect and test the rule corpus", None, args => RulesCommand.run(args))
+    Command("rules", "inspect and test the rule corpus", Absent, args => RulesCommand.run(args))
 
   val doctor: Command =
-    Command("doctor", "report platform, engine and corpus health", None, args => DoctorCommand.run(args))
+    Command("doctor", "report platform, engine and corpus health", Absent, args => DoctorCommand.run(args))
 
   val registry: List[Command] = List(version, shape, javaLint, errorProne, all, rules, doctor)
 
-  def find(name: String): Option[Command] = registry.find(_.name == name)
+  def find(name: String): Maybe[Command] = Maybe.fromOption(registry.find(_.name == name))
+end Commands

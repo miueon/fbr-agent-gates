@@ -1,19 +1,20 @@
 package fbrgates.cli
+import kyo.{Absent, Maybe, Present}
 
-import java.nio.file.{Files, Path, Paths}
+import java.nio.file.{Files, Path}
 import scala.jdk.CollectionConverters.*
 
 class EngineExtractionSuite extends munit.FunSuite:
 
   test("cache root honors FBR_GATES_HOME and defaults under the user home cache"):
-    assertEquals(EmbeddedEngine.cacheRoot(Some("/tmp/gates-home"), "/home/user"), Paths.get("/tmp/gates-home"))
+    assertEquals(EmbeddedEngine.cacheRoot(Present("/tmp/gates-home"), "/home/user"), kyo.Path("/tmp/gates-home"))
     assertEquals(
-      EmbeddedEngine.cacheRoot(None, "/home/user"),
-      Paths.get("/home/user/.cache/fbr-gates"),
+      EmbeddedEngine.cacheRoot(Absent, "/home/user"),
+      kyo.Path("/home/user/.cache/fbr-gates")
     )
     assertEquals(
-      EmbeddedEngine.cacheRoot(Some("  "), "/home/user"),
-      Paths.get("/home/user/.cache/fbr-gates"),
+      EmbeddedEngine.cacheRoot(Present("  "), "/home/user"),
+      kyo.Path("/home/user/.cache/fbr-gates")
     )
 
   test("checksum manifest parsing keeps platform mappings and ignores comments"):
@@ -22,11 +23,11 @@ class EngineExtractionSuite extends munit.FunSuite:
 
   test("checksum manifest keeps the release native-jar keys beside the binary keys"):
     val parsed = EmbeddedEngine.parseChecksums(
-      "linux-x64-gnu=bin123\nnative-jar:linux-x64-gnu=jar456\nnative-jar:darwin-arm64=jar789\n",
+      "linux-x64-gnu=bin123\nnative-jar:linux-x64-gnu=jar456\nnative-jar:darwin-arm64=jar789\n"
     )
-    assertEquals(parsed.get("linux-x64-gnu"), Some("bin123"))
-    assertEquals(parsed.get("native-jar:linux-x64-gnu"), Some("jar456"))
-    assertEquals(parsed.get("native-jar:darwin-arm64"), Some("jar789"))
+    assertEquals(Maybe.fromOption(parsed.get("linux-x64-gnu")), Present("bin123"))
+    assertEquals(Maybe.fromOption(parsed.get("native-jar:linux-x64-gnu")), Present("jar456"))
+    assertEquals(Maybe.fromOption(parsed.get("native-jar:darwin-arm64")), Present("jar789"))
 
   test("engine binary name is ast-grep everywhere except windows"):
     assertEquals(EmbeddedEngine.engineBinaryName("linux-x64-gnu"), "ast-grep")
@@ -42,7 +43,7 @@ class EngineExtractionSuite extends munit.FunSuite:
       assertEquals(RepoDiscovery.findRepoRoot(nested), root)
       assertEquals(
         RepoDiscovery.childPathArg(root.resolve("backend/X.java"), root),
-        "backend/X.java",
+        "backend/X.java"
       )
       assertEquals(RepoDiscovery.childPathArg(root, root), ".")
     finally deleteRecursively(root)
@@ -60,4 +61,4 @@ class EngineExtractionSuite extends munit.FunSuite:
       val stream = Files.walk(root)
       try stream.iterator().asScala.toList.reverse.foreach(Files.deleteIfExists(_))
       finally stream.close()
-
+end EngineExtractionSuite

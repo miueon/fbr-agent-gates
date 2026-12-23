@@ -10,7 +10,7 @@ class CliSuite extends munit.FunSuite:
     assert(RuleCorpus.hash.matches("[0-9a-f]{64}"))
     assertEquals(
       outcome.stdout,
-      List(s"fbr-gates 0.1.0  ast-grep 0.45.3  rules ${RuleCorpus.hash}  engine kyo"),
+      List(s"fbr-gates 0.1.0  ast-grep 0.45.3  rules ${RuleCorpus.hash}  engine kyo")
     )
     assertEquals(outcome.stderr, Nil)
 
@@ -59,3 +59,4 @@ class CliSuite extends munit.FunSuite:
     assertEquals(outcome.exitCode, ExitCodes.EngineUnavailable)
     assertEquals(outcome.stdout, Nil)
     assert(outcome.stderr.head.startsWith("fbr-gates:"))
+end CliSuite

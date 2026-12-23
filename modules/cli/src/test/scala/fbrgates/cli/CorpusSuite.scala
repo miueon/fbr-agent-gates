@@ -1,6 +1,7 @@
 package fbrgates.cli
 
 import fbrgates.rules.RuleCorpus
+
 import java.nio.charset.StandardCharsets
 
 class CorpusSuite extends munit.FunSuite:
@@ -15,7 +16,7 @@ class CorpusSuite extends munit.FunSuite:
     assertEquals(RuleCorpus.corpusFiles.size, 44)
 
   test("corpus hashing is order-independent and byte-sensitive"):
-    val first = ("a.txt", "alpha".getBytes(StandardCharsets.UTF_8))
+    val first  = ("a.txt", "alpha".getBytes(StandardCharsets.UTF_8))
     val second = ("b.txt", "beta".getBytes(StandardCharsets.UTF_8))
     assertEquals(RuleCorpus.computeHash(List(first, second)), RuleCorpus.computeHash(List(second, first)))
     val changed = ("b.txt", "betA".getBytes(StandardCharsets.UTF_8))

@@ -1,5 +1,4 @@
 package com.mylocal.errorprone
-
 import com.google.errorprone.VisitorState
 import com.google.errorprone.util.ASTHelpers
 import com.sun.source.tree.{
@@ -17,6 +16,7 @@ import com.sun.source.tree.{
 import com.sun.source.util.{TreePath, TreePathScanner}
 import com.sun.tools.javac.code.Symbol.{MethodSymbol, VarSymbol}
 import com.sun.tools.javac.code.{Symbol, Type}
+import kyo.{Absent, Maybe, Present}
 
 import javax.lang.model.element.Modifier
 import scala.collection.mutable
@@ -29,61 +29,61 @@ object NotNullAssignmentTracing:
       state: VisitorState,
       valueExpression: ExpressionTree,
       dtoType: Type
-  ): Option[(Option[Tree], Option[VarSymbol])] =
+  ): Maybe[(Maybe[Tree], Maybe[VarSymbol])] =
     valueExpression match
       case _: NewClassTree =>
-        Some((None, None))
+        Present((Absent, Absent))
       case identifier: IdentifierTree =>
         resolveLocalScope(state, identifier, dtoType)
       case invocation: MethodInvocationTree =>
         resolveBuilderScope(state, invocation, dtoType)
       case _ =>
-        None
+        Absent
 
   def resolveLocalScope(
       state: VisitorState,
       identifier: IdentifierTree,
       dtoType: Type
-  ): Option[(Option[Tree], Option[VarSymbol])] =
+  ): Maybe[(Maybe[Tree], Maybe[VarSymbol])] =
     ErrorProneSupport.symbolOf(identifier).flatMap { tracked =>
       enclosingMethodBody(state).flatMap { body =>
         localInitializer(state, body, tracked).flatMap {
           case _: NewClassTree =>
-            Some((Some(body), Some(tracked)))
+            Present((Present(body), Present(tracked)))
           case invocation: MethodInvocationTree =>
             resolveBuilderScope(state, invocation, dtoType)
           case _ =>
-            None
+            Absent
         }
       }
     }
 
-  def localInitializer(state: VisitorState, scopeTree: Tree, tracked: VarSymbol): Option[ExpressionTree] =
-    Option(TreePath.getPath(state.getPath.getCompilationUnit, scopeTree)).flatMap { scopePath =>
+  def localInitializer(state: VisitorState, scopeTree: Tree, tracked: VarSymbol): Maybe[ExpressionTree] =
+    Maybe(TreePath.getPath(state.getPath.getCompilationUnit, scopeTree)).flatMap { scopePath =>
       val result = mutable.ListBuffer.empty[ExpressionTree]
       new TreePathScanner[Unit, Unit]:
         override def visitVariable(variableTree: VariableTree, unused: Unit): Unit =
           if ErrorProneSupport.symbolOf(variableTree).contains(tracked) then
-            Option(variableTree.getInitializer).foreach(result += _)
+            Maybe(variableTree.getInitializer).foreach(result += _)
           super.visitVariable(variableTree, unused)
       .scan(scopePath, ())
-      result.headOption
+      Maybe.fromOption(result.headOption)
     }
 
   def resolveBuilderScope(
       state: VisitorState,
       invocation: MethodInvocationTree,
       dtoType: Type
-  ): Option[(Option[Tree], Option[VarSymbol])] =
-    Option(ASTHelpers.getSymbol(invocation)).collect { case methodSymbol: MethodSymbol => methodSymbol }.flatMap {
+  ): Maybe[(Maybe[Tree], Maybe[VarSymbol])] =
+    Maybe(ASTHelpers.getSymbol(invocation)).collect { case methodSymbol: MethodSymbol => methodSymbol }.flatMap {
       builderSymbol =>
-        if !builderSymbol.getModifiers.contains(Modifier.PRIVATE) then None
+        if !builderSymbol.getModifiers.contains(Modifier.PRIVATE) then Absent
         else
           enclosingClass(state).flatMap(findMemberMethod(_, builderSymbol)).filter(_.getBody != null).flatMap {
             builderTree =>
-              Option(TreePath.getPath(state.getPath.getCompilationUnit, builderTree.getBody))
-                .flatMap(dtoLocals(state, _, dtoType).headOption)
-                .map(tracked => (Some(builderTree.getBody), Some(tracked)))
+              Maybe(TreePath.getPath(state.getPath.getCompilationUnit, builderTree.getBody))
+                .flatMap(scopePath => Maybe.fromOption(dtoLocals(state, scopePath, dtoType).headOption))
+                .map(tracked => (Present(builderTree.getBody), Present(tracked)))
           }
     }
 
@@ -91,7 +91,7 @@ object NotNullAssignmentTracing:
     val hits = mutable.ListBuffer.empty[VarSymbol]
     new TreePathScanner[Unit, Unit]:
       override def visitVariable(variableTree: VariableTree, unused: Unit): Unit =
-        Option(variableTree.getInitializer).collect { case creation: NewClassTree => creation }.foreach { creation =>
+        Maybe(variableTree.getInitializer).collect { case creation: NewClassTree => creation }.foreach { creation =>
           if sameDtoType(state, creation, dtoType) then ErrorProneSupport.symbolOf(variableTree).foreach(hits += _)
         }
         super.visitVariable(variableTree, unused)
@@ -112,10 +112,10 @@ object NotNullAssignmentTracing:
       depth: Int,
       visitedCallees: Set[Symbol]
   ): (Set[String], Boolean) =
-    Option(TreePath.getPath(state.getPath.getCompilationUnit, scopeTree)) match
-      case None =>
+    Maybe(TreePath.getPath(state.getPath.getCompilationUnit, scopeTree)) match
+      case Absent =>
         (Set.empty, false)
-      case Some(scopePath) =>
+      case Present(scopePath) =>
         val directFields = mutable.Set.empty[String]
         val escapes      = mutable.ListBuffer.empty[(MethodSymbol, Int)]
         new TreePathScanner[Unit, Unit]:
@@ -129,7 +129,7 @@ object NotNullAssignmentTracing:
               case _ => ()
             super.visitAssignment(assignmentTree, unused)
           override def visitMethodInvocation(invocationTree: MethodInvocationTree, unused: Unit): Unit =
-            Option(ASTHelpers.getSymbol(invocationTree))
+            Maybe(ASTHelpers.getSymbol(invocationTree))
               .collect { case methodSymbol: MethodSymbol => methodSymbol }
               .foreach { methodSymbol =>
                 invocationTree.getArguments.asScala.zipWithIndex.foreach { (argument, index) =>
@@ -146,8 +146,8 @@ object NotNullAssignmentTracing:
             escapes.foldLeft((Set.empty[String], false)) { (accumulated, escape) =>
               val (calleeSymbol, argIndexOfTracked) = escape
               calleeAssignedFields(state, calleeSymbol, argIndexOfTracked, trackedSymbols, depth, visitedCallees) match
-                case None                       => (accumulated._1, true)
-                case Some((fields, unresolved)) => (accumulated._1 ++ fields, accumulated._2 || unresolved)
+                case Absent                        => (accumulated._1, true)
+                case Present((fields, unresolved)) => (accumulated._1 ++ fields, accumulated._2 || unresolved)
             }
         (directFields.toSet ++ calleeFields, calleeUnresolved)
 
@@ -158,21 +158,21 @@ object NotNullAssignmentTracing:
       trackedSymbols: Set[VarSymbol],
       depth: Int,
       visitedCallees: Set[Symbol]
-  ): Option[(Set[String], Boolean)] =
-    if !calleeSymbol.getModifiers.contains(Modifier.PRIVATE) then None
-    else if visitedCallees.contains(calleeSymbol) then Some((Set.empty, false))
+  ): Maybe[(Set[String], Boolean)] =
+    if !calleeSymbol.getModifiers.contains(Modifier.PRIVATE) then Absent
+    else if visitedCallees.contains(calleeSymbol) then Present((Set.empty, false))
     else
       enclosingClass(state).flatMap(findMemberMethod(_, calleeSymbol)) match
-        case None => None
-        case Some(calleeTree) =>
-          if calleeTree.getBody == null then None
+        case Absent => Absent
+        case Present(calleeTree) =>
+          if calleeTree.getBody == null then Absent
           else
-            calleeTree.getParameters.asScala.lift(argIndexOfTracked) match
-              case None => None
-              case Some(parameterTree) =>
-                Option(ASTHelpers.getSymbol(parameterTree)) match
-                  case Some(parameterSymbol: VarSymbol) =>
-                    Some(
+            Maybe.fromOption(calleeTree.getParameters.asScala.lift(argIndexOfTracked)) match
+              case Absent => Absent
+              case Present(parameterTree) =>
+                Maybe(ASTHelpers.getSymbol(parameterTree)) match
+                  case Present(parameterSymbol: VarSymbol) =>
+                    Present(
                       traceAssignedFields(
                         state,
                         calleeTree.getBody,
@@ -181,30 +181,34 @@ object NotNullAssignmentTracing:
                         visitedCallees + calleeSymbol
                       )
                     )
-                  case _ => None
+                  case _ => Absent
 
   def sameDtoType(state: VisitorState, creation: NewClassTree, dtoType: Type): Boolean =
-    Option(ASTHelpers.getType(creation)).exists(creationType => ASTHelpers.isSameType(creationType, dtoType, state))
+    Maybe(ASTHelpers.getType(creation)).exists(creationType => ASTHelpers.isSameType(creationType, dtoType, state))
 
-  def enclosingMethodBody(state: VisitorState): Option[Tree] =
+  def enclosingMethodBody(state: VisitorState): Maybe[Tree] =
     enclosingMethod(state).filter(_.getBody != null).map(_.getBody)
 
-  def enclosingMethod(state: VisitorState): Option[MethodTree] =
-    Iterator
-      .iterate(state.getPath)(_.getParentPath)
-      .takeWhile(_ != null)
-      .map(_.getLeaf)
-      .collectFirst { case methodTree: MethodTree => methodTree }
+  def enclosingMethod(state: VisitorState): Maybe[MethodTree] =
+    Maybe.fromOption(
+      Iterator
+        .iterate(state.getPath)(_.getParentPath)
+        .takeWhile(_ != null)
+        .map(_.getLeaf)
+        .collectFirst { case methodTree: MethodTree => methodTree }
+    )
 
-  def enclosingClass(state: VisitorState): Option[ClassTree] =
-    Iterator
-      .iterate(state.getPath)(_.getParentPath)
-      .takeWhile(_ != null)
-      .map(_.getLeaf)
-      .collectFirst { case classTree: ClassTree => classTree }
+  def enclosingClass(state: VisitorState): Maybe[ClassTree] =
+    Maybe.fromOption(
+      Iterator
+        .iterate(state.getPath)(_.getParentPath)
+        .takeWhile(_ != null)
+        .map(_.getLeaf)
+        .collectFirst { case classTree: ClassTree => classTree }
+    )
 
-  def findMemberMethod(classTree: ClassTree, symbol: MethodSymbol): Option[MethodTree] =
-    classTree.getMembers.asScala.collectFirst {
+  def findMemberMethod(classTree: ClassTree, symbol: MethodSymbol): Maybe[MethodTree] =
+    Maybe.fromOption(classTree.getMembers.asScala.collectFirst {
       case methodTree: MethodTree if ASTHelpers.getSymbol(methodTree) == symbol => methodTree
-    }
+    })
 end NotNullAssignmentTracing

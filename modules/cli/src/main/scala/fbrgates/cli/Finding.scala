@@ -1,4 +1,5 @@
 package fbrgates.cli
+import kyo.Maybe
 
 enum Severity derives CanEqual:
   case Error, Warning, Info, Hint
@@ -13,22 +14,22 @@ object Severity:
 
   def fromRender(value: String): Severity =
     value.trim.toLowerCase match
-      case "error"          => Severity.Error
+      case "error"            => Severity.Error
       case "warning" | "warn" => Severity.Warning
-      case "hint"           => Severity.Hint
-      case _                => Severity.Info
+      case "hint"             => Severity.Hint
+      case _                  => Severity.Info
 
 final case class SourceSpan(startLine: Int, startColumn: Int, endLine: Int, endColumn: Int)
 
 final case class Finding(
     file: String,
     line: Int,
-    span: Option[SourceSpan],
+    span: Maybe[SourceSpan],
     rule: String,
     severity: Severity,
     engine: EngineId,
     message: String,
-    witness: String,
+    witness: String
 )
 
 object Finding:
@@ -39,13 +40,13 @@ object Finding:
       finding.line,
       finding.rule,
       finding.engine.render,
-      finding.witness,
+      finding.witness
     )
 
 object ExitCodes:
-  val Clean: Int = 0
-  val FindingsAtError: Int = 1
-  val Usage: Int = 2
+  val Clean: Int             = 0
+  val FindingsAtError: Int   = 1
+  val Usage: Int             = 2
   val EngineUnavailable: Int = 3
 
 object FindingAggregation:
@@ -64,11 +65,9 @@ object FindingAggregation:
 
 object ExitPrecedence:
 
-  /**
-    * Total order over exit codes, strongest first:
-    * 3 engine unavailable dominates everything, 2 usage/configuration next,
-    * 1 error findings next, 0 clean weakest. `worst` computes the maximum
-    * under this order and is the only aggregation used by `all`.
+  /** Total order over exit codes, strongest first: 3 engine unavailable dominates everything, 2 usage/configuration
+    * next, 1 error findings next, 0 clean weakest. `worst` computes the maximum under this order and is the only
+    * aggregation used by `all`.
     */
   def worst(codes: Iterable[Int]): Int =
     codes.maxBy(code =>

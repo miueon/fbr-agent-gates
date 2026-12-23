@@ -1,13 +1,21 @@
 package fbrgates.cli
-
+import caseapp.core.parser.Parser
 import fbrgates.rules.RuleLedger
+import kyo.*
+
 import java.nio.file.{Path, Paths}
 
 final case class AllArgs(
     format: FormatOption,
     files: List[String],
-    rules: Option[Set[String]],
-    module: Option[String],
+    rules: Maybe[Set[String]],
+    module: Maybe[String]
+)
+
+final case class AllOptions(
+    format: String = "human",
+    @caseapp.ExtraName("rule") rules: List[String] = Nil,
+    module: String = ""
 )
 
 object AllCommand:
@@ -18,77 +26,106 @@ object AllCommand:
 
   def usageLines: List[String] =
     List(
-      "Usage: fbr-gates all [--format human|json] [--rules <id,...>] [--module <gradle-module>] <files>...",
+      "Usage: fbr-gates all [--format human|json] [--rules <id,...>] [--module <gradle-module>] <files>..."
     )
 
-  def parseArgs(args: List[String]): Either[CliOutcome, AllArgs] =
-    CliArgs
-      .scan(args, usageLines, "all requires at least one file", allowsModule = true)
-      .map(scanned => AllArgs(scanned.format, scanned.files, scanned.rules, scanned.module))
+  def parseArgs(args: List[String]): Result[CliOutcome, AllArgs] =
+    if CliParsing.containsHelpToken(args) then Result.fail(CliArgs.helpOutcome(usageLines))
+    else
+      CliParsing.parse(args, Parser[AllOptions]).flatMap { (options, files) =>
+        CliArgs.parseFormatValue(options.format).flatMap { format =>
+          if files.isEmpty then Result.fail(CliArgs.usageOutcome("all requires at least one file"))
+          else
+            Result.succeed(
+              AllArgs(
+                format,
+                files,
+                if options.rules.isEmpty then Absent else Present(options.rules.flatMap(CliArgs.ruleIds).toSet),
+                if options.module.isEmpty then Absent else Present(options.module)
+              )
+            )
+        }
+      }
 
-  def run(args: List[String]): CliOutcome =
+  def run(args: List[String])(using Frame): CliOutcome < Async =
     parseArgs(args) match
-      case Left(outcome) => outcome
-      case Right(allArgs) => execute(allArgs)
+      case Result.Failure(outcome) => Sync.defer(outcome)
+      case Result.Success(allArgs) => execute(allArgs)
 
-  private def traceLines: List[String] =
-    Option(System.getenv(traceEnvironmentVariable)).filter(_.trim.nonEmpty) match
-      case Some(_) => engineOrder.map(engine => s"fbr-gates trace: engine-run ${engine.render}")
-      case None    => Nil
+  private def traceLines(using Frame): List[String] < Sync =
+    System.env[String](traceEnvironmentVariable).map { value =>
+      value
+        .filter(_.trim.nonEmpty)
+        .fold(Nil)(_ => engineOrder.map(engine => s"fbr-gates trace: engine-run ${engine.render}"))
+    }
 
-  private def ledgerDefectOutcome: Option[CliOutcome] =
+  private def ledgerDefectOutcome: Maybe[CliOutcome] =
     RuleLedger.packagedRows() match
-      case None =>
-        Some(
+      case Absent =>
+        Present(
           CliOutcome(
             ExitCodes.EngineUnavailable,
             Nil,
-            List(s"fbr-gates: packaged rule ledger resource ${RuleLedger.resourcePath} is missing; engine unavailable"),
-          ),
+            List(s"fbr-gates: packaged rule ledger resource ${RuleLedger.resourcePath} is missing; engine unavailable")
+          )
         )
-      case Some(rows) =>
+      case Present(rows) =>
         val defects = RuleLedger.validateRows(rows) ++ RuleLedger.duplicateLiveDefects(rows)
-        if defects.isEmpty then None
-        else Some(CliOutcome(ExitCodes.Usage, Nil, defects))
+        if defects.isEmpty then Absent
+        else Present(CliOutcome(ExitCodes.Usage, Nil, defects))
 
   private def relativizeFindingPath(finding: Finding, invocationDir: Path, repoRoot: Path): Finding =
     if invocationDir == repoRoot then finding
     else
-      val raw = Paths.get(finding.file)
+      val raw      = Paths.get(finding.file)
       val absolute = if raw.isAbsolute then raw.normalize() else invocationDir.resolve(raw).normalize()
       if absolute.startsWith(repoRoot) then
         finding.copy(file = repoRoot.relativize(absolute).toString.replace('\\', '/'))
       else finding
 
-  private def execute(allArgs: AllArgs): CliOutcome =
+  private def execute(allArgs: AllArgs)(using Frame): CliOutcome < Async =
     ledgerDefectOutcome match
-      case Some(outcome) => outcome
-      case None =>
-        val invocationDir = Paths.get("").toAbsolutePath.normalize()
-        val repoRoot = RepoDiscovery.findRepoRoot(invocationDir)
+      case Present(outcome) => Sync.defer(outcome)
+      case Absent =>
         val moduleRulesTail =
           allArgs.module.map(module => List("--module", module)).getOrElse(Nil) ++
             allArgs.rules.map(rules => List("--rules", rules.toList.sorted.mkString(","))).getOrElse(Nil)
         val shapeArgs = ShapeArgs(allArgs.format, allArgs.files, allArgs.rules.getOrElse(Set.empty))
-        val shapeResult = EngineScanner.scanShape(shapeArgs)
-        val javaLintResult = EngineScanner.scanJavaLint(moduleRulesTail ++ allArgs.files)
-        val errorProneResult = EngineScanner.scanErrorProne(moduleRulesTail ++ allArgs.files)
-        val results = List(shapeResult, javaLintResult, errorProneResult)
-        val mergedRaw = results.flatMap(_.findings)
-        val merged = FindingPipeline.sort(
-          FindingPipeline.dedupe(mergedRaw.map(finding => relativizeFindingPath(finding, invocationDir, repoRoot))),
-        )
-        val rendered =
-          merged.map(finding =>
-            if allArgs.format == FormatOption.Json then ReportRender.json(finding)
-            else ReportRender.human(finding)
-          )
-        val summary =
-          if allArgs.format == FormatOption.Json then Nil
-          else List(if merged.size == 1 then "1 finding" else s"${merged.size} findings")
-        CliOutcome(
-          ExitPrecedence.worst(results.map(_.exitContribution)),
-          rendered ++ summary,
-          traceLines ++ results.flatMap(_.diagnostics),
-        )
+        for
+          invocationDir <- Sync.defer(Paths.get("").toAbsolutePath.normalize())
+          repoRoot = RepoDiscovery.findRepoRoot(invocationDir)
+          shapeResult      <- EngineScanner.scanShape(shapeArgs)
+          javaLintResult   <- EngineScanner.scanJavaLint(moduleRulesTail ++ allArgs.files)
+          errorProneResult <- EngineScanner.scanErrorProne(moduleRulesTail ++ allArgs.files)
+          trace            <- traceLines
+        yield mergeOutcome(allArgs, invocationDir, repoRoot, shapeResult, javaLintResult, errorProneResult, trace)
 
+  private def mergeOutcome(
+      allArgs: AllArgs,
+      invocationDir: Path,
+      repoRoot: Path,
+      shapeResult: EngineScanResult,
+      javaLintResult: EngineScanResult,
+      errorProneResult: EngineScanResult,
+      trace: List[String]
+  ): CliOutcome =
+    val results   = List(shapeResult, javaLintResult, errorProneResult)
+    val mergedRaw = results.flatMap(_.findings)
+    val merged = FindingPipeline.sort(
+      FindingPipeline.dedupe(mergedRaw.map(finding => relativizeFindingPath(finding, invocationDir, repoRoot)))
+    )
+    val rendered =
+      merged.map(finding =>
+        if allArgs.format == FormatOption.Json then ReportRender.json(finding)
+        else ReportRender.human(finding)
+      )
+    val summary =
+      if allArgs.format == FormatOption.Json then Nil
+      else List(if merged.size == 1 then "1 finding" else s"${merged.size} findings")
+    CliOutcome(
+      ExitPrecedence.worst(results.map(_.exitContribution)),
+      rendered ++ summary,
+      trace ++ results.flatMap(_.diagnostics)
+    )
+  end mergeOutcome
+end AllCommand

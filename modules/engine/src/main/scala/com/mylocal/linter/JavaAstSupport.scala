@@ -23,25 +23,27 @@ import com.github.javaparser.ast.expr.{
 }
 import com.github.javaparser.ast.stmt.{BlockStmt, ExpressionStmt, IfStmt, ReturnStmt, Statement, ThrowStmt}
 import com.github.javaparser.ast.{CompilationUnit, Node}
+import kyo.{Absent, Maybe, Present}
 
 import scala.jdk.CollectionConverters.*
-import scala.jdk.OptionConverters.*
 
 def lineOf(node: Node): Int =
-  node.getRange.map(_.begin.line).orElse(-1)
+  maybeFromOptional(node.getRange).map(_.begin.line).getOrElse(-1)
 
 def currentPackageName(compilationUnit: CompilationUnit): String =
-  compilationUnit.getPackageDeclaration.toScala.map(_.getNameAsString).getOrElse("")
+  maybeFromOptional(compilationUnit.getPackageDeclaration).map(_.getNameAsString).getOrElse("")
 
-def outermostEnclosingClass(node: Node): Option[ClassOrInterfaceDeclaration] =
-  Iterator
-    .iterate(node.findAncestor(classOf[ClassOrInterfaceDeclaration]).toScala)(
-      _.flatMap(_.findAncestor(classOf[ClassOrInterfaceDeclaration]).toScala)
-    )
-    .takeWhile(_.nonEmpty)
-    .flatten
-    .toSeq
-    .lastOption
+def outermostEnclosingClass(node: Node): Maybe[ClassOrInterfaceDeclaration] =
+  Maybe.fromOption(
+    Iterator
+      .iterate(maybeFromOptional(node.findAncestor(classOf[ClassOrInterfaceDeclaration])))(
+        _.flatMap(ancestor => maybeFromOptional(ancestor.findAncestor(classOf[ClassOrInterfaceDeclaration])))
+      )
+      .takeWhile(_.nonEmpty)
+      .flatten
+      .toSeq
+      .lastOption
+  )
 
 def unwrapExpression(expression: Expression): Expression =
   expression match
@@ -62,20 +64,20 @@ def isApiContractPath(displayPath: String): Boolean =
   ) ||
   normalizedDisplayPath.contains("tools/fixtures/java-lint/")
 
-def directReceiverName(expression: Expression): Option[String] =
+def directReceiverName(expression: Expression): Maybe[String] =
   expression match
     case nameExpr: NameExpr =>
-      Some(nameExpr.getNameAsString)
+      Present(nameExpr.getNameAsString)
     case fieldAccessExpr: FieldAccessExpr if fieldAccessExpr.getScope.isThisExpr =>
-      Some(fieldAccessExpr.getNameAsString)
+      Present(fieldAccessExpr.getNameAsString)
     case _ =>
-      None
+      Absent
 
-def directReceiverName(call: MethodCallExpr): Option[String] =
-  call.getScope.toScala.flatMap(directReceiverName)
+def directReceiverName(call: MethodCallExpr): Maybe[String] =
+  maybeFromOptional(call.getScope).flatMap(directReceiverName)
 
-def methodBody(method: MethodDeclaration): Option[BlockStmt] =
-  method.getBody.toScala
+def methodBody(method: MethodDeclaration): Maybe[BlockStmt] =
+  maybeFromOptional(method.getBody)
 
 def hasAnnotation(node: Node, annotationName: String): Boolean =
   node match
@@ -94,7 +96,7 @@ def rawTypeName(typeDescription: String): String =
   typeDescription.takeWhile(_ != '<')
 
 def rawTypeText(typeText: String): String =
-  rawTypeName(typeText).split("\\.").lastOption.getOrElse(typeText)
+  kyo.Chunk.from(rawTypeName(typeText).split("\\.")).lastMaybe.getOrElse(typeText)
 
 def sameExpression(left: Expression, right: Expression): Boolean =
   unwrapExpression(left).toString == unwrapExpression(right).toString
@@ -102,16 +104,16 @@ def sameExpression(left: Expression, right: Expression): Boolean =
 def nullComparedExpression(
     expression: Expression,
     operator: BinaryExpr.Operator
-): Option[Expression] =
+): Maybe[Expression] =
   unwrapExpression(expression) match
     case binaryExpr: BinaryExpr if binaryExpr.getOperator == operator =>
-      if isNullLiteral(binaryExpr.getLeft) then Some(binaryExpr.getRight)
-      else if isNullLiteral(binaryExpr.getRight) then Some(binaryExpr.getLeft)
-      else None
+      if isNullLiteral(binaryExpr.getLeft) then Present(binaryExpr.getRight)
+      else if isNullLiteral(binaryExpr.getRight) then Present(binaryExpr.getLeft)
+      else Absent
     case _ =>
-      None
+      Absent
 
-def nullGuardedConditionalBranches(conditionalExpr: ConditionalExpr): Option[(Expression, Expression, Expression)] =
+def nullGuardedConditionalBranches(conditionalExpr: ConditionalExpr): Maybe[(Expression, Expression, Expression)] =
   nullComparedExpression(conditionalExpr.getCondition, BinaryExpr.Operator.EQUALS)
     .map(checkedExpression => (checkedExpression, conditionalExpr.getThenExpr, conditionalExpr.getElseExpr))
     .orElse(
@@ -124,7 +126,7 @@ def isListOfCall(expression: Expression): Boolean =
     case methodCallExpr: MethodCallExpr =>
       methodCallExpr.getNameAsString == "of" &&
       methodCallExpr.getArguments.isEmpty &&
-      methodCallExpr.getScope.toScala.exists(_.toString == "List")
+      maybeFromOptional(methodCallExpr.getScope).exists(_.toString == "List")
     case _ =>
       false
 
@@ -137,48 +139,56 @@ def containsThrowStatement(statement: Statement): Boolean =
     case blockStmt: BlockStmt =>
       blockStmt.getStatements.asScala.exists(containsThrowStatement)
     case ifStmt: IfStmt =>
-      containsThrowStatement(ifStmt.getThenStmt) || ifStmt.getElseStmt.toScala.exists(containsThrowStatement)
+      containsThrowStatement(ifStmt.getThenStmt) || maybeFromOptional(ifStmt.getElseStmt).exists(containsThrowStatement)
     case _ =>
       false
 
-def lambdaBodyExpression(lambdaExpr: LambdaExpr): Option[Expression] =
+def lambdaBodyExpression(lambdaExpr: LambdaExpr): Maybe[Expression] =
   lambdaExpr.getBody match
     case expressionStmt: ExpressionStmt =>
-      Some(expressionStmt.getExpression)
+      Present(expressionStmt.getExpression)
     case blockStmt: BlockStmt =>
-      blockStmt.getStatements.asScala.toSeq.collectFirst { case returnStmt: ReturnStmt =>
-        returnStmt.getExpression.toScala
-      }.flatten
+      Maybe
+        .fromOption(blockStmt.getStatements.asScala.toSeq.collectFirst { case returnStmt: ReturnStmt =>
+          maybeFromOptional(returnStmt.getExpression)
+        })
+        .flatten
     case _ =>
-      None
+      Absent
 
-def lambdaOwningMethodName(lambdaExpr: LambdaExpr): Option[String] =
-  Iterator
-    .iterate(lambdaExpr.getParentNode.toScala)(_.flatMap(_.getParentNode.toScala))
-    .takeWhile(_.nonEmpty)
-    .flatten
-    .collectFirst {
-      case methodCallExpr: MethodCallExpr if methodCallExpr.getArguments.asScala.exists(_ == lambdaExpr) =>
-        methodCallExpr.getNameAsString
-    }
+def lambdaOwningMethodName(lambdaExpr: LambdaExpr): Maybe[String] =
+  Maybe.fromOption(
+    Iterator
+      .iterate(maybeFromOptional(lambdaExpr.getParentNode))(
+        _.flatMap(parent => maybeFromOptional(parent.getParentNode))
+      )
+      .takeWhile(_.nonEmpty)
+      .flatten
+      .collectFirst {
+        case methodCallExpr: MethodCallExpr if methodCallExpr.getArguments.asScala.exists(_ == lambdaExpr) =>
+          methodCallExpr.getNameAsString
+      }
+  )
 
 def methodCallScopeChain(methodCallExpr: MethodCallExpr): Seq[MethodCallExpr] =
   Iterator
-    .iterate(Option(methodCallExpr))(
-      _.flatMap(_.getScope.toScala.collect { case scopeMethodCall: MethodCallExpr => scopeMethodCall })
+    .iterate[Maybe[MethodCallExpr]](Present(methodCallExpr))(
+      _.flatMap(call =>
+        maybeFromOptional(call.getScope).collect { case scopeMethodCall: MethodCallExpr => scopeMethodCall }
+      )
     )
     .takeWhile(_.nonEmpty)
     .flatten
     .toSeq
 
-def blankCheckExpression(methodCallExpr: MethodCallExpr): Option[Expression] =
-  Option.when(isBlankCheckCall(methodCallExpr)) {
+def blankCheckExpression(methodCallExpr: MethodCallExpr): Maybe[Expression] =
+  Maybe.when(isBlankCheckCall(methodCallExpr)) {
     if methodCallExpr.getArguments.size() == 1 then methodCallExpr.getArgument(0)
-    else methodCallExpr.getScope.toScala.getOrElse(methodCallExpr)
+    else maybeFromOptional(methodCallExpr.getScope).getOrElse(methodCallExpr)
   }
 
-def emptyCheckExpression(methodCallExpr: MethodCallExpr): Option[Expression] =
-  Option.when(
+def emptyCheckExpression(methodCallExpr: MethodCallExpr): Maybe[Expression] =
+  Maybe.when(
     methodCallExpr.getNameAsString == "isEmpty" &&
       methodCallExpr.getArguments.isEmpty &&
       methodCallExpr.getScope.isPresent
@@ -186,67 +196,65 @@ def emptyCheckExpression(methodCallExpr: MethodCallExpr): Option[Expression] =
 
 def isBlankCheckCall(methodCallExpr: MethodCallExpr): Boolean =
   (methodCallExpr.getNameAsString == "isBlank" &&
-    methodCallExpr.getScope.toScala.exists(_.toString == "Strings")) ||
+    maybeFromOptional(methodCallExpr.getScope).exists(_.toString == "Strings")) ||
     (methodCallExpr.getNameAsString == "isBlank" &&
       methodCallExpr.getArguments.isEmpty &&
       methodCallExpr.getScope.isPresent)
 
-def mapLambdaFieldExpression(expression: Expression): Option[Expression] =
+def mapLambdaFieldExpression(expression: Expression): Maybe[Expression] =
   unwrapExpression(expression) match
     case lambdaExpr: LambdaExpr =>
       lambdaBodyExpression(lambdaExpr)
     case _ =>
-      None
+      Absent
 
 def camelWords(value: String): Seq[String] =
   value.split("(?=[A-Z])").toSeq.filter(_.nonEmpty)
 
-def annotationStringValue(annotation: AnnotationExpr, names: Set[String] = Set("name", "value")): Option[String] =
+def annotationStringValue(annotation: AnnotationExpr, names: Set[String] = Set("name", "value")): Maybe[String] =
   annotation match
     case normalAnnotationExpr: NormalAnnotationExpr =>
-      normalAnnotationExpr.getPairs.asScala.toSeq.collectFirst(Function.unlift { pair =>
-        Option
-          .when(names.contains(pair.getNameAsString)) {
-            pair.getValue match
-              case literal: LiteralStringValueExpr => Some(literal.getValue)
-              case _                               => None
-          }
-          .flatten
-      })
+      firstLiteralPairValue(normalAnnotationExpr.getPairs.asScala.toSeq, pair => names.contains(pair.getNameAsString))
     case annotationExpr if annotationExpr.isSingleMemberAnnotationExpr =>
       annotationExpr.asSingleMemberAnnotationExpr().getMemberValue match
-        case literal: LiteralStringValueExpr => Some(literal.getValue)
-        case _                               => None
+        case literal: LiteralStringValueExpr => Present(literal.getValue)
+        case _                               => Absent
     case _ =>
-      None
+      Absent
 
-def annotationStringValue(node: Node, annotationName: String): Option[String] =
+def annotationStringValue(node: Node, annotationName: String): Maybe[String] =
   val annotations = node match
     case fieldDeclaration: FieldDeclaration               => fieldDeclaration.getAnnotations.asScala.toSeq
     case parameter: Parameter                             => parameter.getAnnotations.asScala.toSeq
     case enumConstantDeclaration: EnumConstantDeclaration => enumConstantDeclaration.getAnnotations.asScala.toSeq
     case _                                                => Nil
 
-  annotations.find(_.getNameAsString == annotationName).flatMap(annotationStringValue(_))
+  Maybe.fromOption(annotations.find(_.getNameAsString == annotationName)).flatMap(annotationStringValue(_))
 
-def pathAnnotationValue(annotation: AnnotationExpr): Option[String] =
+def pathAnnotationValue(annotation: AnnotationExpr): Maybe[String] =
   annotation match
     case normalAnnotationExpr: NormalAnnotationExpr if normalAnnotationExpr.getNameAsString == "Path" =>
-      normalAnnotationExpr.getPairs.asScala.toSeq.collectFirst(Function.unlift { pair =>
-        Option
-          .when(pair.getNameAsString == "value") {
-            pair.getValue match
-              case literal: LiteralStringValueExpr => Some(literal.getValue)
-              case _                               => None
-          }
-          .flatten
-      })
+      firstLiteralPairValue(normalAnnotationExpr.getPairs.asScala.toSeq, _.getNameAsString == "value")
     case annotationExpr if annotationExpr.getNameAsString == "Path" && annotationExpr.isSingleMemberAnnotationExpr =>
       annotationExpr.asSingleMemberAnnotationExpr().getMemberValue match
-        case literal: LiteralStringValueExpr => Some(literal.getValue)
-        case _                               => None
+        case literal: LiteralStringValueExpr => Present(literal.getValue)
+        case _                               => Absent
     case _ =>
-      None
+      Absent
+
+private def firstLiteralPairValue(
+    pairs: Seq[com.github.javaparser.ast.expr.MemberValuePair],
+    nameMatches: com.github.javaparser.ast.expr.MemberValuePair => Boolean
+): Maybe[String] =
+  var result: Maybe[String] = Absent
+  val iterator              = pairs.iterator
+  while iterator.hasNext && result.isEmpty do
+    val pair = iterator.next()
+    if nameMatches(pair) then
+      pair.getValue match
+        case literal: LiteralStringValueExpr => result = Present(literal.getValue)
+        case _                               => ()
+  result
 
 def isAllCapsConstant(name: String): Boolean =
   name.nonEmpty &&

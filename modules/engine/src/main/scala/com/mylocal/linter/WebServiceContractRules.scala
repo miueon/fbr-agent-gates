@@ -1,5 +1,4 @@
 package com.mylocal.linter
-
 import com.github.javaparser.ast.`type`.Type
 import com.github.javaparser.ast.body.{ClassOrInterfaceDeclaration, FieldDeclaration, MethodDeclaration, Parameter}
 import com.github.javaparser.ast.expr.{
@@ -18,10 +17,9 @@ import com.github.javaparser.ast.expr.{
 }
 import com.github.javaparser.ast.stmt.IfStmt
 import com.mylocal.tooling.LintFinding
+import kyo.{Maybe, Result}
 
 import scala.jdk.CollectionConverters.*
-import scala.jdk.OptionConverters.*
-import scala.util.Try
 
 val webserviceHttpMethodAnnotations = Set("GET", "POST", "PUT", "DELETE", "PATCH")
 
@@ -64,24 +62,25 @@ object WebServiceContractRules:
   val scanWebservicePathParamMatch: RuleScan = (context, fileIndex, _) =>
     fileIndex.methodDeclarations.flatMap {
       case methodDeclaration if isWebServiceMethod(methodDeclaration) =>
-        val pathValueOpt = methodDeclaration.getAnnotations.asScala.toSeq.flatMap(pathAnnotationValue).headOption
-        pathValueOpt.toSeq.flatMap { pathValue =>
+        val pathValueOpt =
+          Maybe.fromOption(methodDeclaration.getAnnotations.asScala.toSeq.flatMap(pathAnnotationValue).headOption)
+        pathValueOpt.toChunk.flatMap { pathValue =>
           val expectedNames = pathVariables(pathValue)
           val actualNames   = methodDeclaration.getParameters.asScala.toSeq.flatMap(pathParamName).toSet
           val missingNames  = expectedNames.diff(actualNames)
           val extraNames    = actualNames.diff(expectedNames)
 
-          Option.when(missingNames.nonEmpty || extraNames.nonEmpty) {
+          Maybe.when(missingNames.nonEmpty || extraNames.nonEmpty) {
             val missingText =
-              Option.when(missingNames.nonEmpty)(s"missing @PathParam for ${missingNames.toSeq.sorted.mkString(", ")}")
+              Maybe.when(missingNames.nonEmpty)(s"missing @PathParam for ${missingNames.toSeq.sorted.mkString(", ")}")
             val extraText =
-              Option.when(extraNames.nonEmpty)(s"extra @PathParam ${extraNames.toSeq.sorted.mkString(", ")}")
+              Maybe.when(extraNames.nonEmpty)(s"extra @PathParam ${extraNames.toSeq.sorted.mkString(", ")}")
             LintFinding(
               file = context.displayPath,
               line = lineOf(methodDeclaration),
               rule = "webservice-path-param-match",
               message =
-                s"WebService method '${methodDeclaration.getNameAsString}' path '$pathValue' has mismatched params: ${(missingText ++ extraText).mkString("; ")}"
+                s"WebService method '${methodDeclaration.getNameAsString}' path '$pathValue' has mismatched params: ${(missingText.toChunk ++ extraText.toChunk).mkString("; ")}"
             )
           }
         }
@@ -115,10 +114,10 @@ object WebServiceContractRules:
           if isWebServiceMethod(methodDeclaration) &&
             httpMethodAnnotations(methodDeclaration).exists(Set("GET", "DELETE").contains) =>
         requestBeanParameters(methodDeclaration).flatMap { parameter =>
-          resolvedClassDeclaration(parameter, fileIndex).toSeq.flatMap { requestClass =>
+          resolvedClassDeclaration(parameter, fileIndex).toChunk.flatMap { requestClass =>
             nonStaticFields(requestClass).flatMap { fieldDeclaration =>
               val fieldNames = fieldDeclaration.getVariables.asScala.toSeq.map(_.getNameAsString).mkString(", ")
-              val missingQueryParamFinding = Option.when(!hasAnnotation(fieldDeclaration, "QueryParam")) {
+              val missingQueryParamFinding = Maybe.when(!hasAnnotation(fieldDeclaration, "QueryParam")) {
                 LintFinding(
                   file = context.displayPath,
                   line = lineOf(fieldDeclaration),
@@ -127,7 +126,7 @@ object WebServiceContractRules:
                     s"GET/DELETE request bean '${requestClass.getNameAsString}' field '$fieldNames' must use @QueryParam"
                 )
               }
-              val propertyFinding = Option.when(hasAnnotation(fieldDeclaration, "Property")) {
+              val propertyFinding = Maybe.when(hasAnnotation(fieldDeclaration, "Property")) {
                 LintFinding(
                   file = context.displayPath,
                   line = lineOf(fieldDeclaration),
@@ -136,7 +135,7 @@ object WebServiceContractRules:
                     s"GET/DELETE request bean '${requestClass.getNameAsString}' field '$fieldNames' uses @Property; query-param beans use @QueryParam"
                 )
               }
-              val complexTypeFinding = Option.when(isComplexQueryParamType(fieldDeclaration.getElementType)) {
+              val complexTypeFinding = Maybe.when(isComplexQueryParamType(fieldDeclaration.getElementType)) {
                 LintFinding(
                   file = context.displayPath,
                   line = lineOf(fieldDeclaration),
@@ -167,9 +166,9 @@ object WebServiceContractRules:
 
         if requestParamNames.isEmpty then Nil
         else
-          methodBody(methodDeclaration).toSeq.flatMap { body =>
+          methodBody(methodDeclaration).toChunk.flatMap { body =>
             val nullUtilsFindings = body.findAll(classOf[MethodCallExpr]).asScala.toSeq.flatMap { call =>
-              Option.when(isNullUtilsDefaultCoalescingCall(call, requestParamNames)) {
+              Maybe.when(isNullUtilsDefaultCoalescingCall(call, requestParamNames)) {
                 LintFinding(
                   file = context.displayPath,
                   line = lineOf(call),
@@ -181,7 +180,7 @@ object WebServiceContractRules:
             }
 
             val ternaryFindings = body.findAll(classOf[ConditionalExpr]).asScala.toSeq.flatMap { conditionalExpr =>
-              Option.when(isTernaryRequestDefaultCoalescing(conditionalExpr, requestParamNames)) {
+              Maybe.when(isTernaryRequestDefaultCoalescing(conditionalExpr, requestParamNames)) {
                 LintFinding(
                   file = context.displayPath,
                   line = lineOf(conditionalExpr),
@@ -219,11 +218,11 @@ object WebServiceContractRules:
 
         if pathParamNames.isEmpty then Nil
         else
-          methodBody(methodDeclaration).toSeq.flatMap { body =>
+          methodBody(methodDeclaration).toChunk.flatMap { body =>
             body.findAll(classOf[IfStmt]).asScala.toSeq.flatMap { ifStmt =>
               val hasThrow =
-                containsThrowStatement(ifStmt.getThenStmt) || ifStmt.getElseStmt.toScala.exists(containsThrowStatement)
-              Option.when(
+                containsThrowStatement(ifStmt.getThenStmt) || ifStmt.getElseStmt.toMaybe.exists(containsThrowStatement)
+              Maybe.when(
                 hasThrow && pathParamNames.exists(name => isDirectParamBlankOrNullGuard(ifStmt.getCondition, name))
               ) {
                 LintFinding(
@@ -246,10 +245,10 @@ object WebServiceContractRules:
   val noPathParamBlankGuardApplicable: JavaLintContext => Boolean = context =>
     isProductionJavaNonTestOrFixturePath(context.displayPath)
 
-  private def enclosingWebServiceInterface(methodDeclaration: MethodDeclaration): Option[ClassOrInterfaceDeclaration] =
+  private def enclosingWebServiceInterface(methodDeclaration: MethodDeclaration): Maybe[ClassOrInterfaceDeclaration] =
     methodDeclaration
       .findAncestor(classOf[ClassOrInterfaceDeclaration])
-      .toScala
+      .toMaybe
       .filter(owner => owner.isInterface && owner.getNameAsString.endsWith("WebService"))
 
   private def isWebServiceMethod(methodDeclaration: MethodDeclaration): Boolean =
@@ -266,7 +265,7 @@ object WebServiceContractRules:
   private def pathVariables(pathValue: String): Set[String] =
     """:([A-Za-z_][A-Za-z0-9_]*)""".r.findAllMatchIn(pathValue).map(_.group(1)).toSet
 
-  private def pathParamName(parameter: Parameter): Option[String] =
+  private def pathParamName(parameter: Parameter): Maybe[String] =
     annotationStringValue(parameter, "PathParam")
 
   private def isPathParam(parameter: Parameter): Boolean =
@@ -283,22 +282,26 @@ object WebServiceContractRules:
   private def classDeclarationBySimpleName(
       fileIndex: JavaLintFileIndex,
       simpleName: String
-  ): Option[ClassOrInterfaceDeclaration] =
-    fileIndex.compilationUnit
-      .findAll(classOf[ClassOrInterfaceDeclaration])
-      .asScala
-      .toSeq
-      .find(_.getNameAsString == simpleName)
+  ): Maybe[ClassOrInterfaceDeclaration] =
+    Maybe.fromOption(
+      fileIndex.compilationUnit
+        .findAll(classOf[ClassOrInterfaceDeclaration])
+        .asScala
+        .toSeq
+        .find(_.getNameAsString == simpleName)
+    )
 
   private def resolvedClassDeclaration(
       parameter: Parameter,
       fileIndex: JavaLintFileIndex
-  ): Option[ClassOrInterfaceDeclaration] =
+  ): Maybe[ClassOrInterfaceDeclaration] =
     classDeclarationBySimpleName(fileIndex, parameter.getType.asString).orElse {
-      Try(parameter.getType.resolve()).toOption
+      Result
+        .catching[Throwable](parameter.getType.resolve())
+        .toMaybe
         .filter(_.isReferenceType)
-        .flatMap(_.asReferenceType().getTypeDeclaration.toScala)
-        .flatMap(_.toAst(classOf[ClassOrInterfaceDeclaration]).toScala)
+        .flatMap(_.asReferenceType().getTypeDeclaration.toMaybe)
+        .flatMap(_.toAst(classOf[ClassOrInterfaceDeclaration]).toMaybe)
     }
 
   private def nonStaticFields(classDeclaration: ClassOrInterfaceDeclaration): Seq[FieldDeclaration] =
@@ -325,7 +328,7 @@ object WebServiceContractRules:
 
   private def isNullUtilsDefaultCoalescingCall(call: MethodCallExpr, requestParamNames: Set[String]): Boolean =
     val isNullUtils = (call.getNameAsString == "orElse" || call.getNameAsString == "orElseGet") &&
-      call.getScope.toScala.exists(s => s.toString == "NullUtils" || s.toString.endsWith(".NullUtils"))
+      call.getScope.toMaybe.exists(s => s.toString == "NullUtils" || s.toString.endsWith(".NullUtils"))
 
     isNullUtils && {
       if call.getArguments.size() >= 2 && isRequestFieldAccess(call.getArgument(0), requestParamNames) then true
@@ -408,7 +411,7 @@ object WebServiceContractRules:
 
   private def isStringEmptyCheckCall(methodCallExpr: MethodCallExpr): Boolean =
     (methodCallExpr.getNameAsString == "isEmpty" &&
-      methodCallExpr.getScope.toScala.exists(_.toString == "Strings")) ||
+      methodCallExpr.getScope.toMaybe.exists(_.toString == "Strings")) ||
       (methodCallExpr.getNameAsString == "isEmpty" &&
         methodCallExpr.getArguments.isEmpty &&
         methodCallExpr.getScope.isPresent)

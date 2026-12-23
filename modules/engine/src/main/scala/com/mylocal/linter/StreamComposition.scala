@@ -1,10 +1,8 @@
 package com.mylocal.linter
-
 import com.github.javaparser.ast.Node
 import com.github.javaparser.ast.expr.{Expression, MethodCallExpr}
 import com.mylocal.tooling.LintFinding
-
-import scala.jdk.OptionConverters.*
+import kyo.Maybe
 
 final case class StreamMethodCallAnalysis(
     call: MethodCallExpr,
@@ -22,24 +20,24 @@ def looksLikeStreamType(typeName: String): Boolean =
 def isMapOrFilterCall(call: MethodCallExpr): Boolean =
   call.getNameAsString == "map" || call.getNameAsString == "filter"
 
-def parentMapOrFilterCall(call: MethodCallExpr): Option[MethodCallExpr] =
-  call.getParentNode.toScala.collect {
-    case parentCall: MethodCallExpr if isMapOrFilterCall(parentCall) && parentCall.getScope.toScala.contains(call) =>
+def parentMapOrFilterCall(call: MethodCallExpr): Maybe[MethodCallExpr] =
+  call.getParentNode.toMaybe.collect {
+    case parentCall: MethodCallExpr if isMapOrFilterCall(parentCall) && parentCall.getScope.toMaybe.contains(call) =>
       parentCall
   }
 
 def contiguousMapFilterStageCount(call: MethodCallExpr): Int =
   Iterator
-    .iterate(Option(call))(
-      _.flatMap(_.getScope.toScala.collect {
+    .iterate(Maybe(call))(
+      _.flatMap(_.getScope.toMaybe.collect {
         case nestedCall: MethodCallExpr if isMapOrFilterCall(nestedCall) => nestedCall
       })
     )
     .takeWhile(_.nonEmpty)
     .size
 
-def streamRootText(call: MethodCallExpr): Option[String] =
-  call.getScope.toScala.map {
+def streamRootText(call: MethodCallExpr): Maybe[String] =
+  call.getScope.toMaybe.map {
     case nestedCall: MethodCallExpr => streamRootText(nestedCall).getOrElse(nestedCall.toString)
     case other                      => other.toString
   }
@@ -48,7 +46,7 @@ def isCollectorsToListCall(expression: Expression): Boolean =
   expression match
     case methodCall: MethodCallExpr =>
       methodCall.getNameAsString == "toList" &&
-      methodCall.getScope.toScala.exists(scope =>
+      methodCall.getScope.toMaybe.exists(scope =>
         scope.toString == "Collectors" || scope.toString.endsWith(".Collectors")
       )
     case _ =>
@@ -58,7 +56,7 @@ val streamRelevantMethodNames = Set("map", "filter", "collect")
 
 object StreamCompositionRules:
   val scanAdjacentStreamMap: RuleScan = (context, _, semanticMemoOpt) =>
-    semanticMemoOpt.toSeq.flatMap(_.streamMethodCallAnalyses.collect {
+    semanticMemoOpt.toChunk.flatMap(_.streamMethodCallAnalyses.collect {
       case analysis if analysis.isAdjacentMap =>
         LintFinding(
           file = context.displayPath,
@@ -69,7 +67,7 @@ object StreamCompositionRules:
     })
 
   val scanAdjacentStreamFilter: RuleScan = (context, _, semanticMemoOpt) =>
-    semanticMemoOpt.toSeq.flatMap(_.streamMethodCallAnalyses.collect {
+    semanticMemoOpt.toChunk.flatMap(_.streamMethodCallAnalyses.collect {
       case analysis if analysis.isAdjacentFilter =>
         LintFinding(
           file = context.displayPath,
@@ -80,7 +78,7 @@ object StreamCompositionRules:
     })
 
   val scanMultiStageStreamMapFilter: RuleScan = (context, _, semanticMemoOpt) =>
-    semanticMemoOpt.toSeq.flatMap(_.streamMethodCallAnalyses.collect {
+    semanticMemoOpt.toChunk.flatMap(_.streamMethodCallAnalyses.collect {
       case analysis
           if isMapOrFilterCall(analysis.call) &&
             analysis.isOutermostMapOrFilter &&
@@ -96,7 +94,7 @@ object StreamCompositionRules:
     })
 
   val scanCollectorsToList: RuleScan = (context, _, semanticMemoOpt) =>
-    semanticMemoOpt.toSeq.flatMap(_.streamMethodCallAnalyses.collect {
+    semanticMemoOpt.toChunk.flatMap(_.streamMethodCallAnalyses.collect {
       case analysis if analysis.isCollectorsToListCollect =>
         LintFinding(
           file = context.displayPath,

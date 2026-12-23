@@ -1,5 +1,4 @@
 package com.mylocal.linter
-
 import com.github.javaparser.ast.body.{
   ClassOrInterfaceDeclaration,
   MethodDeclaration,
@@ -19,11 +18,10 @@ import com.github.javaparser.ast.{Modifier, Node}
 import com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration
 import com.github.javaparser.symbolsolver.javaparsermodel.declarations.JavaParserMethodDeclaration
 import com.mylocal.tooling.LintFinding
+import kyo.{Absent, Maybe, Present, Result}
 
 import scala.collection.mutable
 import scala.jdk.CollectionConverters.*
-import scala.jdk.OptionConverters.*
-import scala.util.Try
 
 object PrivateHelperTopology:
   final case class MisplacedHelper(helper: MethodDeclaration, ownerGroup: String, separators: Seq[MethodDeclaration])
@@ -41,7 +39,7 @@ object PrivateHelperTopology:
     val entrypointGroupOf: Map[MethodDeclaration, String] =
       entrypointGroups.flatMap((name, members) => members.map((method, _) => method -> name))
 
-    val callEdges: Seq[(Option[MethodDeclaration], MethodDeclaration)] =
+    val callEdges: Seq[(Maybe[MethodDeclaration], MethodDeclaration)] =
       (typeDecl
         .findAll(classOf[MethodCallExpr])
         .asScala
@@ -51,8 +49,8 @@ object PrivateHelperTopology:
     val callerEvidence: Set[MethodDeclaration] = callEdges.map(_._2).toSet
     val callersOf: Map[MethodDeclaration, Set[MethodDeclaration]] =
       callEdges.foldLeft(Map.empty[MethodDeclaration, Set[MethodDeclaration]]) {
-        case (acc, (Some(caller), target)) => acc.updated(target, acc.getOrElse(target, Set.empty) + caller)
-        case (acc, _)                      => acc
+        case (acc, (Present(caller), target)) => acc.updated(target, acc.getOrElse(target, Set.empty) + caller)
+        case (acc, _)                         => acc
       }
 
     def entrypointGroupsReaching(helper: MethodDeclaration): Set[String] =
@@ -64,9 +62,9 @@ object PrivateHelperTopology:
         val method = pending.dequeue()
         if !visited.contains(method) then
           visited += method
-          entrypointGroupOf.get(method) match
-            case Some(group) => owners += group
-            case None        => pending ++= callersOf.getOrElse(method, Set.empty)
+          Maybe.fromOption(entrypointGroupOf.get(method)) match
+            case Present(group) => owners += group
+            case Absent         => pending ++= callersOf.getOrElse(method, Set.empty)
       owners.toSet
 
     val orphans =
@@ -89,7 +87,7 @@ object PrivateHelperTopology:
         val ownerSets       = members.map((method, _) => entrypointGroupsReaching(method))
         val ownerCandidates = ownerSets.filter(_.size == 1).map(_.head).distinct
         val exclusiveOwner =
-          Option.when(ownerSets.nonEmpty && ownerSets.forall(_.size == 1) && ownerCandidates.size == 1)(
+          Maybe.when(ownerSets.nonEmpty && ownerSets.forall(_.size == 1) && ownerCandidates.size == 1)(
             ownerCandidates.head
           )
         val helperFirst = members.map(_._2).min
@@ -104,7 +102,7 @@ object PrivateHelperTopology:
                   position < math.max(groupEnd, helperFirst) =>
               method
           }
-          Option.when(separators.nonEmpty)(MisplacedHelper(members.head._1, owner, separators))
+          Maybe.when(separators.nonEmpty)(MisplacedHelper(members.head._1, owner, separators))
         }
       )
 
@@ -117,20 +115,20 @@ object PrivateHelperTopology:
   private def isPrivateMethod(method: MethodDeclaration): Boolean =
     method.getModifiers.asScala.exists(_.getKeyword == Modifier.Keyword.PRIVATE)
 
-  private def enclosingTypeOf(node: Node): Option[TypeDeclaration[?]] =
-    node.findAncestor(classOf[TypeDeclaration[?]]).toScala
+  private def enclosingTypeOf(node: Node): Maybe[TypeDeclaration[?]] =
+    node.findAncestor(classOf[TypeDeclaration[?]]).toMaybe
 
-  private def resolvedTargetIn(expr: Node, typeDecl: ClassOrInterfaceDeclaration): Option[MethodDeclaration] =
+  private def resolvedTargetIn(expr: Node, typeDecl: ClassOrInterfaceDeclaration): Maybe[MethodDeclaration] =
     val resolved = expr match
-      case call: MethodCallExpr           => Try(call.resolve()).toOption
-      case reference: MethodReferenceExpr => Try(reference.resolve()).toOption
-      case _                              => None
+      case call: MethodCallExpr           => Result.catching[Throwable](call.resolve()).toMaybe
+      case reference: MethodReferenceExpr => Result.catching[Throwable](reference.resolve()).toMaybe
+      case _                              => Absent
     resolved
       .collect { case parsed: JavaParserMethodDeclaration => parsed.getWrappedNode }
       .filter(target => enclosingTypeOf(target).exists(_ `eq` typeDecl))
       .orElse(expr match
         case call: MethodCallExpr => unresolvedSameTypeFallback(call, typeDecl)
-        case _                    => None)
+        case _                    => Absent)
 
   // JavaParser cannot resolve call sites whose argument types depend on nested lambda inference
   // (e.g. inside Collectors.mapping); when such resolution fails and the type declares exactly one
@@ -138,15 +136,15 @@ object PrivateHelperTopology:
   private def unresolvedSameTypeFallback(
       call: MethodCallExpr,
       typeDecl: ClassOrInterfaceDeclaration
-  ): Option[MethodDeclaration] =
-    if call.getScope.isPresent then None
+  ): Maybe[MethodDeclaration] =
+    if call.getScope.isPresent then Absent
     else
       val candidates = typeDecl.getMethods.asScala.toSeq.filter(method =>
         method.getNameAsString == call.getNameAsString && arityCompatible(method, call)
       )
       candidates match
-        case Seq(single) => Some(single)
-        case _           => None
+        case Seq(single) => Present(single)
+        case _           => Absent
 
   private def arityCompatible(method: MethodDeclaration, call: MethodCallExpr): Boolean =
     val declared               = method.getParameters.size()
@@ -154,10 +152,10 @@ object PrivateHelperTopology:
     val lastParameterIsVarargs = declared > 0 && method.getParameters.get(declared - 1).isVarArgs
     supplied == declared || (lastParameterIsVarargs && supplied >= declared - 1)
 
-  private def callerMethodIn(expr: Node, typeDecl: ClassOrInterfaceDeclaration): Option[MethodDeclaration] =
+  private def callerMethodIn(expr: Node, typeDecl: ClassOrInterfaceDeclaration): Maybe[MethodDeclaration] =
     expr
       .findAncestor(classOf[MethodDeclaration])
-      .toScala
+      .toMaybe
       .filter(method => enclosingTypeOf(method).exists(_ `eq` typeDecl))
 end PrivateHelperTopology
 
@@ -165,11 +163,11 @@ object ServiceTopologyRules:
   val scanThinServiceRelay: RuleScan = (context, fileIndex, _) =>
     fileIndex.methodDeclarations.flatMap { method =>
       for
-        serviceClass <- enclosingServiceClass(method).toSeq
-        body         <- methodBody(method).toSeq
+        serviceClass <- enclosingServiceClass(method).toChunk
+        body         <- methodBody(method).toChunk
         if body.getStatements.size() == 1
-        call         <- singleMethodCall(body.getStatement(0)).toSeq
-        receiverName <- directReceiverName(call).toSeq
+        call         <- singleMethodCall(body.getStatement(0)).toChunk
+        receiverName <- directReceiverName(call).toChunk
         if injectedDependencyFields(serviceClass).contains(receiverName)
         if simplePassThroughArguments(method, call)
       yield LintFinding(
@@ -187,12 +185,12 @@ object ServiceTopologyRules:
   val scanTrivialConverterWrapper: RuleScan = (context, fileIndex, _) =>
     fileIndex.methodDeclarations.flatMap { method =>
       for
-        _ <- enclosingServiceClass(method).toSeq
+        _ <- enclosingServiceClass(method).toChunk
         if method.isPrivate
-        body <- methodBody(method).toSeq
+        body <- methodBody(method).toChunk
         if body.getStatements.size() == 1
-        call         <- singleMethodCall(body.getStatement(0)).toSeq
-        receiverName <- directReceiverName(call).toSeq
+        call         <- singleMethodCall(body.getStatement(0)).toChunk
+        receiverName <- directReceiverName(call).toChunk
         if receiverName.endsWith("Converter")
         if simplePassThroughArguments(method, call)
       yield LintFinding(
@@ -227,7 +225,7 @@ object ServiceTopologyRules:
     isPlacementGatePath(context.displayPath)
 
   val scanPrivateHelperLocality: RuleScan = (context, fileIndex, semanticMemoOpt) =>
-    semanticMemoOpt.toSeq.flatMap { memo =>
+    semanticMemoOpt.toChunk.flatMap { memo =>
       fileIndex.compilationUnit.findAll(classOf[ClassOrInterfaceDeclaration]).asScala.toSeq.flatMap { typeDecl =>
         memo.privateHelperAnalysis(typeDecl).misplaced.map { misplaced =>
           LintFinding(
@@ -245,7 +243,7 @@ object ServiceTopologyRules:
   val privateHelperLocalityApplicable: JavaLintContext => Boolean = context => isPlacementGatePath(context.displayPath)
 
   val scanOrphanPrivateHelper: RuleScan = (context, fileIndex, semanticMemoOpt) =>
-    semanticMemoOpt.toSeq.flatMap { memo =>
+    semanticMemoOpt.toChunk.flatMap { memo =>
       fileIndex.compilationUnit.findAll(classOf[ClassOrInterfaceDeclaration]).asScala.toSeq.flatMap { typeDecl =>
         memo.privateHelperAnalysis(typeDecl).orphans.map { orphan =>
           LintFinding(
@@ -267,7 +265,7 @@ object ServiceTopologyRules:
     else if isDirectlyUnderServiceRoot(fileIndex.packageName) then
       fileIndex.compilationUnit.getTypes.asScala.toSeq.flatMap(typeDecl => serviceRootStrandFindings(context, typeDecl))
     else
-      mechanicsBucketSegmentAfterService(fileIndex.packageName).toSeq.flatMap { bucket =>
+      mechanicsBucketSegmentAfterService(fileIndex.packageName).toChunk.flatMap { bucket =>
         fileIndex.compilationUnit.getTypes.asScala.toSeq.map(typeDecl =>
           mechanicsBucketFinding(context, typeDecl, bucket)
         )
@@ -276,16 +274,16 @@ object ServiceTopologyRules:
   val serviceCapabilityCohesionApplicable: JavaLintContext => Boolean = context =>
     isPlacementGatePath(context.displayPath)
 
-  private def singleMethodCall(statement: Statement): Option[MethodCallExpr] =
+  private def singleMethodCall(statement: Statement): Maybe[MethodCallExpr] =
     statement match
       case returnStmt: ReturnStmt =>
-        returnStmt.getExpression.toScala.collect { case call: MethodCallExpr => call }
+        returnStmt.getExpression.toMaybe.collect { case call: MethodCallExpr => call }
       case expressionStmt: ExpressionStmt =>
         expressionStmt.getExpression match
-          case call: MethodCallExpr => Some(call)
-          case _                    => None
+          case call: MethodCallExpr => Present(call)
+          case _                    => Absent
       case _ =>
-        None
+        Absent
 
   private def simplePassThroughArguments(method: MethodDeclaration, call: MethodCallExpr): Boolean =
     val parameterNames = method.getParameters.asScala.toList.map(_.getNameAsString)
@@ -303,10 +301,10 @@ object ServiceTopologyRules:
       case _ =>
         "<complex>"
 
-  private def enclosingServiceClass(method: MethodDeclaration): Option[ClassOrInterfaceDeclaration] =
+  private def enclosingServiceClass(method: MethodDeclaration): Maybe[ClassOrInterfaceDeclaration] =
     method
       .findAncestor(classOf[ClassOrInterfaceDeclaration])
-      .toScala
+      .toMaybe
       .filter(_.getNameAsString.endsWith("Service"))
 
   private def injectedDependencyFields(serviceClass: ClassOrInterfaceDeclaration): Set[String] =
@@ -362,12 +360,12 @@ object ServiceTopologyRules:
   )
 
   private def isDirectlyUnderServiceRoot(packageName: String): Boolean =
-    packageName.split('.').lastOption.contains("service")
+    Maybe.fromOption(packageName.split('.').lastOption).contains("service")
 
-  private def mechanicsBucketSegmentAfterService(packageName: String): Option[String] =
-    packageName.split('.').sliding(2).collectFirst {
+  private def mechanicsBucketSegmentAfterService(packageName: String): Maybe[String] =
+    Maybe.fromOption(packageName.split('.').sliding(2).collectFirst {
       case Array("service", segment) if implementationMechanicsPackageSegments.contains(segment) => segment
-    }
+    })
 
   private def serviceRootStrandFindings(context: JavaLintContext, typeDecl: TypeDeclaration[?]): Seq[LintFinding] =
     typeDecl match
@@ -396,7 +394,7 @@ object ServiceTopologyRules:
 
   private def sharedServiceRootModelFindings(context: JavaLintContext, name: String, line: Int): Seq[LintFinding] =
     val consumers = PlacementRepoIndex.load(context.root).moduleScopedConsumerFileCount(name, context.absolutePath)
-    Option
+    Maybe
       .when(consumers >= 2)(
         capabilityCohesionFinding(
           context,
@@ -404,7 +402,7 @@ object ServiceTopologyRules:
           s"'$name' sits directly under the service root and is referenced by $consumers other production file(s) of this module; a genuinely shared capability model belongs with its cohesive business capability - service/<capability>/model for shared models, service/<capability>/ for collaborators - reuse an existing capability vocabulary or identify the real one, and leave this advisory unresolved when ownership is genuinely ambiguous instead of inventing a name"
         )
       )
-      .toSeq
+      .toChunk
 
   private def mechanicsBucketFinding(
       context: JavaLintContext,

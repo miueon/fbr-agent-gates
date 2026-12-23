@@ -23,7 +23,7 @@ function gateVersion() {
     path.join(repoRoot, "modules/cli/src/main/scala/fbrgates/cli/GateVersion.scala"),
     "utf8",
   );
-  const match = /val version: String = "([^"]+)"/.exec(gateVersionScala);
+  const match = /val version: String\s*= "([^"]+)"/.exec(gateVersionScala);
   const scalaVersion = match ? match[1] : "missing";
   if (scalaVersion !== version) {
     throw new Refusal(

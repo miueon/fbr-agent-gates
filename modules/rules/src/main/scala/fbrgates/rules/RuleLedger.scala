@@ -1,5 +1,7 @@
 package fbrgates.rules
 
+import kyo.{Absent, Maybe, Present, Result}
+
 enum LedgerStatus derives CanEqual:
   case Live, Retired
 
@@ -9,17 +11,17 @@ enum LedgerStatus derives CanEqual:
 
 object LedgerStatus:
 
-  def fromRender(value: String): Option[LedgerStatus] =
+  def fromRender(value: String): Maybe[LedgerStatus] =
     value.trim.toLowerCase match
-      case "live"    => Some(LedgerStatus.Live)
-      case "retired" => Some(LedgerStatus.Retired)
-      case _         => None
+      case "live"    => Present(LedgerStatus.Live)
+      case "retired" => Present(LedgerStatus.Retired)
+      case _         => Absent
 
 final case class LedgerRow(
     ruleId: String,
     engine: String,
     severity: String,
-    status: LedgerStatus,
+    status: LedgerStatus
 )
 
 object RuleLedger:
@@ -28,41 +30,42 @@ object RuleLedger:
 
   val knownEngines: List[String] = List("ast-grep", "java-lint", "error-prone")
 
-  def packagedRows(): Option[List[LedgerRow]] =
+  def packagedRows(): Maybe[List[LedgerRow]] =
     RuleCorpus.readResource(resourcePath).flatMap { bytes =>
-      parse(new String(bytes, java.nio.charset.StandardCharsets.UTF_8)).toOption
+      parse(new String(bytes, java.nio.charset.StandardCharsets.UTF_8)).toMaybe
     }
 
-  def parse(text: String): Either[String, List[LedgerRow]] =
+  def parse(text: String): Result[String, List[LedgerRow]] =
     val lines = text.split("\\n").toList
-    lines.headOption match
-      case Some(header) if header.trim == "rule_id,engine,severity,status,owner_issue,notes" =>
-        val rows = scala.collection.mutable.ListBuffer.empty[LedgerRow]
-        var failure: Option[String] = None
+    lines match
+      case header :: _ if header.trim == "rule_id,engine,severity,status,owner_issue,notes" =>
+        val rows                   = scala.collection.mutable.ListBuffer.empty[LedgerRow]
+        var failure: Maybe[String] = Absent
         lines.tail.foreach { rawLine =>
           val line = rawLine.stripSuffix("\r")
           if line.nonEmpty && failure.isEmpty then
             splitRow(line) match
-              case Some(fields) =>
-                val status = LedgerStatus.fromRender(fields(3))
-                status match
-                  case Some(parsed) =>
+              case Present(fields) =>
+                LedgerStatus.fromRender(fields(3)) match
+                  case Present(parsed) =>
                     rows += LedgerRow(fields(0), fields(1), fields(2), parsed)
-                  case None =>
-                    failure = Some(s"fbr-gates: rule-ledger row for ${fields(0)} has unknown status ${fields(3)}")
-              case None =>
-                failure = Some(s"fbr-gates: malformed rule-ledger row: $line")
+                  case Absent =>
+                    failure = Present(s"fbr-gates: rule-ledger row for ${fields(0)} has unknown status ${fields(3)}")
+              case Absent =>
+                failure = Present(s"fbr-gates: malformed rule-ledger row: $line")
         }
         failure match
-          case Some(message) => Left(message)
-          case None          => Right(rows.toList)
-      case _ => Left("fbr-gates: rule-ledger.csv header mismatch")
+          case Present(message) => Result.fail(message)
+          case Absent           => Result.succeed(rows.toList)
+      case _ => Result.fail("fbr-gates: rule-ledger.csv header mismatch")
+    end match
+  end parse
 
-  private def splitRow(line: String): Option[List[String]] =
-    val fields = scala.collection.mutable.ListBuffer.empty[String]
-    val current = new StringBuilder
+  private def splitRow(line: String): Maybe[List[String]] =
+    val fields   = scala.collection.mutable.ListBuffer.empty[String]
+    val current  = new StringBuilder
     var inQuotes = false
-    var index = 0
+    var index    = 0
     while index < line.length do
       val char = line.charAt(index)
       if inQuotes then
@@ -78,22 +81,24 @@ object RuleLedger:
         current.clear()
       else current.append(char)
       index += 1
-    if inQuotes then None
+    if inQuotes then Absent
     else
       fields += current.toString
-      if fields.size == 6 then Some(fields.toList) else None
+      if fields.size == 6 then Present(fields.toList) else Absent
+  end splitRow
 
   def duplicateLiveDefects(rows: List[LedgerRow]): List[String] =
     rows
       .filter(_.status == LedgerStatus.Live)
       .groupBy(row => (row.ruleId, row.engine))
       .toList
-      .collect { case ((ruleId, engine), group) if group.size > 1 =>
-        s"fbr-gates: rule-ledger defect: duplicate live row for rule $ruleId in engine $engine (${group.size} live rows)"
+      .collect {
+        case ((ruleId, engine), group) if group.size > 1 =>
+          s"fbr-gates: rule-ledger defect: duplicate live row for rule $ruleId in engine $engine (${group.size} live rows)"
       }
 
   def counts(rows: List[LedgerRow]): (Int, Int, Int) =
-    val live = rows.count(_.status == LedgerStatus.Live)
+    val live    = rows.count(_.status == LedgerStatus.Live)
     val retired = rows.count(_.status == LedgerStatus.Retired)
     (rows.size, live, retired)
 
@@ -103,8 +108,9 @@ object RuleLedger:
   def validateRows(rows: List[LedgerRow]): List[String] =
     rows.flatMap { row =>
       if !knownEngines.contains(row.engine) then
-        Some(s"fbr-gates: rule-ledger row for ${row.ruleId} names unknown engine ${row.engine}")
+        Present(s"fbr-gates: rule-ledger row for ${row.ruleId} names unknown engine ${row.engine}")
       else if row.ruleId.isEmpty || row.severity.isEmpty then
-        Some(s"fbr-gates: rule-ledger row for ${row.ruleId} has an empty field")
-      else None
+        Present(s"fbr-gates: rule-ledger row for ${row.ruleId} has an empty field")
+      else Absent
     }
+end RuleLedger
