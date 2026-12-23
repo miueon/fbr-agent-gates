@@ -18,14 +18,7 @@ jobs:
 
       - name: Check tag against VERSION before producing assets
         if: startsWith(github.ref, 'refs/tags/v')
-        run: |
-          version="$(cat VERSION | tr -d '[:space:]')"
-          tag="${GITHUB_REF_NAME#v}"
-          if [ "$tag" != "$version" ]; then
-            echo "tag $GITHUB_REF_NAME disagrees with VERSION ($version); refusing to build release assets" >&2
-            exit 1
-          fi
-          echo "tag/version verified: $version"
+        run: bash .github/workflows/scripts/check-tag-version.sh . "$GITHUB_REF_NAME"
 
       - name: Install pinned JDK 25
         uses: actions/setup-java@v4
@@ -59,6 +52,9 @@ jobs:
       - name: Repository self-lint (just lint)
         run: just lint
 
+      - name: Behavior tests (cli)
+        run: node scripts/root-bleep.mjs test cli
+
       - name: Fetch pinned ast-grep LICENSE into gitignored native/
         run: |
           mkdir -p native/linux-x64-gnu
@@ -70,18 +66,8 @@ jobs:
 
       - name: Verify checksums and manifest digest
         run: |
-          cd dist
-          sha256sum -c SHA256SUMS
-          python3 -c "
-          import hashlib
-          lines = open('release-manifest').read().rstrip(chr(10)).split(chr(10))
-          digest_line = lines[-1]
-          assert digest_line.startswith('digest='), digest_line
-          recorded = digest_line.split('=', 1)[1]
-          computed = hashlib.sha256(chr(10).join(lines[:-1]).encode()).hexdigest()
-          assert computed == recorded, (computed, recorded)
-          print('release-manifest digest verified:', recorded)
-          "
+          (cd dist && sha256sum -c SHA256SUMS)
+          node scripts/verify-manifest.mjs dist
 
       - name: Upload dry-run assets
         uses: actions/upload-artifact@v4
@@ -106,6 +92,9 @@ jobs:
               cp /install/* /work/
               cd /work
               sha256sum -c SHA256SUMS
+              VERSION="$(sed -n 's/^gateVersion=//p' release-manifest | head -n 1)"
+              MAIN_JAR="fbr-gates-$VERSION.jar"
+              test -f "$MAIN_JAR"
               export FBR_GATES_HOME=/tmp/fbr-home
               mkdir -p /repo/backend/fixtures/src/main/java/app
               printf "rootProject.name = \"gates-fixture\"\ninclude(\"backend:fixtures\")\n" > /repo/settings.gradle.kts
@@ -113,14 +102,31 @@ jobs:
               printf "// fixture\n" > /repo/backend/fixtures/build.gradle.kts
               cp /fixtures/Clean.java /fixtures/WarningFile.java /repo/backend/fixtures/src/main/java/app/
               cd /repo
-              java -jar /work/fbr-gates-0.1.0.jar version
-              java -jar /work/fbr-gates-0.1.0.jar doctor
-              java -jar /work/fbr-gates-0.1.0.jar shape backend/fixtures/src/main/java/app/WarningFile.java
-              java -jar /work/fbr-gates-0.1.0.jar java-lint backend/fixtures/src/main/java/app/Clean.java
-              java -jar /work/fbr-gates-0.1.0.jar error-prone backend/fixtures/src/main/java/app/Clean.java
-              java -jar /work/fbr-gates-0.1.0.jar rules list >/dev/null
-              java -jar /work/fbr-gates-0.1.0.jar rules test
+              java -jar "/work/$MAIN_JAR" version
+              java -jar "/work/$MAIN_JAR" doctor
+              java -jar "/work/$MAIN_JAR" shape backend/fixtures/src/main/java/app/WarningFile.java
+              java -jar "/work/$MAIN_JAR" java-lint backend/fixtures/src/main/java/app/Clean.java
+              java -jar "/work/$MAIN_JAR" error-prone backend/fixtures/src/main/java/app/Clean.java
+              java -jar "/work/$MAIN_JAR" rules list >/dev/null
+              java -jar "/work/$MAIN_JAR" rules test
             '
+
+      - name: Tag mismatch negative control (no publish)
+        run: |
+          set -eu
+          mkdir -p dist-mismatch
+          cp dist/* dist-mismatch/
+          version="$(sed -n 's/^gateVersion=//p' dist/release-manifest | head -n 1)"
+          printf '%s\n' "$version" > dist-mismatch/VERSION
+          if bash .github/workflows/scripts/check-tag-version.sh dist-mismatch "v$version-mismatch"; then
+            echo "negative control failed: mismatched tag accepted" >&2
+            exit 1
+          fi
+          if bash .github/workflows/scripts/check-tag-version.sh dist-mismatch "$version"; then
+            echo "negative control failed: tag without leading v prefix accepted" >&2
+            exit 1
+          fi
+          echo "tag mismatch negative control: correctly refused"
 
   publish:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -133,13 +139,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Check tag against VERSION before publishing
-        run: |
-          version="$(cat VERSION | tr -d '[:space:]')"
-          tag="${GITHUB_REF_NAME#v}"
-          if [ "$tag" != "$version" ]; then
-            echo "tag $GITHUB_REF_NAME disagrees with VERSION ($version); refusing to publish" >&2
-            exit 1
-          fi
+        run: bash .github/workflows/scripts/check-tag-version.sh . "$GITHUB_REF_NAME"
 
       - name: Download release assets from the dry-run job
         uses: actions/download-artifact@v4
@@ -149,8 +149,8 @@ jobs:
 
       - name: Verify checksums before publishing
         run: |
-          cd dist
-          sha256sum -c SHA256SUMS
+          (cd dist && sha256sum -c SHA256SUMS)
+          node scripts/verify-manifest.mjs dist
 
       - name: Publish GitHub Release with exactly the named assets
         uses: softprops/action-gh-release@v2

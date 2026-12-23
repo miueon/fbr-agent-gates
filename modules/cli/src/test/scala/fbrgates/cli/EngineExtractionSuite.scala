@@ -56,6 +56,9 @@ class EngineExtractionSuite extends munit.FunSuite:
       assertEquals(RepoDiscovery.findRepoRoot(nested), nested)
     finally deleteRecursively(root)
 
+  test("embedded asset availability is false for an unknown platform without panicking"):
+    assertEquals(EmbeddedEngine.embeddedAssetAvailable("nonexistent-platform"), false)
+
   private def deleteRecursively(root: Path): Unit =
     if Files.exists(root) then
       val stream = Files.walk(root)

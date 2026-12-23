@@ -158,12 +158,9 @@ object EmbeddedEngine:
 
   def embeddedAssetAvailable(platform: String): Boolean =
     val loader = getClass.getClassLoader
-    Result
-      .catching[Throwable](
-        if loader == null then null else loader.getResource(s"native/$platform/${engineBinaryName(platform)}")
-      )
-      .toMaybe
-      .exists(url => url != null)
+    val available =
+      if loader == null then false else loader.getResource(s"native/$platform/${engineBinaryName(platform)}") != null
+    Result.catching[Throwable](available).toMaybe.contains(true)
 
   def lastGoodCacheVerified(platform: String, expected: String)(using kyo.Frame): Boolean < Sync =
     for
@@ -444,12 +441,15 @@ object EmbeddedEngine:
       for
         dir <- directory
         marker = dir / ".test-corpus-hash"
+        markerPresent <- marker.exists
         markerMatches <-
-          Abort.run[FileSystemException](marker.read).map {
-            case Result.Success(text) => text.trim == hash
-            case Result.Failure(_)    => false
-            case Result.Panic(t)      => throw t
-          }
+          if markerPresent then
+            Abort.run[FileSystemException](marker.read).map {
+              case Result.Success(text) => text.trim == hash
+              case Result.Failure(_)    => false
+              case Result.Panic(t)      => throw t
+            }
+          else Sync.defer(false)
         allPresent <- allExist(entries.map { case (relativePath, _) => (dir / relativePath).exists })
         result <-
           if markerMatches && allPresent then Sync.defer(dir)
@@ -698,12 +698,15 @@ object EmbeddedEngine:
         marker     = directory / corpusHashMarker
         configPath = directory / RuleCorpus.configResource
         configPresent <- configPath.exists
+        markerPresent <- marker.exists
         markerMatches <-
-          Abort.run[FileSystemException](marker.read).map {
-            case Result.Success(text) => text.trim == hash
-            case Result.Failure(_)    => false
-            case Result.Panic(t)      => throw t
-          }
+          if markerPresent then
+            Abort.run[FileSystemException](marker.read).map {
+              case Result.Success(text) => text.trim == hash
+              case Result.Failure(_)    => false
+              case Result.Panic(t)      => throw t
+            }
+          else Sync.defer(false)
         allPresent <- allExist(entries.map { case (relativePath, _) => (directory / relativePath).exists })
         result <-
           if configPresent && markerMatches && allPresent then Sync.defer(RulesExtraction(directory, configPath, hash))
