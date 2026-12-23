@@ -69,6 +69,74 @@ final case class AnnotatedFieldContract(
     s"$simpleOwnerName.$fieldName"
 end AnnotatedFieldContract
 
+object AnnotatedFieldContract:
+  def resolve(expression: Expression): Maybe[AnnotatedFieldContract] =
+    val resolvedFieldOpt =
+      unwrapExpression(expression) match
+        case fieldAccessExpr: FieldAccessExpr =>
+          Result.catching[Throwable](fieldAccessExpr.resolve()).toMaybe
+        case nameExpr: NameExpr =>
+          Result.catching[Throwable](nameExpr.resolve()).toMaybe
+        case _ =>
+          Absent
+    resolvedFieldOpt
+      .collect { case resolvedField: ResolvedFieldDeclaration => resolvedField }
+      .flatMap(fromResolvedField)
+
+  def fromResolvedField(resolvedField: ResolvedFieldDeclaration): Maybe[AnnotatedFieldContract] =
+    val ownerQualifiedNameOpt = Result.catching[Throwable](resolvedField.declaringType().getQualifiedName).toMaybe
+    val packageName = Result.catching[Throwable](resolvedField.declaringType().getPackageName).toMaybe.getOrElse("")
+    val fieldDeclarationOpt =
+      resolvedField.toAst(classOf[FieldDeclaration]).toMaybe.orElse {
+        Result.catching[Throwable](resolvedField.asInstanceOf[JavaParserFieldDeclaration].getWrappedNode).toMaybe
+      }
+
+    for
+      ownerQualifiedName <- ownerQualifiedNameOpt
+      fieldDeclaration   <- fieldDeclarationOpt
+      topLevelOwnerQualifiedName = nestedOwnerQualifiedName(packageName, ownerQualifiedName).getOrElse(
+        ownerQualifiedName
+      )
+      contract = AnnotatedFieldContract(
+        topLevelOwnerQualifiedName = topLevelOwnerQualifiedName,
+        ownerQualifiedName = ownerQualifiedName,
+        fieldName = resolvedField.getName,
+        annotationNames = fieldDeclaration.getAnnotations.asScala.map(_.getNameAsString).toSet,
+        sizeMin = sizeMin(fieldDeclaration.getAnnotations.asScala.toSeq),
+        topLevelAnnotationNames = topLevelAnnotationNames(fieldDeclaration),
+        ownerDisplayName = Maybe
+          .when(packageName.nonEmpty)(ownerQualifiedName.stripPrefix(s"$packageName."))
+          .getOrElse(ownerQualifiedName)
+      )
+    yield contract
+  end fromResolvedField
+
+  private def topLevelAnnotationNames(fieldDeclaration: FieldDeclaration): Set[String] =
+    outermostEnclosingClass(fieldDeclaration)
+      .map(_.getAnnotations.asScala.map(_.getNameAsString).toSet)
+      .getOrElse(Set.empty)
+
+  private def sizeMin(annotations: Seq[AnnotationExpr]): Maybe[Int] =
+    Maybe
+      .fromOption(annotations.collectFirst {
+        case annotationExpr: NormalAnnotationExpr if annotationExpr.getNameAsString == "Size" =>
+          Maybe
+            .fromOption(annotationExpr.getPairs.asScala.collectFirst {
+              case pair if pair.getNameAsString == "min" =>
+                parseIntLiteral(pair.getValue)
+            })
+            .flatten
+      })
+      .flatten
+
+  private def parseIntLiteral(expression: Expression): Maybe[Int] =
+    unwrapExpression(expression) match
+      case integerLiteralExpr: IntegerLiteralExpr =>
+        Result.catching[Throwable](integerLiteralExpr.asNumber().intValue()).toMaybe
+      case _ =>
+        Absent
+end AnnotatedFieldContract
+
 final case class AnnotationOwnedValidationMatch(
     lineNode: Node,
     ownerLabel: String,
@@ -148,80 +216,6 @@ object AnnotationContractRules:
   private def isInsideConstructor(assignExpr: AssignExpr): Boolean =
     assignExpr.findAncestor(classOf[ConstructorDeclaration]).isPresent
 
-  def topLevelAnnotationNames(fieldDeclaration: FieldDeclaration): Set[String] =
-    outermostEnclosingClass(fieldDeclaration)
-      .map(_.getAnnotations.asScala.map(_.getNameAsString).toSet)
-      .getOrElse(Set.empty)
-
-  def resolvedAnnotatedFieldContract(expression: Expression): Maybe[AnnotatedFieldContract] =
-    unwrapExpression(expression) match
-      case fieldAccessExpr: FieldAccessExpr =>
-        Result
-          .catching[Throwable](fieldAccessExpr.resolve())
-          .toMaybe
-          .collect { case resolvedField: ResolvedFieldDeclaration =>
-            resolvedField
-          }
-          .flatMap(annotatedFieldContract)
-      case nameExpr: NameExpr =>
-        Result
-          .catching[Throwable](nameExpr.resolve())
-          .toMaybe
-          .collect { case resolvedField: ResolvedFieldDeclaration =>
-            resolvedField
-          }
-          .flatMap(annotatedFieldContract)
-      case _ =>
-        Absent
-
-  def annotatedFieldContract(resolvedField: ResolvedFieldDeclaration): Maybe[AnnotatedFieldContract] =
-    val ownerQualifiedNameOpt = Result.catching[Throwable](resolvedField.declaringType().getQualifiedName).toMaybe
-    val packageName = Result.catching[Throwable](resolvedField.declaringType().getPackageName).toMaybe.getOrElse("")
-    val fieldDeclarationOpt =
-      resolvedField.toAst(classOf[FieldDeclaration]).toMaybe.orElse {
-        Result.catching[Throwable](resolvedField.asInstanceOf[JavaParserFieldDeclaration].getWrappedNode).toMaybe
-      }
-
-    for
-      ownerQualifiedName <- ownerQualifiedNameOpt
-      fieldDeclaration   <- fieldDeclarationOpt
-      topLevelOwnerQualifiedName = nestedOwnerQualifiedName(packageName, ownerQualifiedName).getOrElse(
-        ownerQualifiedName
-      )
-      contract = AnnotatedFieldContract(
-        topLevelOwnerQualifiedName = topLevelOwnerQualifiedName,
-        ownerQualifiedName = ownerQualifiedName,
-        fieldName = resolvedField.getName,
-        annotationNames = fieldDeclaration.getAnnotations.asScala.map(_.getNameAsString).toSet,
-        sizeMin = sizeMin(fieldDeclaration.getAnnotations.asScala.toSeq),
-        topLevelAnnotationNames = topLevelAnnotationNames(fieldDeclaration),
-        ownerDisplayName = Maybe
-          .when(packageName.nonEmpty)(ownerQualifiedName.stripPrefix(s"$packageName."))
-          .getOrElse(ownerQualifiedName)
-      )
-    yield contract
-  end annotatedFieldContract
-
-  def sizeMin(annotations: Seq[AnnotationExpr]): Maybe[Int] =
-    Maybe
-      .fromOption(annotations.collectFirst {
-        case annotationExpr: NormalAnnotationExpr if annotationExpr.getNameAsString == "Size" =>
-          Maybe
-            .fromOption(annotationExpr.getPairs.asScala.collectFirst {
-              case pair if pair.getNameAsString == "min" =>
-                parseIntLiteral(pair.getValue)
-            })
-            .flatten
-      })
-      .flatten
-
-  def parseIntLiteral(expression: Expression): Maybe[Int] =
-    unwrapExpression(expression) match
-      case integerLiteralExpr: IntegerLiteralExpr =>
-        Result.catching[Throwable](integerLiteralExpr.asNumber().intValue()).toMaybe
-      case _ =>
-        Absent
-
   private def collectDirectValidationMatches(
       expression: Expression,
       memo: JavaLintSemanticMemo
@@ -272,7 +266,8 @@ object AnnotationContractRules:
   ): Maybe[AnnotationOwnedValidationMatch] =
     blankCheckExpression(methodCallExpr)
       .flatMap(expression =>
-        resolvedAnnotatedFieldContract(expression)
+        AnnotatedFieldContract
+          .resolve(expression)
           .filter(_.isRequestOwned)
           .filter(_.supports(AnnotationOwnedValidationKind.BlankCheck))
           .map(contract =>
@@ -282,7 +277,8 @@ object AnnotationContractRules:
       .orElse(
         emptyCheckExpression(methodCallExpr)
           .flatMap(expression =>
-            resolvedAnnotatedFieldContract(expression)
+            AnnotatedFieldContract
+              .resolve(expression)
               .filter(_.isRequestOwned)
               .filter(_.supports(AnnotationOwnedValidationKind.EmptyCheck))
               .map(contract =>
@@ -339,7 +335,7 @@ object AnnotationContractRules:
         methodCallExpr.getNameAsString == "ofNullable" &&
           methodCallExpr.getArguments.size() == 1
       )(methodCallExpr.getArgument(0))
-      .flatMap(resolvedAnnotatedFieldContract)
+      .flatMap(AnnotatedFieldContract.resolve)
       .filter(_.isRequestOwned)
 
   private def mappedOptionalField(methodCallExpr: MethodCallExpr): Maybe[AnnotatedFieldContract] =
@@ -349,7 +345,7 @@ object AnnotationContractRules:
           methodCallExpr.getArguments.size() == 1
       )(methodCallExpr.getArgument(0))
       .flatMap(mapLambdaFieldExpression)
-      .flatMap(resolvedAnnotatedFieldContract)
+      .flatMap(AnnotatedFieldContract.resolve)
       .filter(_.isRequestOwned)
 
   private def optionalFilterKinds(methodCallExpr: MethodCallExpr): Set[AnnotationOwnedValidationKind] =
@@ -467,7 +463,7 @@ object AnnotationContractRules:
     Maybe
       .when(assignExpr.getOperator == AssignExpr.Operator.ASSIGN && !isInsideConstructor(assignExpr)) {
         for
-          fieldContract <- resolvedAnnotatedFieldContract(assignExpr.getTarget)
+          fieldContract <- AnnotatedFieldContract.resolve(assignExpr.getTarget)
           if fieldContract.isLiteralAssignmentOwned
           kind <- violatingAssignmentKind(fieldContract, assignExpr.getValue)
         yield AnnotationContractViolatingAssignmentMatch(assignExpr, fieldContract, kind)

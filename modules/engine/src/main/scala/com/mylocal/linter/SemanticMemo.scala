@@ -1,12 +1,6 @@
 package com.mylocal.linter
 
-import com.github.javaparser.ast.body.{
-  ClassOrInterfaceDeclaration,
-  FieldDeclaration,
-  MethodDeclaration,
-  TypeDeclaration,
-  VariableDeclarator
-}
+import com.github.javaparser.ast.body.{FieldDeclaration, MethodDeclaration, TypeDeclaration, VariableDeclarator}
 import com.github.javaparser.ast.expr.{
   AssignExpr,
   CastExpr,
@@ -47,12 +41,10 @@ def nestedOwnerQualifiedName(packageName: String, qualifiedName: String): Maybe[
     case _ =>
       Absent
 
-final class JavaLintSemanticMemo(fileIndex: JavaLintFileIndex, provenanceEngine: NonNullProvenanceEngine):
+final class JavaLintSemanticMemo(provenanceEngine: NonNullProvenanceEngine):
   private val resolvedMethodOwnerCache = mutable.Map.empty[MethodCallExpr, Maybe[String]]
   private val typeDescriptionCache     = mutable.Map.empty[Expression, Maybe[String]]
   private val crossDtoNestedOwnerCache = mutable.Map.empty[FieldDeclaration, Maybe[String]]
-  private val privateHelperAnalysisCache =
-    mutable.Map.empty[ClassOrInterfaceDeclaration, PrivateHelperTopology.Analysis]
 
   // trusted @NotNull provenance query shared by every provenance-consuming rule
   def provenanceOf(expression: Expression): NullProvenance = provenanceEngine.provenanceOf(expression)
@@ -93,40 +85,6 @@ final class JavaLintSemanticMemo(fileIndex: JavaLintFileIndex, provenanceEngine:
             .flatten
         }
     )
-
-  def privateHelperAnalysis(typeDecl: ClassOrInterfaceDeclaration): PrivateHelperTopology.Analysis =
-    privateHelperAnalysisCache.getOrElseUpdate(typeDecl, PrivateHelperTopology.analyze(typeDecl))
-
-  def looksLikeStreamCall(call: MethodCallExpr): Boolean =
-    resolvedMethodOwner(call).exists(looksLikeStreamType) ||
-      maybeFromOptional(call.getScope).exists(scope => typeDescription(scope).exists(looksLikeStreamType)) ||
-      call.toString.contains(".stream()") ||
-      streamRootText(call).exists(rootText =>
-        rootText.contains(".stream(") ||
-          rootText.matches(""".*\bStream\.(of|concat|iterate|generate|empty)\s*\(.*""")
-      )
-
-  lazy val streamMethodCallAnalyses: Seq[StreamMethodCallAnalysis] =
-    fileIndex.methodCalls.collect {
-      case call if streamRelevantMethodNames.contains(call.getNameAsString) =>
-        val isStream        = looksLikeStreamCall(call)
-        val scopeMethodCall = maybeFromOptional(call.getScope).collect { case innerCall: MethodCallExpr => innerCall }
-        StreamMethodCallAnalysis(
-          call = call,
-          isStreamCall = isStream,
-          isAdjacentMap =
-            call.getNameAsString == "map" && scopeMethodCall.exists(_.getNameAsString == "map") && isStream,
-          isAdjacentFilter =
-            call.getNameAsString == "filter" && scopeMethodCall.exists(_.getNameAsString == "filter") && isStream,
-          isOutermostMapOrFilter = isMapOrFilterCall(call) && parentMapOrFilterCall(call).isEmpty,
-          contiguousMapFilterStageCount =
-            Maybe.when(isMapOrFilterCall(call))(contiguousMapFilterStageCount(call)).getOrElse(0),
-          isCollectorsToListCollect = call.getNameAsString == "collect" &&
-            call.getArguments.size() == 1 &&
-            isCollectorsToListCall(call.getArgument(0)) &&
-            isStream
-        )
-    }
 end JavaLintSemanticMemo
 
 // tiny must-analysis lattice for trusted @NotNull provenance: NotProven is the conservative fallback for enforcement
@@ -192,8 +150,8 @@ final class NonNullProvenanceEngine(
     trustedFieldProvenance(expression).getOrElse(localOrParameterProvenance(expression))
 
   private def trustedFieldProvenance(expression: Expression): Maybe[NullProvenance] =
-    AnnotationContractRules
-      .resolvedAnnotatedFieldContract(expression)
+    AnnotatedFieldContract
+      .resolve(expression)
       .filter(contract => contract.hasNotNull && contract.isTrustedContractSource)
       .map(contract => NullProvenance.ProvenNonNull(Vector(s"${contract.originLabel} (@NotNull)")))
 

@@ -54,53 +54,96 @@ def isCollectorsToListCall(expression: Expression): Boolean =
 
 val streamRelevantMethodNames = Set("map", "filter", "collect")
 
+private def looksLikeStreamCall(memo: JavaLintSemanticMemo, call: MethodCallExpr): Boolean =
+  memo.resolvedMethodOwner(call).exists(looksLikeStreamType) ||
+    maybeFromOptional(call.getScope).exists(scope => memo.typeDescription(scope).exists(looksLikeStreamType)) ||
+    call.toString.contains(".stream()") ||
+    streamRootText(call).exists(rootText =>
+      rootText.contains(".stream(") ||
+        rootText.matches(""".*\bStream\.(of|concat|iterate|generate|empty)\s*\(.*""")
+    )
+
+// stream-stage derivation owned here; resolution probes stay memoized per file in JavaLintSemanticMemo
+def streamMethodCallAnalyses(
+    memo: JavaLintSemanticMemo,
+    fileIndex: JavaLintFileIndex
+): Seq[StreamMethodCallAnalysis] =
+  fileIndex.methodCalls.collect {
+    case call if streamRelevantMethodNames.contains(call.getNameAsString) =>
+      val isStream        = looksLikeStreamCall(memo, call)
+      val scopeMethodCall = maybeFromOptional(call.getScope).collect { case innerCall: MethodCallExpr => innerCall }
+      StreamMethodCallAnalysis(
+        call = call,
+        isStreamCall = isStream,
+        isAdjacentMap = call.getNameAsString == "map" && scopeMethodCall.exists(_.getNameAsString == "map") && isStream,
+        isAdjacentFilter =
+          call.getNameAsString == "filter" && scopeMethodCall.exists(_.getNameAsString == "filter") && isStream,
+        isOutermostMapOrFilter = isMapOrFilterCall(call) && parentMapOrFilterCall(call).isEmpty,
+        contiguousMapFilterStageCount =
+          Maybe.when(isMapOrFilterCall(call))(contiguousMapFilterStageCount(call)).getOrElse(0),
+        isCollectorsToListCollect = call.getNameAsString == "collect" &&
+          call.getArguments.size() == 1 &&
+          isCollectorsToListCall(call.getArgument(0)) &&
+          isStream
+      )
+  }
+
 object StreamCompositionRules:
-  val scanAdjacentStreamMap: RuleScan = (context, _, semanticMemoOpt) =>
-    semanticMemoOpt.toChunk.flatMap(_.streamMethodCallAnalyses.collect {
-      case analysis if analysis.isAdjacentMap =>
-        LintFinding(
-          file = context.displayPath,
-          line = lineOf(analysis.call),
-          rule = "no-adjacent-stream-map",
-          message = "Collapse adjacent Stream.map stages into one transform when the combined lambda stays readable"
-        )
-    })
+  val scanAdjacentStreamMap: RuleScan = (context, fileIndex, semanticMemoOpt) =>
+    semanticMemoOpt.toChunk.flatMap(memo =>
+      streamMethodCallAnalyses(memo, fileIndex).collect {
+        case analysis if analysis.isAdjacentMap =>
+          LintFinding(
+            file = context.displayPath,
+            line = lineOf(analysis.call),
+            rule = "no-adjacent-stream-map",
+            message = "Collapse adjacent Stream.map stages into one transform when the combined lambda stays readable"
+          )
+      }
+    )
 
-  val scanAdjacentStreamFilter: RuleScan = (context, _, semanticMemoOpt) =>
-    semanticMemoOpt.toChunk.flatMap(_.streamMethodCallAnalyses.collect {
-      case analysis if analysis.isAdjacentFilter =>
-        LintFinding(
-          file = context.displayPath,
-          line = lineOf(analysis.call),
-          rule = "no-adjacent-stream-filter",
-          message = "Collapse adjacent Stream.filter stages into one predicate when the merged condition stays readable"
-        )
-    })
+  val scanAdjacentStreamFilter: RuleScan = (context, fileIndex, semanticMemoOpt) =>
+    semanticMemoOpt.toChunk.flatMap(memo =>
+      streamMethodCallAnalyses(memo, fileIndex).collect {
+        case analysis if analysis.isAdjacentFilter =>
+          LintFinding(
+            file = context.displayPath,
+            line = lineOf(analysis.call),
+            rule = "no-adjacent-stream-filter",
+            message =
+              "Collapse adjacent Stream.filter stages into one predicate when the merged condition stays readable"
+          )
+      }
+    )
 
-  val scanMultiStageStreamMapFilter: RuleScan = (context, _, semanticMemoOpt) =>
-    semanticMemoOpt.toChunk.flatMap(_.streamMethodCallAnalyses.collect {
-      case analysis
-          if isMapOrFilterCall(analysis.call) &&
-            analysis.isOutermostMapOrFilter &&
-            analysis.contiguousMapFilterStageCount >= 3 &&
-            analysis.isStreamCall =>
-        LintFinding(
-          file = context.displayPath,
-          line = lineOf(analysis.call),
-          rule = "no-multi-stage-stream-map-filter",
-          message =
-            "Collapse 3+ consecutive Stream map/filter stages into a simpler pipeline, even if that means a fatter lambda when readability stays reasonable"
-        )
-    })
+  val scanMultiStageStreamMapFilter: RuleScan = (context, fileIndex, semanticMemoOpt) =>
+    semanticMemoOpt.toChunk.flatMap(memo =>
+      streamMethodCallAnalyses(memo, fileIndex).collect {
+        case analysis
+            if isMapOrFilterCall(analysis.call) &&
+              analysis.isOutermostMapOrFilter &&
+              analysis.contiguousMapFilterStageCount >= 3 &&
+              analysis.isStreamCall =>
+          LintFinding(
+            file = context.displayPath,
+            line = lineOf(analysis.call),
+            rule = "no-multi-stage-stream-map-filter",
+            message =
+              "Collapse 3+ consecutive Stream map/filter stages into a simpler pipeline, even if that means a fatter lambda when readability stays reasonable"
+          )
+      }
+    )
 
-  val scanCollectorsToList: RuleScan = (context, _, semanticMemoOpt) =>
-    semanticMemoOpt.toChunk.flatMap(_.streamMethodCallAnalyses.collect {
-      case analysis if analysis.isCollectorsToListCollect =>
-        LintFinding(
-          file = context.displayPath,
-          line = lineOf(analysis.call),
-          rule = "NO_COLLECTORS_TO_LIST",
-          message = "Prefer Stream.toList() over collect(Collectors.toList())"
-        )
-    })
+  val scanCollectorsToList: RuleScan = (context, fileIndex, semanticMemoOpt) =>
+    semanticMemoOpt.toChunk.flatMap(memo =>
+      streamMethodCallAnalyses(memo, fileIndex).collect {
+        case analysis if analysis.isCollectorsToListCollect =>
+          LintFinding(
+            file = context.displayPath,
+            line = lineOf(analysis.call),
+            rule = "NO_COLLECTORS_TO_LIST",
+            message = "Prefer Stream.toList() over collect(Collectors.toList())"
+          )
+      }
+    )
 end StreamCompositionRules

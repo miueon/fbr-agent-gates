@@ -225,37 +225,33 @@ object ServiceTopologyRules:
   val managedOwnerNoStaticMethodApplicable: JavaLintContext => Boolean = context =>
     isPlacementGatePath(context.displayPath)
 
-  val scanPrivateHelperLocality: RuleScan = (context, fileIndex, semanticMemoOpt) =>
-    semanticMemoOpt.toChunk.flatMap { memo =>
-      fileIndex.compilationUnit.findAll(classOf[ClassOrInterfaceDeclaration]).asScala.toSeq.flatMap { typeDecl =>
-        memo.privateHelperAnalysis(typeDecl).misplaced.map { misplaced =>
-          LintFinding(
-            file = context.displayPath,
-            line = lineOf(misplaced.helper),
-            rule = "private-helper-locality",
-            severity = Severity.Warning,
-            message =
-              s"private helper '${misplaced.helper.getNameAsString}' is called only by the '${misplaced.ownerGroup}' entrypoint group but unrelated method(s) ${misplaced.separators.map(separator => s"'${separator.getNameAsString}'").distinct.mkString(", ")} separate them; place exclusive helpers (and helpers they own, transitively) directly after the owning entrypoint cluster, and shared helpers in a shared private section below the exclusive clusters"
-          )
-        }
+  val scanPrivateHelperLocality: RuleScan = (context, fileIndex, _) =>
+    fileIndex.compilationUnit.findAll(classOf[ClassOrInterfaceDeclaration]).asScala.toSeq.flatMap { typeDecl =>
+      PrivateHelperTopology.analyze(typeDecl).misplaced.map { misplaced =>
+        LintFinding(
+          file = context.displayPath,
+          line = lineOf(misplaced.helper),
+          rule = "private-helper-locality",
+          severity = Severity.Warning,
+          message =
+            s"private helper '${misplaced.helper.getNameAsString}' is called only by the '${misplaced.ownerGroup}' entrypoint group but unrelated method(s) ${misplaced.separators.map(separator => s"'${separator.getNameAsString}'").distinct.mkString(", ")} separate them; place exclusive helpers (and helpers they own, transitively) directly after the owning entrypoint cluster, and shared helpers in a shared private section below the exclusive clusters"
+        )
       }
     }
 
   val privateHelperLocalityApplicable: JavaLintContext => Boolean = context => isPlacementGatePath(context.displayPath)
 
-  val scanOrphanPrivateHelper: RuleScan = (context, fileIndex, semanticMemoOpt) =>
-    semanticMemoOpt.toChunk.flatMap { memo =>
-      fileIndex.compilationUnit.findAll(classOf[ClassOrInterfaceDeclaration]).asScala.toSeq.flatMap { typeDecl =>
-        memo.privateHelperAnalysis(typeDecl).orphans.map { orphan =>
-          LintFinding(
-            file = context.displayPath,
-            line = lineOf(orphan),
-            rule = "orphan-private-helper",
-            severity = Severity.Warning,
-            message =
-              s"private method '${orphan.getNameAsString}' in '${typeDecl.getNameAsString}' has no resolved callers in this class; orphan private helpers are dead-code candidates - delete it, or wire it into an entrypoint if it still carries live behavior"
-          )
-        }
+  val scanOrphanPrivateHelper: RuleScan = (context, fileIndex, _) =>
+    fileIndex.compilationUnit.findAll(classOf[ClassOrInterfaceDeclaration]).asScala.toSeq.flatMap { typeDecl =>
+      PrivateHelperTopology.analyze(typeDecl).orphans.map { orphan =>
+        LintFinding(
+          file = context.displayPath,
+          line = lineOf(orphan),
+          rule = "orphan-private-helper",
+          severity = Severity.Warning,
+          message =
+            s"private method '${orphan.getNameAsString}' in '${typeDecl.getNameAsString}' has no resolved callers in this class; orphan private helpers are dead-code candidates - delete it, or wire it into an entrypoint if it still carries live behavior"
+        )
       }
     }
 

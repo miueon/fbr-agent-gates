@@ -276,7 +276,7 @@ object JavaLint:
       parseCompilationUnit(env.parser, fileScan.context) match
         case Result.Success(compilationUnit) =>
           val fileIndex    = buildFileIndex(compilationUnit, fileScan.needs)
-          val semanticMemo = new JavaLintSemanticMemo(fileIndex, provenanceEngine)
+          val semanticMemo = new JavaLintSemanticMemo(provenanceEngine)
           FileScanResult(scanRules(fileScan.context, fileScan.rules, fileIndex, Present(semanticMemo)), Nil)
         case Result.Failure(error) =>
           FileScanResult(Nil, Seq(error))
