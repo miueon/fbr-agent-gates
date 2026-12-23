@@ -61,8 +61,8 @@ object ScanCliOptions:
   private val missingFilesMessage =
     "At least one Java file path is required. Use --help for usage."
 
-  val helpRequestedMessage =
-    "Usage: <tool> [--module <gradle-module>] [--rules <comma-separated-rule-ids>] <File.java> [<File2.java> ...]"
+  // Internal sentinel: engines compare against it to classify --help; each engine renders its own usage text.
+  val helpRequestedMessage = "fbr-gates: help requested"
 end ScanCliOptions
 
 case class ModuleScanRequest(

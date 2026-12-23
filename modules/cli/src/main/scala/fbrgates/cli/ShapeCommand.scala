@@ -13,8 +13,18 @@ object ShapeCommand:
 
   def usageLines: List[String] =
     List(
-      "Usage: fbr-gates shape [--format human|json] [--rules <id,...>] <files>..."
-    )
+      "Usage: fbr-gates shape [--format human|json] [--rules <id,...>] <files>...",
+      "Runs the embedded ast-grep shape rules over the given files (at least one file is",
+      "required) and reports findings as <file>:<line>: <rule> (<severity>, ast-grep)",
+      "<message>, or one JSON object per finding with --format json. --rules restricts",
+      "the output to the comma-separated ids (see rules list --engine ast-grep) and may",
+      "be repeated.",
+      "",
+      "Examples:",
+      "  ./lint.sh shape <files>...",
+      "  ./lint.sh shape --format json --rules no-while-loop <files>...",
+      ""
+    ) ++ CliArgs.exitCodeLines
 
   def parseArgs(args: List[String]): Result[CliOutcome, ShapeArgs] =
     if CliParsing.containsHelpToken(args) then Result.fail(CliArgs.helpOutcome(usageLines))

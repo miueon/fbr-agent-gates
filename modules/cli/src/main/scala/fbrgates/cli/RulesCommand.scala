@@ -13,8 +13,21 @@ object RulesCommand:
   def usageLines: List[String] =
     List(
       "Usage: fbr-gates rules list [--engine ast-grep|java-lint|error-prone]",
-      "       fbr-gates rules test"
-    )
+      "       fbr-gates rules test",
+      "",
+      "list prints every packaged ledger row as <id> <engine> <severity> <status> plus a",
+      "counts line; --engine restricts the listing to one engine. Use it to discover the",
+      "rule ids accepted by --rules.",
+      "",
+      "test runs the packaged ast-grep corpus regression cases and ledger consistency",
+      "checks for the ast-grep rules. It takes no options.",
+      "",
+      "Examples:",
+      "  ./lint.sh rules list",
+      "  ./lint.sh rules list --engine error-prone",
+      "  ./lint.sh rules test",
+      ""
+    ) ++ CliArgs.exitCodeLines
 
   def run(args: List[String])(using Frame): CliOutcome < Async = args match
     case Nil                       => Sync.defer(CliOutcome(ExitCodes.Clean, usageLines, Nil))

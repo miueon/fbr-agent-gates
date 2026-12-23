@@ -114,16 +114,34 @@ object JavaLint:
         throw t
 
   private def usageLines(message: String): List[String] =
-    List(
-      message,
-      "",
+    val head =
+      if message == ScanCliOptions.helpRequestedMessage then Nil else List(message, "")
+    head ++ List(
       "JavaLint -- module-aware local semantic Java lint",
       "",
       "Usage:",
-      "  ./tools/java-lint.sc [--module <gradle-module>] [--rules <rule1,rule2>] <File.java> [<File2.java> ...]",
+      "  fbr-gates java-lint [--format human|json] [--module <gradle-module>] [--rules <id,...>] <File.java> [<File2.java> ...]",
+      "",
+      "Each file's Gradle module is inferred from its path and semantic checks run per",
+      "inferred module, so mixed-module batches are supported; files outside a recognized",
+      "module are scanned ad-hoc. --module selects one module for the whole batch instead",
+      "of inferring. --rules restricts the scan to the comma-separated rule ids below;",
+      "rule aliases are accepted as well.",
+      "",
+      "Examples:",
+      "  ./lint.sh java-lint <File.java>...",
+      "  ./lint.sh java-lint --module :backend:service <File.java>...",
+      "  ./lint.sh java-lint --rules NO_SYSTEM_OUT <File.java>...",
+      "",
+      "Exit codes:",
+      "  0  clean: no error-severity findings (warnings may still be reported), or help",
+      "  1  error-severity findings or scan errors reported",
+      "  2  usage or configuration error (for example, no files given)",
+      "  3  engine unavailable (incomplete semantic execution)",
       "",
       "Available rules:"
     ) ++ rules.map(rule => s"  - ${rule.id.padTo(42, ' ')}${rule.description}").toList
+  end usageLines
 
   private def scan(options: ScanCliOptions): Result[List[String], ScanReport] < Async =
     for

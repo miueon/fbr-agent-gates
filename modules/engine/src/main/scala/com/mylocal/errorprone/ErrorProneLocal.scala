@@ -34,22 +34,11 @@ object ErrorProneLauncher:
     println("""
       |Error Prone local semantic scan
       |
-      |Primary entrypoint:
-      |  ./tools/error-prone-scan.sc [--module <gradle-module>] [--rules <rule1,rule2>] <File.java> [<File2.java> ...]
+      |Usage:
+      |  fbr-gates error-prone [--format human|json] [--module <gradle-module>] [--rules <id,...>] <File.java> [<File2.java> ...]
       |
-      |Implemented semantic FP rules:
-      |  - no-parameter-mutation
-      |  - no-boolean-flag-state
-      |  - no-mutable-accumulator
-      |  - no-production-recursion
-      |  - no-notnull-field-unassigned-before-validation
-      |  - no-mutation-only-local
-      |
-      |Implemented architecture rules:
-      |  - no-misplaced-owned-exception
-      |  - no-owned-exception-without-errorcode
-      |
-      |This runner infers repo module metadata from Gradle files and supports one module per scan in v1.
+      |Run `fbr-gates error-prone --help` for the full guide and check catalog. One
+      |Gradle module per invocation until mixed-module dispatch lands (issue 031).
       |""".stripMargin)
 end ErrorProneLauncher
 
@@ -283,16 +272,38 @@ object ErrorProneScan:
           )
 
   private def usageLines(message: String): List[String] =
-    List(
-      message,
-      "",
+    val head =
+      if message == ScanCliOptions.helpRequestedMessage then Nil else List(message, "")
+    head ++ List(
       "ErrorProneScan -- module-aware local Error Prone runner",
       "",
       "Usage:",
-      "  ./tools/error-prone-scan.sc [--module <gradle-module>] [--rules <rule1,rule2>] <File.java> [<File2.java> ...]",
+      "  fbr-gates error-prone [--format human|json] [--module <gradle-module>] [--rules <id,...>] <File.java> [<File2.java> ...]",
+      "",
+      "The owning Gradle module is inferred from the files when --module is absent.",
+      "",
+      "Current limitation (issue 031): mixed-module batches are not supported yet;",
+      "one invocation handles one module. Group files by module and run one invocation",
+      "per module, or pass --module explicitly:",
+      "  ./lint.sh error-prone --module :backend:service <files-of-that-module>...",
+      "  ./lint.sh error-prone --module :backend:api <files-of-that-module>...",
+      "",
+      "Current limitation (issue 032): test source sets are not fully supported yet;",
+      "the compile classpath covers main outputs, so test files may fail with",
+      "unresolved-symbol compiler errors. Prefer production sources today.",
+      "",
+      "These checks report at warning severity, so warnings alone exit 0; exit 1 means",
+      "scan or compiler errors (for example, a mixed-module batch).",
+      "",
+      "Exit codes:",
+      "  0  scan completed without errors (warning findings may be reported), or help",
+      "  1  scan or compiler errors reported",
+      "  2  usage or configuration error (for example, no files given)",
+      "  3  engine unavailable (incomplete semantic execution)",
       "",
       "Available rules:"
     ) ++ ruleCatalog.map(rule => s"  - ${rule.displayId.padTo(32, ' ')}${rule.description}").toList
+  end usageLines
 
   private def shouldRender(diagnostic: Diagnostic[? <: JavaFileObject], targetFiles: Set[Path]): Boolean =
     val isTargetFile =

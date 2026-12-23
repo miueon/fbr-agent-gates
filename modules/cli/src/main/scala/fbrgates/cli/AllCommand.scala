@@ -26,8 +26,27 @@ object AllCommand:
 
   def usageLines: List[String] =
     List(
-      "Usage: fbr-gates all [--format human|json] [--rules <id,...>] [--module <gradle-module>] <files>..."
-    )
+      "Usage: fbr-gates all [--format human|json] [--rules <id,...>] [--module <gradle-module>] <files>...",
+      "Runs ast-grep, java-lint and error-prone over the same files (at least one file is",
+      "required), merges and de-duplicates their findings, prints them one per line (plus",
+      "a count line in human format), and exits with the strongest engine exit code",
+      "(3 engine unavailable, then 2 usage, then 1 findings, then 0 clean). --module is",
+      "forwarded to java-lint and error-prone only; shape has no module concept.",
+      "",
+      "Current limitation (issue 031): the error-prone part handles one Gradle module",
+      "per invocation, so a mixed-module batch fails that part with a scan error while",
+      "the other engines still report. Run one invocation per module:",
+      "  ./lint.sh all --module :backend:service <files-of-that-module>...",
+      "  ./lint.sh all --module :backend:api <files-of-that-module>...",
+      "",
+      "Current limitation (issue 032): error-prone test source sets are not fully",
+      "supported yet; prefer production sources.",
+      "",
+      "Examples:",
+      "  ./lint.sh all <files>...",
+      "  ./lint.sh all --format json --rules no-while-loop,NO_SYSTEM_OUT <files>...",
+      ""
+    ) ++ CliArgs.exitCodeLines
 
   def parseArgs(args: List[String]): Result[CliOutcome, AllArgs] =
     if CliParsing.containsHelpToken(args) then Result.fail(CliArgs.helpOutcome(usageLines))

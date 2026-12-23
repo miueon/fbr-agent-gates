@@ -4,9 +4,28 @@ import kyo.*
 
 object DoctorCommand:
 
-  def run(args: List[String])(using Frame): CliOutcome < Sync =
-    if args.isEmpty then diagnose
-    else Sync.defer(CliOutcome(ExitCodes.Usage, Nil, List("fbr-gates: doctor takes no arguments")))
+  def usageLines: List[String] =
+    List(
+      "Usage: fbr-gates doctor",
+      "Takes no arguments. Reports the gate version, platform, embedded ast-grep engine",
+      "path and checksum status, extracted rule corpus location and hash, JVM version,",
+      "the error-prone child JVM flags, and the java-lint classpath cache state.",
+      "",
+      "Exit 0 means every checked component is healthy; exit 3 names the failing",
+      "component on stderr.",
+      "",
+      "Troubleshooting: to reset a damaged cache, delete the cache directory printed",
+      "here and run doctor again; extraction re-verifies checksums before use.",
+      "",
+      "Example:",
+      "  ./lint.sh doctor"
+    )
+
+  def run(args: List[String])(using Frame): CliOutcome < Sync = args match
+    case "--help" :: _ | "-h" :: _ => Sync.defer(CliArgs.helpOutcome(usageLines))
+    case Nil                       => diagnose
+    case _ =>
+      Sync.defer(CliOutcome(ExitCodes.Usage, Nil, List("fbr-gates: doctor takes no arguments")))
 
   private def gateLine: String = s"gate     fbr-gates ${GateVersion.version}"
 
