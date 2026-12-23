@@ -15,23 +15,22 @@ import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-@SuppressWarnings({"unchecked", "rawtypes"})
 class tracker {
-    static final Set STATUS_PRD = Set.of("proposed", "active", "blocked", "done", "wontfix");
-    static final Set STATUS_ISSUE = Set.of("proposed", "needs-info", "ready-for-agent", "ready-for-human", "in-progress", "done", "wontfix");
+    static final Set<String> STATUS_PRD = Set.of("proposed", "active", "blocked", "done", "wontfix");
+    static final Set<String> STATUS_ISSUE = Set.of("proposed", "needs-info", "ready-for-agent", "ready-for-human", "in-progress", "done", "wontfix");
     static final String SCHEMA = "gates.meta/v1";
 
     static Path cwd;
     static Path docsDir;
     static Path codeRoot;
-    static List errors = new ArrayList();
+    static List<String> errors = new ArrayList<>();
 
     static final class Doc {
         Path file;
         boolean archived;
         int number;
         boolean folderForm;
-        Map fm = new LinkedHashMap();
+        Map<String, String> fm = new LinkedHashMap<>();
         String text = "";
         String rel() {
             Path base = codeRoot != null ? codeRoot : docsDir.getParent();
@@ -88,14 +87,14 @@ class tracker {
         }
         throw new Fail("docs/ tree not found from " + cwd);
     }
-    static List discoverPrds() throws IOException {
-        List out = new ArrayList();
+    static List<Doc> discoverPrds() throws IOException {
+        List<Doc> out = new ArrayList<>();
         collectPrds(docsDir.resolve("prd"), false, out);
         collectPrds(docsDir.resolve("prd/archive"), true, out);
         return out;
     }
 
-    static void collectPrds(Path dir, boolean archived, List out) throws IOException {
+    static void collectPrds(Path dir, boolean archived, List<Doc> out) throws IOException {
         if (!Files.isDirectory(dir)) return;
         Pattern flat = Pattern.compile("^PRD-(\\d+)\\.md$");
         Pattern folder = Pattern.compile("^PRD-(\\d+)$");
@@ -113,14 +112,14 @@ class tracker {
             }
         }
     }
-    static List discoverIssues() throws IOException {
-        List out = new ArrayList();
+    static List<Doc> discoverIssues() throws IOException {
+        List<Doc> out = new ArrayList<>();
         collectIssues(docsDir.resolve("issues"), false, out);
         collectIssues(docsDir.resolve("issues/archive"), true, out);
         return out;
     }
 
-    static void collectIssues(Path dir, boolean archived, List out) throws IOException {
+    static void collectIssues(Path dir, boolean archived, List<Doc> out) throws IOException {
         if (!Files.isDirectory(dir)) return;
         Pattern flat = Pattern.compile("^(\\d+)-[^/]+\\.md$");
         Pattern folder = Pattern.compile("^(\\d+)-[^/]+$");
@@ -146,8 +145,8 @@ class tracker {
         d.fm = parseFrontmatter(d.text, d);
         return d;
     }
-    static Map parseFrontmatter(String text, Doc d) {
-        Map fm = new LinkedHashMap();
+    static Map<String, String> parseFrontmatter(String text, Doc d) {
+        Map<String, String> fm = new LinkedHashMap<>();
         if (!text.startsWith("---")) { err(d, "missing frontmatter"); return fm; }
         String[] lines = text.split("\\R", -1);
         int end = -1;
@@ -165,10 +164,10 @@ class tracker {
         return fm;
     }
 
-    static String get(Doc d, String k) { Object v = d.fm.get(k); return v == null ? null : v.toString(); }
+    static String get(Doc d, String k) { return d.fm.get(k); }
     static boolean hasKey(Doc d, String k) { return d.fm.containsKey(k); }
-    static List listVal(Doc d, String k) {
-        List out = new ArrayList();
+    static List<String> listVal(Doc d, String k) {
+        List<String> out = new ArrayList<>();
         String v = get(d, k);
         if (v == null || v.isBlank()) return out;
         String t = v.trim();
@@ -188,8 +187,8 @@ class tracker {
     }
     static void err(Doc d, String msg) { errors.add((d == null ? "?" : d.rel()) + ": " + msg); }
     static void err(String msg) { errors.add(msg); }
-    static List requiredPrdSections() throws IOException {
-        List out = new ArrayList();
+    static List<String> requiredPrdSections() throws IOException {
+        List<String> out = new ArrayList<>();
         Path t = docsDir.resolve("prd/TEMPLATE.md");
         if (!Files.isRegularFile(t)) return out;
         for (String line : Files.readString(t, StandardCharsets.UTF_8).split("\\R")) {
@@ -221,8 +220,8 @@ class tracker {
         return false;
     }
 
-    static List csvRow(String line) {
-        List out = new ArrayList();
+    static List<String> csvRow(String line) {
+        List<String> out = new ArrayList<>();
         StringBuilder cur = new StringBuilder();
         boolean quoted = false;
         for (int i = 0; i < line.length(); i++) {
@@ -240,36 +239,34 @@ class tracker {
     }
     static int cmdCheck() throws IOException {
         errors.clear();
-        List prds = discoverPrds();
-        List issues = discoverIssues();
-        Map prdByWave = new TreeMap();
-        Map issueByNumber = new TreeMap();
-        for (Object o : prds) {
-            Doc d = (Doc) o;
-            Doc prev = (Doc) prdByWave.get(d.number);
+        List<Doc> prds = discoverPrds();
+        List<Doc> issues = discoverIssues();
+        Map<Integer, Doc> prdByWave = new TreeMap<>();
+        Map<Integer, Doc> issueByNumber = new TreeMap<>();
+        for (Doc d : prds) {
+            Doc prev = prdByWave.get(d.number);
             if (prev != null) err(d, "duplicate PRD wave " + d.number + " (also " + prev.rel() + "); flat and folder forms must not coexist");
             else prdByWave.put(d.number, d);
         }
-        for (Object o : issues) {
-            Doc d = (Doc) o;
-            Doc prev = (Doc) issueByNumber.get(d.number);
+        for (Doc d : issues) {
+            Doc prev = issueByNumber.get(d.number);
             if (prev != null) err(d, "duplicate issue number " + d.number + " (also " + prev.rel() + ")");
             else issueByNumber.put(d.number, d);
         }
-        for (Object o : prds) checkPrd((Doc) o, prdByWave, issueByNumber);
-        for (Object o : issues) checkIssue((Doc) o, prdByWave, issueByNumber);
+        for (Doc d : prds) checkPrd(d, prdByWave, issueByNumber);
+        for (Doc d : issues) checkIssue(d, prdByWave, issueByNumber);
         checkCycles(prdByWave, "prd:", "PRD");
         checkCycles(issueByNumber, "issue:", "issue");
         checkRoadmapFresh(prds, issues);
         checkParentGit();
         if (!errors.isEmpty()) {
-            for (Object e : errors) System.out.println("tracker FAIL: " + e);
+            for (String e : errors) System.out.println("tracker FAIL: " + e);
             return 1;
         }
         System.out.println("tracker ok: " + prdByWave.size() + " prds, " + issueByNumber.size() + " issues, roadmap fresh");
         return 0;
     }
-    static void checkPrd(Doc d, Map prdByWave, Map issueByNumber) throws IOException {
+    static void checkPrd(Doc d, Map<Integer, Doc> prdByWave, Map<Integer, Doc> issueByNumber) throws IOException {
         for (String k : List.of("schema", "wave", "title", "status", "opened", "blocked_by"))
             if (!hasKey(d, k)) err(d, "missing frontmatter key " + k);
         if (!SCHEMA.equals(get(d, "schema"))) err(d, "frontmatter schema must be " + SCHEMA);
@@ -282,21 +279,19 @@ class tracker {
         if ("done".equals(status) && !hasClosed) err(d, "status done requires closed date");
         if (hasClosed && !List.of("done", "wontfix").contains(status)) err(d, "closed present while status is " + status);
         if (d.archived && !"done".equals(status)) err(d, "archived PRD must be done");
-        for (Object o : listVal(d, "blocked_by")) {
-            String ref = o.toString();
+        for (String ref : listVal(d, "blocked_by")) {
             Integer n = parseRef(ref, "prd:");
             if (n == null) { err(d, "malformed blocked_by entry " + ref); continue; }
             if (n.intValue() == d.number) err(d, "blocked_by self-edge prd:" + n);
             else if (!prdByWave.containsKey(n)) err(d, "blocked_by " + ref + " does not resolve");
         }
-        for (Object o : requiredPrdSections()) {
-            String sec = o.toString();
+        for (String sec : requiredPrdSections()) {
             if (!hasSection(d.text, sec)) err(d, "live PRD missing required section ## " + sec);
         }
         checkMilestones(d, issueByNumber);
         if ("done".equals(status)) checkDonePrd(d, issueByNumber);
     }
-    static void checkMilestones(Doc d, Map issueByNumber) {
+    static void checkMilestones(Doc d, Map<Integer, Doc> issueByNumber) {
         String sec = sectionText(d.text, "Milestones \u2192 issues");
         if (sec.isBlank()) return;
         boolean inFence = false;
@@ -304,13 +299,13 @@ class tracker {
             if (line.trim().startsWith("```")) { if (inFence) break; inFence = true; continue; }
             if (!inFence || line.isBlank()) continue;
             if (line.startsWith("milestone,")) continue;
-            List row = csvRow(line);
+            List<String> row = csvRow(line);
             if (row.size() < 2) { err(d, "malformed milestone row: " + line); continue; }
-            String num = row.get(1).toString().trim();
+            String num = row.get(1).trim();
             Integer n = parsePlainInt(num);
             if (n == null || !issueByNumber.containsKey(n)) err(d, "milestone references missing issue " + num);
             if (row.size() >= 3) {
-                for (String tok : row.get(2).toString().split("\\+")) {
+                for (String tok : row.get(2).split("\\+")) {
                     tok = tok.trim();
                     if (tok.isEmpty() || tok.equals("\u2014")) continue;
                     Integer m = parseRef(tok, "issue:");
@@ -320,13 +315,12 @@ class tracker {
         }
     }
 
-    static void checkDonePrd(Doc d, Map issueByNumber) {
+    static void checkDonePrd(Doc d, Map<Integer, Doc> issueByNumber) {
         String audit = sectionText(d.text, "Final audit");
         boolean hasTable = audit.contains("criterion,") || audit.lines().anyMatch(l -> l.trim().startsWith("|"));
         if (!hasSection(d.text, "Final audit") || !hasTable) err(d, "done PRD without Final audit table");
         if (!hasSection(d.text, "Command ablation")) err(d, "done PRD without Command ablation section");
-        for (Object o : issueByNumber.values()) {
-            Doc is = (Doc) o;
+        for (Doc is : issueByNumber.values()) {
             Integer iw = intVal(is, "wave");
             if (iw != null && iw.intValue() == d.number) {
                 String st = get(is, "status");
@@ -334,7 +328,7 @@ class tracker {
             }
         }
     }
-    static void checkIssue(Doc d, Map prdByWave, Map issueByNumber) {
+    static void checkIssue(Doc d, Map<Integer, Doc> prdByWave, Map<Integer, Doc> issueByNumber) {
         for (String k : List.of("schema", "issue", "title", "wave", "status", "assignee", "supervisor_gate", "blocked_by", "sessions"))
             if (!hasKey(d, k)) err(d, "missing frontmatter key " + k);
         if (!SCHEMA.equals(get(d, "schema"))) err(d, "frontmatter schema must be " + SCHEMA);
@@ -347,21 +341,20 @@ class tracker {
         String closed = get(d, "closed");
         if (closed != null && !closed.isBlank() && !List.of("done", "wontfix").contains(status))
             err(d, "closed present while status is " + status);
-        Doc prd = w == null ? null : (Doc) prdByWave.get(w);
+        Doc prd = w == null ? null : prdByWave.get(w);
         if (w != null && w.intValue() != 0 && prd == null) err(d, "wave " + w + " has no PRD");
         if (prd != null && prd.archived != d.archived)
             err(d, "archive disagreement with PRD-" + w + " (issue archived=" + d.archived + ", prd archived=" + prd.archived + ")");
-        for (Object o : listVal(d, "blocked_by")) {
-            String ref = o.toString();
+        for (String ref : listVal(d, "blocked_by")) {
             Integer m = parseRef(ref, "issue:");
             if (m == null) { err(d, "malformed blocked_by entry " + ref); continue; }
             if (m.intValue() == d.number) err(d, "blocked_by self-edge " + ref);
             else if (!issueByNumber.containsKey(m)) err(d, "blocked_by " + ref + " does not resolve");
         }
         if (prd != null && "in-progress".equals(status)) {
-            for (Object o : listVal(prd, "blocked_by")) {
-                Integer m = parseRef(o.toString(), "prd:");
-                Doc up = m == null ? null : (Doc) prdByWave.get(m);
+            for (String ref : listVal(prd, "blocked_by")) {
+                Integer m = parseRef(ref, "prd:");
+                Doc up = m == null ? null : prdByWave.get(m);
                 if (up != null && !"done".equals(get(up, "status")))
                     err(d, "in-progress inside PRD-" + w + " blocked by non-done PRD-" + m);
             }
@@ -375,61 +368,58 @@ class tracker {
         try { return Integer.valueOf(s.trim()); } catch (Exception e) { return null; }
     }
 
-    static void checkCycles(Map byNumber, String prefix, String kind) {
-        Map state = new HashMap();
-        for (Object k : byNumber.keySet()) visitCycle((Integer) k, byNumber, prefix, kind, state);
+    static void checkCycles(Map<Integer, Doc> byNumber, String prefix, String kind) {
+        Map<Integer, Integer> state = new HashMap<>();
+        for (Integer k : byNumber.keySet()) visitCycle(k, byNumber, prefix, kind, state);
     }
-    static void visitCycle(Integer n, Map byNumber, String prefix, String kind, Map state) {
-        Object st = state.get(n);
-        if (st != null && ((Integer) st).intValue() == 2) return;
-        if (st != null && ((Integer) st).intValue() == 1) return;
+    static void visitCycle(Integer n, Map<Integer, Doc> byNumber, String prefix, String kind, Map<Integer, Integer> state) {
+        Integer st = state.get(n);
+        if (st != null && st.intValue() == 2) return;
+        if (st != null && st.intValue() == 1) return;
         state.put(n, 1);
-        Doc d = (Doc) byNumber.get(n);
+        Doc d = byNumber.get(n);
         if (d != null) {
-            for (Object o : listVal(d, "blocked_by")) {
-                Integer m = parseRef(o.toString(), prefix);
+            for (String ref : listVal(d, "blocked_by")) {
+                Integer m = parseRef(ref, prefix);
                 if (m == null || !byNumber.containsKey(m)) continue;
-                Object ms = state.get(m);
-                if (ms != null && ((Integer) ms).intValue() == 1) {
+                Integer ms = state.get(m);
+                if (ms != null && ms.intValue() == 1) {
                     err(d, kind + " dependency cycle via " + prefix + m);
                 } else visitCycle(m, byNumber, prefix, kind, state);
             }
         }
         state.put(n, 2);
     }
-    static String generateRoadmap(List prds, List issues) {
-        Map prdByWave = new TreeMap();
-        for (Object o : prds) { Doc d = (Doc) o; prdByWave.putIfAbsent(d.number, d); }
-        Map byWave = new TreeMap();
-        for (Object o : issues) {
-            Doc d = (Doc) o;
+    static String generateRoadmap(List<Doc> prds, List<Doc> issues) {
+        Map<Integer, Doc> prdByWave = new TreeMap<>();
+        for (Doc d : prds) prdByWave.putIfAbsent(d.number, d);
+        Map<Integer, List<Doc>> byWave = new TreeMap<>();
+        for (Doc d : issues) {
             Integer w = intVal(d, "wave");
-            ((List) byWave.computeIfAbsent(w == null ? 0 : w, k -> new ArrayList())).add(d);
+            byWave.computeIfAbsent(w == null ? 0 : w, k -> new ArrayList<>()).add(d);
         }
         StringBuilder sb = new StringBuilder();
         sb.append("# Roadmap\n\n");
         sb.append("Generated by `scripts/tracker.java roadmap` from PRD and issue frontmatter. Do not hand-edit.\n\n");
-        for (Object o : prdByWave.values()) {
-            Doc p = (Doc) o;
+        for (Doc p : prdByWave.values()) {
             sb.append("## Wave ").append(p.number).append(" \u2014 ").append(get(p, "title"))
               .append(" (").append(get(p, "status")).append(")");
             if (p.archived) sb.append(" (archived)");
             sb.append("\n\n");
-            appendIssueTable(sb, (List) byWave.getOrDefault(p.number, new ArrayList()));
+            appendIssueTable(sb, byWave.getOrDefault(p.number, new ArrayList<>()));
         }
         sb.append("## Backlog (wave 0)\n\n");
-        List backlog = (List) byWave.getOrDefault(0, new ArrayList());
+        List<Doc> backlog = byWave.getOrDefault(0, new ArrayList<>());
         if (backlog.isEmpty()) sb.append("(none)\n\n"); else appendIssueTable(sb, backlog);
         sb.append("Generated-at: deterministic (no wall-clock timestamp)\n");
         return sb.toString();
     }
 
-    static void appendIssueTable(StringBuilder sb, List rows) {
-        rows.sort(Comparator.comparingInt(d -> ((Doc) d).number));
+    static void appendIssueTable(StringBuilder sb, List<Doc> rows) {
+        rows.sort(Comparator.comparingInt(d -> d.number));
         sb.append("| Issue | Title | Status | Blocked by |\n");
         sb.append("|---|---|---|---|\n");
-        for (Object o : rows) {
-            Doc d = (Doc) o;
+        for (Doc d : rows) {
             String title = get(d, "title");
             if (title == null) title = "";
             sb.append("| ").append(d.number).append(" | ").append(title.replace("|", "\\|"))
@@ -438,7 +428,7 @@ class tracker {
         }
         sb.append("\n");
     }
-    static void checkRoadmapFresh(List prds, List issues) throws IOException {
+    static void checkRoadmapFresh(List<Doc> prds, List<Doc> issues) throws IOException {
         Path rm = docsDir.resolve("ROADMAP.md");
         if (!Files.isRegularFile(rm)) { err("docs/ROADMAP.md: missing (stale roadmap)"); return; }
         String want = generateRoadmap(prds, issues);
@@ -447,8 +437,8 @@ class tracker {
     }
 
     static int cmdRoadmap() throws IOException {
-        List prds = discoverPrds();
-        List issues = discoverIssues();
+        List<Doc> prds = discoverPrds();
+        List<Doc> issues = discoverIssues();
         Files.writeString(docsDir.resolve("ROADMAP.md"), generateRoadmap(prds, issues), StandardCharsets.UTF_8);
         System.out.println(displayPath(docsDir.resolve("ROADMAP.md")) + " written (" + prds.size() + " prds, " + issues.size() + " issues)");
         return 0;
@@ -469,7 +459,7 @@ class tracker {
             if (content.startsWith("gitdir:")) gitDir = Path.of(content.substring(7).trim());
             if (!gitDir.isAbsolute()) gitDir = codeRoot.resolve(gitDir).normalize();
         }
-        List candidates = new ArrayList();
+        List<Path> candidates = new ArrayList<>();
         candidates.add(gitDir.resolve("info/exclude"));
         Path commonFile = gitDir.resolve("commondir");
         if (Files.isRegularFile(commonFile)) {
@@ -479,8 +469,7 @@ class tracker {
             candidates.add(common.resolve("info/exclude"));
         }
         boolean ok = false;
-        for (Object o : candidates) {
-            Path ex = (Path) o;
+        for (Path ex : candidates) {
             if (!Files.isRegularFile(ex)) continue;
             for (String line : Files.readString(ex, StandardCharsets.UTF_8).split("\\R")) {
                 String t = line.trim();
@@ -493,7 +482,7 @@ class tracker {
 
     static String runGit(Path dir, String... args) {
         try {
-            List cmd = new ArrayList();
+            List<String> cmd = new ArrayList<>();
             cmd.add("git"); cmd.add("-C"); cmd.add(dir.toString());
             cmd.addAll(List.of(args));
             Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
@@ -507,10 +496,9 @@ class tracker {
         String slug = slugify(args[1]);
         Integer wave = parsePlainInt(args[2]);
         if (slug.isEmpty() || wave == null || wave.intValue() < 0) { System.err.println("tracker FAIL: invalid slug or wave"); return 2; }
-        List issues = discoverIssues();
+        List<Doc> issues = discoverIssues();
         int max = 0;
-        for (Object o : issues) {
-            Doc d = (Doc) o;
+        for (Doc d : issues) {
             max = Math.max(max, d.number);
             String existing = d.folderForm ? d.file.getParent().getFileName().toString() : d.file.getFileName().toString();
             existing = existing.replaceFirst("^\\d+-", "").replaceAll("\\.md$", "");
@@ -519,7 +507,7 @@ class tracker {
         int next = max + 1;
         if (wave.intValue() != 0) {
             boolean prdExists = false;
-            for (Object o : discoverPrds()) if (((Doc) o).number == wave.intValue()) prdExists = true;
+            for (Doc d : discoverPrds()) if (d.number == wave.intValue()) prdExists = true;
             if (!prdExists) throw new Fail("wave " + wave + " has no PRD; refusing stub that cannot pass check");
         }
         String num = String.format(Locale.ROOT, "%03d", next);
