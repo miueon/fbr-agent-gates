@@ -118,8 +118,9 @@ final class NonNullProvenanceEngine(
     root: Path,
     metadata: RepoMetadata
 ):
-  private val parsedUnits = mutable.Map.empty[Path, Maybe[CompilationUnit]]
-  private val fileTexts   = mutable.Map.empty[Path, String]
+  private val parsedUnits       = mutable.Map.empty[Path, Maybe[CompilationUnit]]
+  private val fileTexts         = mutable.Map.empty[Path, String]
+  private val lexicalFactsCache = mutable.Map.empty[Path, LexicalFacts]
   // JavaParser AST nodes implement structural equals/hashCode, so caches must be identity-based to stay file-scoped
   private val expressionCache = new java.util.IdentityHashMap[Expression, NullProvenance]()
   private val parameterCache  = new java.util.IdentityHashMap[MethodDeclaration, mutable.Map[Int, NullProvenance]]()
@@ -357,13 +358,13 @@ final class NonNullProvenanceEngine(
       case Present(cu) =>
         val rawText =
           fileTexts.getOrElseUpdate(path, Result.catching[Throwable](Files.readString(path)).toMaybe.getOrElse(""))
-        val stripped    = PlacementRepoIndex.stripCommentsAndLiterals(rawText)
-        val namePattern = s"\\b$methodName\\b".r
-        // a name that survives only inside string literals hints at reflective access: fail open
-        if Maybe
-            .fromOption(namePattern.findFirstIn(stripped))
-            .isEmpty && Maybe.fromOption(namePattern.findFirstIn(rawText)).nonEmpty
-        then NullProvenance.NotProven
+        val lexicalFacts =
+          lexicalFactsCache.getOrElseUpdate(path, PlacementRepoIndex.tokenize(rawText))
+        // incomplete lexical evidence cannot prove absence of later tokens: fail open
+        if !lexicalFacts.isLexicallyComplete then NullProvenance.NotProven
+        // a name occurring only inside a string or text-block literal hints at reflective access: fail open
+        else if !lexicalFacts.hasIdentifier(methodName) && lexicalFacts.hasLiteralMention(methodName) then
+          NullProvenance.NotProven
         else
           val calls      = cu.findAll(classOf[MethodCallExpr]).asScala.toSeq.filter(_.getNameAsString == methodName)
           val methodRefs = cu.findAll(classOf[MethodReferenceExpr]).asScala.toSeq.filter(_.getIdentifier == methodName)

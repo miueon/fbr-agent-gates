@@ -1,9 +1,83 @@
 package com.mylocal.linter
+import com.github.javaparser.GeneratedJavaParserConstants.{
+  CHARACTER_LITERAL,
+  CLASS,
+  COMMA,
+  DOT,
+  ENUM,
+  EOF,
+  GE,
+  GT,
+  IDENTIFIER,
+  INTERFACE,
+  LBRACE,
+  LE,
+  LPAREN,
+  LSHIFT,
+  LSHIFTASSIGN,
+  LT,
+  NEW,
+  RBRACE,
+  RECORD,
+  RPAREN,
+  RSIGNEDSHIFT,
+  RSIGNEDSHIFTASSIGN,
+  RUNSIGNEDSHIFT,
+  RUNSIGNEDSHIFTASSIGN,
+  SEMICOLON,
+  STRING_LITERAL,
+  TEXT_BLOCK_CONTENT,
+  TEXT_BLOCK_LITERAL
+}
+import com.github.javaparser.{
+  GeneratedJavaParserTokenManager,
+  JavaToken,
+  LineEndingProcessingProvider,
+  Providers,
+  SimpleCharStream,
+  TokenMgrException,
+  TokenTypes,
+  UnicodeEscapeProcessingProvider
+}
 import kyo.{Absent, Maybe, Present, Result}
 
 import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.{FileVisitResult, Files, Path, SimpleFileVisitor}
 import scala.collection.mutable
+
+final case class LexicalToken(kind: Int, category: JavaToken.Category, text: String, beginLine: Int)
+
+final case class LexicalFacts(tokens: Vector[LexicalToken], isLexicallyComplete: Boolean):
+  lazy val identifiers: Set[String] =
+    tokens.iterator.filter(_.category == JavaToken.Category.IDENTIFIER).map(_.text).toSet
+
+  def hasIdentifier(name: String): Boolean = identifiers.contains(name)
+
+  def hasLiteralMention(name: String): Boolean =
+    name.nonEmpty && tokens.exists(token =>
+      LexicalFacts.isStringLikeLiteralKind(token.kind) && LexicalFacts.containsWord(token.text, name)
+    )
+end LexicalFacts
+
+object LexicalFacts:
+  def isStringLikeLiteralKind(kind: Int): Boolean =
+    kind == STRING_LITERAL || kind == CHARACTER_LITERAL || kind == TEXT_BLOCK_LITERAL || kind == TEXT_BLOCK_CONTENT
+
+  private def containsWord(text: String, word: String): Boolean =
+    var index       = text.indexOf(word)
+    var found       = false
+    var isSearching = index >= 0
+    while isSearching && !found do
+      val endIndex = index + word.length
+      val hasClearBefore =
+        index == 0 || !Character.isJavaIdentifierPart(text.charAt(index - 1))
+      val hasClearAfter =
+        endIndex == text.length || !Character.isJavaIdentifierPart(text.charAt(endIndex))
+      found = hasClearBefore && hasClearAfter
+      index = text.indexOf(word, index + 1)
+      isSearching = index >= 0
+    found
+end LexicalFacts
 
 final case class NestedTypeDeclarationSite(
     absolutePath: Path,
@@ -69,13 +143,9 @@ final class PlacementRepoIndex(
 end PlacementRepoIndex
 
 object PlacementRepoIndex:
-  private val identifierPattern       = "[A-Za-z_$][A-Za-z0-9_$]*".r
-  private val declarationHeadPattern  = """\b(enum|class|record|interface)\s+([A-Za-z_$][A-Za-z0-9_$]*)""".r
-  private val bindClassLiteralPattern = """(?<![.\w])bind\s*\(\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*\.\s*class""".r
-  private val bindConstructorPattern  = """(?<![.\w])bind\s*\(\s*new\s+([A-Za-z_$][A-Za-z0-9_$]*)""".r
-  private val moduleScopePattern      = """(?:^|/)(backend|frontend|integration|library)/([^/]+)""".r
-  private val skippedDirectoryNames   = Set("build", "bin", "out", "dist", "tmp", "docs", "node_modules", "gradle")
-  private val cache                   = mutable.Map.empty[Path, PlacementRepoIndex]
+  private val moduleScopePattern    = """(?:^|/)(backend|frontend|integration|library)/([^/]+)""".r
+  private val skippedDirectoryNames = Set("build", "bin", "out", "dist", "tmp", "docs", "node_modules", "gradle")
+  private val cache                 = mutable.Map.empty[Path, PlacementRepoIndex]
 
   def isApiContractPath(displayPath: String): Boolean =
     val normalizedDisplayPath = displayPath.replace('\\', '/')
@@ -106,9 +176,30 @@ object PlacementRepoIndex:
         .fromOption(moduleScopePattern.findFirstMatchIn(normalized))
         .map(matchResult => s"${matchResult.group(1)}/${matchResult.group(2)}")
 
-  def extractBindTargetNames(stripped: String): Set[String] =
-    (bindClassLiteralPattern.findAllMatchIn(stripped).map(_.group(1)) ++
-      bindConstructorPattern.findAllMatchIn(stripped).map(_.group(1))).toSet
+  def tokenize(text: String): LexicalFacts =
+    val provider =
+      new LineEndingProcessingProvider(new UnicodeEscapeProcessingProvider(Providers.provider(text)))
+    val tokenManager = new GeneratedJavaParserTokenManager(new SimpleCharStream(provider))
+    tokenManager.setYieldSupported()
+    val tokens              = Vector.newBuilder[LexicalToken]
+    var isLexicallyComplete = true
+    var isRunning           = true
+    try
+      while isRunning do
+        val token = tokenManager.getNextToken()
+        if token.kind == EOF then isRunning = false
+        else
+          tokens += LexicalToken(
+            token.kind,
+            TokenTypes.getCategory(token.kind),
+            token.image,
+            token.beginLine
+          )
+    catch case _: TokenMgrException => isLexicallyComplete = false
+    finally
+      val _ = Result.catching[Throwable](provider.close())
+    LexicalFacts(tokens.result(), isLexicallyComplete)
+  end tokenize
 
   private def build(root: Path): PlacementRepoIndex =
     val identifierFiles = Vector.newBuilder[(Path, Set[String])]
@@ -116,11 +207,11 @@ object PlacementRepoIndex:
     val nestedSites     = mutable.Map.empty[String, Vector[NestedTypeDeclarationSite]]
     walkJavaFiles(root).foreach { file =>
       Result.catching[Throwable](Files.readString(file)).toMaybe.foreach { text =>
-        val stripped = stripCommentsAndLiterals(text)
-        identifierFiles += ((file, identifierPattern.findAllIn(stripped).toSet))
-        val boundNames = extractBindTargetNames(stripped)
+        val facts = tokenize(text)
+        identifierFiles += ((file, facts.identifiers))
+        val boundNames = extractBindTargetNames(facts.tokens)
         if boundNames.nonEmpty then bindTargetSites += ((file, boundNames))
-        extractNestedDeclarations(stripped).foreach { declaration =>
+        extractNestedDeclarations(facts.tokens).foreach { declaration =>
           val site = NestedTypeDeclarationSite(
             absolutePath = file,
             layer = comparisonScopeKey(root.relativize(file).toString),
@@ -150,70 +241,6 @@ object PlacementRepoIndex:
     val _ = Result.catching[Throwable](Files.walkFileTree(root, visitor))
     javaFiles.toSeq.sortBy(_.toString)
 
-  // masks comment and literal contents with spaces (length- and newline-preserving) so brace counting is safe
-  def stripCommentsAndLiterals(text: String): String =
-    val masked         = new Array[Char](text.length)
-    var index          = 0
-    var inLineComment  = false
-    var inBlockComment = false
-    var inString       = false
-    var inChar         = false
-    while index < text.length do
-      val current = text.charAt(index)
-      val next    = if index + 1 < text.length then Present(text.charAt(index + 1)) else Absent
-      if inLineComment then
-        if current == '\n' then inLineComment = false
-        masked(index) = current
-      else if inBlockComment then
-        if current == '*' && next.contains('/') then
-          masked(index) = ' '
-          masked(index + 1) = ' '
-          index += 1
-          inBlockComment = false
-        else masked(index) = if current == '\n' then '\n' else ' '
-      else if inString then
-        if current == '\\' then
-          masked(index) = ' '
-          if index + 1 < text.length then masked(index + 1) = ' '
-          index += 1
-        else if current == '"' then
-          inString = false
-          masked(index) = '"'
-        else masked(index) = ' '
-      else if inChar then
-        if current == '\\' then
-          masked(index) = ' '
-          if index + 1 < text.length then masked(index + 1) = ' '
-          index += 1
-        else if current == '\'' then
-          inChar = false
-          masked(index) = '\''
-        else masked(index) = ' '
-      else
-        (current, next) match
-          case ('/', Present('/')) =>
-            inLineComment = true
-            masked(index) = ' '
-            masked(index + 1) = ' '
-            index += 1
-          case ('/', Present('*')) =>
-            inBlockComment = true
-            masked(index) = ' '
-            masked(index + 1) = ' '
-            index += 1
-          case ('"', _) =>
-            inString = true
-            masked(index) = '"'
-          case ('\'', _) =>
-            inChar = true
-            masked(index) = '\''
-          case _ => masked(index) = current
-      end if
-      index += 1
-    end while
-    new String(masked)
-  end stripCommentsAndLiterals
-
   private final case class ExtractedDeclaration(
       simpleName: String,
       normalizedDeclaration: String,
@@ -222,68 +249,152 @@ object PlacementRepoIndex:
       meetsNoiseFloor: Boolean
   )
 
-  private def extractNestedDeclarations(stripped: String): Seq[ExtractedDeclaration] =
-    declarationHeadPattern.findAllMatchIn(stripped).toSeq.flatMap { headMatch =>
-      val keyword          = headMatch.group(1)
-      val simpleName       = headMatch.group(2)
-      val headerStart      = headMatch.start
-      val braceStartOption = Maybe.fromOption((headMatch.end until stripped.length).find(stripped.charAt(_) == '{'))
-      // a declaration header must reach its '{' without a statement separator in between
-      braceStartOption
-        .filter(braceStart => !stripped.substring(headMatch.end, braceStart).contains(';'))
-        .flatMap { braceStart =>
-          matchingBraceEnd(stripped, braceStart).map { bodyEnd =>
-            val body = stripped.substring(braceStart + 1, bodyEnd)
-            val depth =
-              stripped.substring(0, headerStart).count(_ == '{') - stripped.substring(0, headerStart).count(_ == '}')
-            val normalizedBody = body.replaceAll("\\s+", " ").trim
+  private def extractBindTargetNames(tokens: Vector[LexicalToken]): Set[String] =
+    val boundNames = Set.newBuilder[String]
+    var index      = 0
+    while index < tokens.length do
+      val token = tokens(index)
+      if token.kind == IDENTIFIER && token.text == "bind" && (index == 0 || tokens(index - 1).kind != DOT) then
+        boundNameAt(tokens, index).foreach(boundNames += _)
+      index += 1
+    boundNames.result()
+
+  private def boundNameAt(tokens: Vector[LexicalToken], bindIndex: Int): Maybe[String] =
+    def at(offset: Int): Maybe[LexicalToken] =
+      val tokenIndex = bindIndex + offset
+      if tokenIndex < tokens.length then Present(tokens(tokenIndex)) else Absent
+    (at(1), at(2), at(3), at(4)) match
+      case (Present(openParen), Present(first), Present(second), third)
+          if openParen.kind == LPAREN && first.kind == NEW && second.kind == IDENTIFIER =>
+        third match
+          case Present(token) if token.kind == DOT => Absent
+          case _                                   => Present(second.text)
+      case (Present(openParen), Present(first), Present(second), Present(third))
+          if openParen.kind == LPAREN && first.kind == IDENTIFIER && second.kind == DOT &&
+            third.kind == CLASS =>
+        Present(first.text)
+      case _ => Absent
+
+  private def extractNestedDeclarations(tokens: Vector[LexicalToken]): Seq[ExtractedDeclaration] =
+    val braceDepths = tokens.scanLeft(0) { (depth, token) =>
+      token.kind match
+        case LBRACE => depth + 1
+        case RBRACE => depth - 1
+        case _      => depth
+    }
+    tokens.indices.toSeq.flatMap { index =>
+      declarationHeaderAt(tokens, index).flatMap { (keyword, simpleName) =>
+        openingBraceIndex(tokens, index).flatMap { braceStart =>
+          matchingBraceEnd(tokens, braceStart).map { bodyEnd =>
+            val bodyTokens = tokens.slice(braceStart + 1, bodyEnd)
+            val bodyTexts  = bodyTokens.map(effectiveTokenText)
             ExtractedDeclaration(
               simpleName = simpleName,
-              normalizedDeclaration = s"$keyword $simpleName { $normalizedBody }",
-              nestedDepth = depth,
-              line = stripped.substring(0, headerStart).count(_ == '\n') + 1,
-              meetsNoiseFloor = meetsNoiseFloor(keyword, body)
+              normalizedDeclaration = s"${keyword.text} $simpleName { ${bodyTexts.mkString(" ")} }",
+              nestedDepth = braceDepths(index),
+              line = keyword.beginLine,
+              meetsNoiseFloor = meetsNoiseFloor(keyword.kind, bodyTokens, bodyTexts)
             )
           }
         }
+      }
     }
+  end extractNestedDeclarations
 
-  private def matchingBraceEnd(stripped: String, braceStart: Int): Maybe[Int] =
-    var depth = 0
-    var index = braceStart
-    while index < stripped.length do
-      stripped.charAt(index) match
-        case '{' => depth += 1
-        case '}' =>
+  private def declarationHeaderAt(
+      tokens: Vector[LexicalToken],
+      index: Int
+  ): Maybe[(LexicalToken, String)] =
+    val keyword = tokens(index)
+    if (keyword.kind == ENUM || keyword.kind == CLASS || keyword.kind == INTERFACE || keyword.kind == RECORD) &&
+      index + 1 < tokens.length && tokens(index + 1).category == JavaToken.Category.IDENTIFIER
+    then Present((keyword, tokens(index + 1).text))
+    else Absent
+
+  // a declaration header must reach its opening brace without a statement separator in between
+  private def openingBraceIndex(tokens: Vector[LexicalToken], headerIndex: Int): Maybe[Int] =
+    var index              = headerIndex + 2
+    var result: Maybe[Int] = Absent
+    var isSearching        = true
+    while isSearching && index < tokens.length do
+      tokens(index).kind match
+        case LBRACE =>
+          result = Present(index)
+          isSearching = false
+        case SEMICOLON => isSearching = false
+        case _         => ()
+      index += 1
+    result
+
+  private def matchingBraceEnd(tokens: Vector[LexicalToken], braceStart: Int): Maybe[Int] =
+    var depth              = 0
+    var index              = braceStart
+    var result: Maybe[Int] = Absent
+    var isSearching        = true
+    while isSearching && index < tokens.length do
+      tokens(index).kind match
+        case LBRACE => depth += 1
+        case RBRACE =>
           depth -= 1
-          if depth == 0 then return Present(index)
+          if depth == 0 then
+            result = Present(index)
+            isSearching = false
         case _ => ()
       index += 1
-    Absent
+    result
 
-  private def meetsNoiseFloor(keyword: String, body: String): Boolean =
-    if keyword == "enum" then topLevelEnumConstantCount(body) >= 3
-    else body.replaceAll("\\s+", " ").trim.length >= 120
+  private def effectiveTokenText(token: LexicalToken): String =
+    if token.kind == CHARACTER_LITERAL then "''"
+    else if LexicalFacts.isStringLikeLiteralKind(token.kind) then "\"\""
+    else token.text
 
-  private def topLevelEnumConstantCount(body: String): Int =
-    val constantsRegionEnd = body.indexWhere(_ == ';')
-    val region             = if constantsRegionEnd >= 0 then body.substring(0, constantsRegionEnd) else body
+  private def meetsNoiseFloor(
+      keywordKind: Int,
+      bodyTokens: Vector[LexicalToken],
+      bodyTexts: Vector[String]
+  ): Boolean =
+    if keywordKind == ENUM then topLevelEnumConstantCount(bodyTokens) >= 3
+    else bodyTexts.foldLeft(0)(_ + _.length) >= 120
+
+  private def topLevelEnumConstantCount(bodyTokens: Vector[LexicalToken]): Int =
     var count              = 0
     var parenDepth         = 0
     var angleDepth         = 0
+    var braceDepth         = 0
     var previousMeaningful = false
-    region.foreach {
-      case '(' => parenDepth += 1; previousMeaningful = true
-      case ')' => parenDepth -= 1; previousMeaningful = true
-      case '<' => angleDepth += 1; previousMeaningful = true
-      case '>' => angleDepth -= 1; previousMeaningful = true
-      case ',' if parenDepth == 0 && angleDepth == 0 =>
-        count += 1
-        previousMeaningful = false
-      case ch if ch.isWhitespace => ()
-      case _                     => previousMeaningful = true
-    }
+    var isRunning          = true
+    var index              = 0
+    while isRunning && index < bodyTokens.length do
+      val token = bodyTokens(index)
+      token.kind match
+        case SEMICOLON if braceDepth == 0 => isRunning = false
+        case LBRACE =>
+          braceDepth += 1
+          previousMeaningful = true
+        case RBRACE =>
+          braceDepth -= 1
+          previousMeaningful = true
+        case LPAREN =>
+          parenDepth += 1
+          previousMeaningful = true
+        case RPAREN =>
+          parenDepth -= 1
+          previousMeaningful = true
+        case COMMA if parenDepth == 0 && angleDepth == 0 && braceDepth == 0 =>
+          count += 1
+          previousMeaningful = false
+        case kind if angleTokenKinds.contains(kind) =>
+          angleDepth += token.text.count(_ == '<') - token.text.count(_ == '>')
+          previousMeaningful = true
+        case _ => previousMeaningful = true
+      end match
+      index += 1
+    end while
     if previousMeaningful then count + 1 else count
+  end topLevelEnumConstantCount
+
+  private val angleTokenKinds =
+    Set(LT, GT, LE, GE, LSHIFT, LSHIFTASSIGN, RSIGNEDSHIFT, RSIGNEDSHIFTASSIGN, RUNSIGNEDSHIFT, RUNSIGNEDSHIFTASSIGN)
 
   // comparison scope: same module AND same layer — cross-module BO<->AJAX contract mirroring is
   // prescribed by the BO boundary doctrine (explicit mapping, not shared classes), so it must not compare
