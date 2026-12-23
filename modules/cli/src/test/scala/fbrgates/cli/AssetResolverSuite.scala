@@ -60,7 +60,7 @@ class AssetResolverSuite extends munit.FunSuite:
     )
     selection match
       case AssetSelection.Unavailable(reason) =>
-        assert(reason.contains("fbr-gates-native-0.1.0-linux-x64-gnu.jar"))
+        assert(reason.contains(s"fbr-gates-native-${GateVersion.version}-linux-x64-gnu.jar"))
         assert(reason.contains("FBR_GATES_NATIVE_JAR"))
         assert(reason.contains("linux-x64-gnu"))
       case other => fail(s"expected Unavailable, got $other")
