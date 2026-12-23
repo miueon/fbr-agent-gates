@@ -1,81 +1,76 @@
-# fbr-agent-gates
+# FBR Agent Gates
 
-This repository owns the lint gates, their rule corpus, and their distribution.
-It is not an application and holds no product code.
-The CLI is installable from release assets (see Release artifact policy) and through the version-pinned `fbr-project` bootstrap described below.
-Current state is wave 4: repository contract, tracker tooling, local maintainer provisioning, the wave 3 CLI, and release/consumer hardening.
+A single CLI for static code checks in FBR repositories and agent workflows. It combines ast-grep structural rules (Shape), JavaLint semantic and architectural rules, and Error Prone compiler-backed checks. The rule corpus and engines are distributed together; consumers do not build them locally.
 
-## Target layout
+## Quick start
 
-```csv
-path,role
-rules/,ast-grep rule corpus and rule ledger
-engine/,imported engine sources (pre-absorption layout)
-modules/,absorbed engines and the CLI
-native/,downloaded engine assets; gitignored, never committed
-scripts/, JDK-only tooling
-docs/,local-only documentation repository; excluded from this repository and never committed here
-```
+Requires Git, Bash, a compatible JDK (JDK 25 is the release build and validation target), and standard download/checksum tools. On Windows use Git for Windows Bash on PATH, not WSL Bash.
 
-## Ownership boundary
-
-Before the wave 3 cutover, `fbr-project` was the runtime consumer of these gates and the source of the pinned, frozen reference revision.
-After the wave 3 cutover (issue 015), `fbr-project` keeps its original lint sources in place as a long-term read-only reference and adds only a version-pinned bootstrap as the default entrypoint; those originals are never deleted, moved or overwritten.
-The Gates repository is the distribution authority after the cutover.
-
-## Gate
-
-Every change runs the gate named by its owning issue plus these permanent gates: `just check` (tracker consistency, maintainer-local), `just lint` and `just rules-test`.
-`just lint` is non-mutating and strict: it compiles every owned project, then runs the Scalafix carrier and import rules, Scalafmt `--check`, `javac -Xlint:all` and `node --check` over owned sources, and the resolved dependency-graph check; the default mode is full coverage, and any diagnostic (warning or error) or tool failure exits nonzero (`1` diagnostics, `2` tool failure or refusal).
-Owned code carries no baseline file, no allowlist of existing findings, no severity demotion, no suppression and no skipped code: a diagnostic is never recorded and then ignored.
-`just fmt` is the only mutating front, and it applies formatting only.
-The release workflow runs `just lint` and the `cli` suite before producing any asset, so neither a landing nor a release can carry a new diagnostic.
-A change that cannot run a gate reports that gate as not run, with the reason.
-
-## Commit convention
-
-Code commits carry exactly one issue-number subject prefix, or the MAINT maintenance prefix for bounded owner-directed maintenance, plus Worker-Session and Maintainer-Session trailers.
-Application-repository tracker keys never appear in this repository's commits.
-
-## Release artifact policy
-
-Build outputs are release assets and are never committed. `just release-assets` produces the `dist/` directory (gitignored) from a clean checkout with pinned tools (just 1.34.0, Bleep 1.0.0-RC2, coursier 2.1.24, JDK 25). The release workflow (`.github/workflows/release.yml`) runs the same verb on pull requests as a dry run and publishes only on a `v*` tag whose number matches the repository `VERSION` file (`0.1.0`, tag `v0.1.0`); a mismatched tag fails before any asset is produced. The tag gate lives in `.github/workflows/scripts/check-tag-version.sh` and every consumer-facing jar reference in the workflow is derived from the manifest, so a VERSION bump is the only edit a release needs. Every release also runs a tag-mismatch negative control and a clean JDK-only container smoke (`eclipse-temurin:25-jdk`, no npm/sg/bleep/scala-cli/node on PATH) that verifies `SHA256SUMS` and the manifest digest before exercising `version`, `doctor`, `shape`, `java-lint`, `error-prone` and `rules`.
-
-```csv
-asset,role
-"fbr-gates-<version>.jar","platform-independent main jar; embeds checksums.properties with the per-platform engine-binary and native-jar sha256 values, but no native binaries"
-"fbr-gates-native-<version>-<os>-<arch>.jar","per-platform native jar holding native/<platform>/ast-grep (ast-grep.exe on windows), its LICENSE and checksums.properties"
-SHA256SUMS,"sha256 of every asset above plus NOTICE and release-manifest; verify with sha256sum -c"
-release-manifest,"canonical digest record: gate version, main jar sha256, native sha256 per platform, corpus hash and embedded engine hashes, plus the release-manifest digest computed over that canonical serialization"
-NOTICE,"ast-grep 0.45.3 MIT license text and third-party notice"
-```
-
-The supported platform matrix is `linux-x64-gnu, linux-arm64-gnu, darwin-x64, darwin-arm64, windows-x64`, matching the official `@ast-grep/cli-*` 0.45.3 packages (Windows ships as `cli-win32-x64-msvc`). A platform outside the matrix fails closed with exit 3 naming the platform and the matrix; musl Linux is unsupported because no musl asset is pinned.
-
-At runtime the main jar selects the native archive explicitly: `FBR_GATES_NATIVE_JAR` when set, otherwise the sibling `fbr-gates-native-<version>-<platform>.jar` next to the main jar, otherwise the embedded asset (development `just package` jars). The selected archive sha256 is verified against the embedded checksums, and a sibling `release-manifest` is verified (digest, gate version, main jar sha256, corpus hash, native and engine hashes) before activation. Commands that do not consume the native engine (`version`, `java-lint`, `error-prone`, `rules list`) run without any native jar. A failed selection or verification preserves the last verified cache untouched. Published assets are available at https://github.com/miueon/fbr-agent-gates/releases. Published versions must never be replaced; repository immutable releases are enabled for future releases.
-
-## Consumer bootstrap and version upgrade
-
-The tracked FBR `lint.sh` pins only `GATE_VERSION`. Change that value and commit to upgrade; revert to roll back. No latest lookup, GH CLI, token, or consumer build is required. The public release URL is derived from the version.
-
-The bootstrap installs the main jar, current-platform native jar and release manifest under `$FBR_GATES_HOME/releases/<version>` (default `~/.cache/fbr-gates/releases/<version>`). Cold installation verifies the manifest version and asset checksums before atomic activation under a concurrent installation lock. Warm dispatch uses the installed files without shell rehashing; runtime verification remains unchanged. Delete the version directory to reinstall. Never reuse a published version for a different candidate; use a separate cache root for local development.
-
-Overrides: `FBR_GATES_HOME`, `FBR_GATES_RELEASE_DIR` (local release copy), `FBR_GATES_DOWNLOAD_BASE_URL`, `FBR_GATES_OFFLINE=1`. The local `tools/lint.sh` forwarder resolves the invoking worktree's tracked root bootstrap.
-
-To publish, bump VERSION and GateVersion.scala together, commit, then push the matching new tag. CI builds and publishes the verified assets once. Consumers upgrade by editing only `GATE_VERSION`.
+From the FBR checkout:
 
 ```bash
-# operator-published release assets
-java -jar fbr-gates-<version>.jar doctor
-java -jar fbr-gates-<version>.jar shape <files>
-
-# or entirely through the pinned bootstrap (recommended for consumers)
-<fbr-project>/lint.sh doctor
-<fbr-project>/tools/lint.sh shape <files>
+bash lint.sh --help
+bash lint.sh doctor
+bash lint.sh rules list
+bash lint.sh shape path/to/File.java
+bash lint.sh java-lint path/to/File.java
+bash lint.sh error-prone path/to/File.java
+bash lint.sh all path/to/File.java
 ```
 
-## Documentation boundary
+Use subcommand `--help` for exact options, rule selection, JSON output, module overrides and exit codes. The CLI help is the canonical usage reference.
 
-Planning and execution contracts for this project live in a separate local-only documentation repository that a public clone of this repository does not contain.
-That documentation tree is excluded from this repository and its paths never land in code commits.
-Maintainers additionally keep a local, gitignored root instruction file; it is never tracked and a clean public clone works without it.
+## Agent workflow
+
+The unified acceptance gate is `bash lint.sh all --changed` (PRD-5 delivery target). It selects applicable staged, unstaged and nonignored untracked files relative to HEAD, including Java test sources, and dispatches Error Prone by owning Gradle module and source set. Run before committing. For a narrower task in a dirty checkout, pass explicit file paths instead. Use targeted Shape or JavaLint checks during edits when useful; run the combined acceptance gate once after edits, alongside the relevant build/test gate.
+
+For a harness with a Commands table and declarative gates, register `lint` as `bash lint.sh all --changed` and make it a required fast gate before `test`. No separate PowerShell bootstrap or harness-specific wrapper is needed. The published v0.1.0 release supports explicit file lists; the changed selector and mixed-module/test-classpath improvements are delivered together in the next release.
+
+## Installation and cache
+
+The tracked FBR root `lint.sh` pins only `GATE_VERSION` and downloads public [GitHub release assets](https://github.com/miueon/fbr-agent-gates/releases). No GitHub token, GH CLI, Node, Bleep or consumer-side build is required for the gate distribution itself. Error Prone needs the target project's Gradle compile classpath.
+
+The bootstrap installs the main jar, current-platform native jar and release manifest in `$FBR_GATES_HOME/releases/<version>` (default `~/.cache/fbr-gates/releases/<version>`). This is a user-level cache shared across checkouts and worktrees, including Git Bash's Windows user home. Cold installation verifies checksums and activates the directory under an installation lock. Warm dispatch reuses the files without shell rehashing; runtime verification remains in place.
+
+| Override | Purpose |
+|---|---|
+| `FBR_GATES_HOME` | Alternate cache root |
+| `FBR_GATES_RELEASE_DIR` | Local release asset directory |
+| `FBR_GATES_DOWNLOAD_BASE_URL` | Alternate release download URL |
+| `FBR_GATES_OFFLINE=1` | Disable downloads |
+
+Upgrade by changing only `GATE_VERSION`; revert the pin to roll back. Delete the cached version directory to reinstall. Published versions must never be replaced; use a separate cache root for development candidates.
+
+Standalone usage is also supported: place the main jar, matching native jar and manifest together, then run `java -jar fbr-gates-<version>.jar --help`.
+
+## Platforms and artifacts
+
+Release assets support `linux-x64-gnu`, `linux-arm64-gnu`, `darwin-x64`, `darwin-arm64`, and `windows-x64`. Musl Linux is not supported. Windows Git Bash end-to-end runtime validation is pending.
+
+| Asset | Purpose |
+|---|---|
+| `fbr-gates-<version>.jar` | Platform-independent CLI and engines |
+| `fbr-gates-native-<version>-<platform>.jar` | Platform-specific ast-grep 0.45.3 binary and license |
+| `release-manifest` | Version, corpus and artifact hashes, canonical digest |
+| `SHA256SUMS` | Release asset checksums |
+| `NOTICE` | Third-party notices |
+
+Native selection uses `FBR_GATES_NATIVE_JAR`, the matching sibling jar, or embedded development assets, in that order. Runtime checks verify the selected archive and sibling manifest. Commands that do not use ast-grep do not require a native archive.
+
+## Development
+
+The project uses Scala 3, Kyo and Bleep. `modules/engine`, `modules/rules` and `modules/cli` own the runtime, rule implementation and command interface; `rules/` and `fixtures/` hold the rule corpus and verification inputs. `lint/` and `scripts/` own repository tooling. Legacy FBR lint sources remain read-only references in the consumer repository, not an alternative runtime.
+
+```bash
+just compile
+just lint
+just rules-test
+just package
+just release-assets
+```
+
+`just lint` is non-mutating and requires zero diagnostics across owned sources, including carrier/import rules, formatting, Java/JS checks and dependency checks. `just fmt` applies formatting only. Run focused tests for the owning change; do not introduce baselines, suppressions or severity demotion. Local maintainers additionally run `just check` against the private documentation tracker.
+
+Release builds use JDK 25, Just 1.34.0, Bleep 1.0.0-RC2 and Coursier 2.1.24. CI validates lint, CLI tests, checksums and a clean JDK-only container smoke before publication. Build outputs in `dist/` and downloaded native assets are not committed. Bump `VERSION` and `GateVersion.scala` together and publish a matching `v*` tag only with release approval. Immutable releases are enabled for future releases.
+
+Code commits use one issue-number prefix or `MAINT`, with Worker-Session and Maintainer-Session trailers. Planning documents and local agent instructions live in a separate, ignored documentation repository; public clones do not require them.
