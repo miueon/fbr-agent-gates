@@ -19,16 +19,14 @@ object LedgerStatus:
 
 final case class LedgerRow(
     ruleId: String,
-    engine: String,
-    severity: String,
+    engine: EngineId,
+    severity: Severity,
     status: LedgerStatus
 )
 
 object RuleLedger:
 
   val resourcePath: String = "rule-ledger.csv"
-
-  val knownEngines: List[String] = List("ast-grep", "java-lint", "error-prone")
 
   def packagedRows(): Maybe[List[LedgerRow]] =
     RuleCorpus.readResource(resourcePath).flatMap { bytes =>
@@ -48,11 +46,22 @@ object RuleLedger:
               case Present(fields) =>
                 LedgerStatus.fromRender(fields(3)) match
                   case Present(parsed) =>
-                    rows += LedgerRow(fields(0), fields(1), fields(2), parsed)
+                    EngineId.fromRender(fields(1)) match
+                      case Present(engine) =>
+                        Severity.fromRender(fields(2)) match
+                          case Present(severity) =>
+                            rows += LedgerRow(fields(0), engine, severity, parsed)
+                          case Absent =>
+                            failure =
+                              Present(s"fbr-gates: rule-ledger row for ${fields(0)} has unknown severity ${fields(2)}")
+                      case Absent =>
+                        failure =
+                          Present(s"fbr-gates: rule-ledger row for ${fields(0)} has unknown engine ${fields(1)}")
                   case Absent =>
                     failure = Present(s"fbr-gates: rule-ledger row for ${fields(0)} has unknown status ${fields(3)}")
               case Absent =>
                 failure = Present(s"fbr-gates: malformed rule-ledger row: $line")
+          end if
         }
         failure match
           case Present(message) => Result.fail(message)
@@ -94,7 +103,7 @@ object RuleLedger:
       .toList
       .collect {
         case ((ruleId, engine), group) if group.size > 1 =>
-          s"fbr-gates: rule-ledger defect: duplicate live row for rule $ruleId in engine $engine (${group.size} live rows)"
+          s"fbr-gates: rule-ledger defect: duplicate live row for rule $ruleId in engine ${engine.render} (${group.size} live rows)"
       }
 
   def counts(rows: List[LedgerRow]): (Int, Int, Int) =
@@ -102,15 +111,12 @@ object RuleLedger:
     val retired = rows.count(_.status == LedgerStatus.Retired)
     (rows.size, live, retired)
 
-  def engineCounts(rows: List[LedgerRow], engine: String): (Int, Int, Int) =
+  def engineCounts(rows: List[LedgerRow], engine: EngineId): (Int, Int, Int) =
     counts(rows.filter(_.engine == engine))
 
   def validateRows(rows: List[LedgerRow]): List[String] =
     rows.flatMap { row =>
-      if !knownEngines.contains(row.engine) then
-        Present(s"fbr-gates: rule-ledger row for ${row.ruleId} names unknown engine ${row.engine}")
-      else if row.ruleId.isEmpty || row.severity.isEmpty then
-        Present(s"fbr-gates: rule-ledger row for ${row.ruleId} has an empty field")
+      if row.ruleId.isEmpty then Present(s"fbr-gates: rule-ledger row for ${row.ruleId} has an empty field")
       else Absent
     }
 end RuleLedger

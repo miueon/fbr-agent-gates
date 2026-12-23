@@ -1,4 +1,5 @@
-package fbrgates.cli
+package fbrgates.rules
+
 import kyo.{Absent, Maybe, Present}
 
 enum EngineId derives CanEqual:

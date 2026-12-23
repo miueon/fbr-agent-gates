@@ -144,6 +144,8 @@ java-lint,NoRedundantNullabilityOnProvenNotNullNegative.java,negative,no-redunda
 java-lint,NoRedundantNullabilityOnProvenNotNullPositive.java,positive,no-redundant-nullability-on-proven-notnull,4;11;20;30;35;40;46,
 java-lint,NoRedundantNullabilityPublicClosedPositive.java,defect,no-redundant-nullability-on-proven-notnull,-,computeParameterProvenance short-circuits public methods before closureCallerProvenance; positive fixture cannot fire in any mode
 java-lint,NoRedundantNullabilityPublicOpenNegative.java,negative,no-redundant-nullability-on-proven-notnull,-,
+java-lint,NoSystemOutNegative.java,negative,NO_SYSTEM_OUT,-,
+java-lint,NoSystemOutPositive.java,positive,NO_SYSTEM_OUT,3;4,
 java-lint,NullReturnNegative.java,negative,NO_PUBLIC_OR_DOMAIN_NULL_RETURN,-,
 java-lint,OrphanPrivateHelperOverloadPositive.java,positive,orphan-private-helper,10,
 java-lint,OrphanPrivateHelperPositive.java,positive,orphan-private-helper,6,

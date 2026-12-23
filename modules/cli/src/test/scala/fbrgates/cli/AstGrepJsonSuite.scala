@@ -1,4 +1,6 @@
 package fbrgates.cli
+
+import fbrgates.rules.{EngineId, Severity}
 import kyo.{Absent, Maybe, Present}
 
 class AstGrepJsonSuite extends munit.FunSuite:

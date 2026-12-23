@@ -1,4 +1,6 @@
 package fbrgates.cli
+
+import fbrgates.rules.{EngineId, Severity}
 import kyo.Absent
 
 import java.nio.charset.StandardCharsets

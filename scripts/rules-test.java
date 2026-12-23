@@ -25,7 +25,7 @@ import java.util.stream.Stream;
 // to tools/fixtures/<engine>/ (the upstream layout the engines special-case),
 // and error-prone additionally gets minimal core.framework stub sources under the
 // synthetic module source root so symbol resolution needs no application repo.
-public class RulesTest {
+class RulesTest {
 
   // Rules that cannot fire on any input with the pinned ast-grep 0.45.3: their
   // has/inside clauses cross more than one tree level without stopBy: end, which
@@ -42,7 +42,7 @@ public class RulesTest {
       "shape-property-annotation-forbidden-in-domain"));
 
   // Catalog ids with no positive fixture anywhere (no upstream fixture exists).
-  static final Set<String> JL_UNCOVERED = new TreeSet<>(List.of("NO_SYSTEM_OUT"));
+  static final Set<String> JL_UNCOVERED = new TreeSet<>(List.of());
   static final Set<String> EP_UNCOVERED = new TreeSet<>(List.of(
       "NO_IMPERATIVE_FOR_LOOPS", "NO_SYSTEM_OUT_IN_PRODUCTION"));
 

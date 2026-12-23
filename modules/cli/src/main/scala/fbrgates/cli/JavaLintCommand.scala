@@ -2,6 +2,7 @@ package fbrgates.cli
 
 import com.mylocal.linter.{JavaLint, JavaLintResult}
 import com.mylocal.tooling.{LintFinding, ScanReport}
+import fbrgates.rules.EngineId
 import kyo.*
 
 object JavaLintCommand:
@@ -86,7 +87,7 @@ object JavaLintCommand:
       line = finding.line,
       span = Absent,
       rule = finding.rule,
-      severity = if finding.severity == "warning" then Severity.Warning else Severity.Error,
+      severity = finding.severity,
       engine = EngineId.JavaLint,
       message = finding.message,
       witness = s"java-lint@${finding.rule}"

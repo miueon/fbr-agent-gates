@@ -1,4 +1,6 @@
 package fbrgates.cli
+
+import fbrgates.rules.Severity
 import kyo.*
 
 import java.nio.file.{Path as JavaPath, Paths}

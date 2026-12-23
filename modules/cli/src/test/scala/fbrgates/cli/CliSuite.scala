@@ -33,11 +33,7 @@ class CliSuite extends munit.FunSuite:
     assertEquals(outcome.exitCode, ExitCodes.Usage)
     assert(outcome.stderr.head.contains("unknown command bogus"))
 
-  test("all without files and rules without a subcommand resolve through their handlers"):
-    val allOutcome = Cli.run(List("all"))
-    assertEquals(allOutcome.exitCode, ExitCodes.Usage)
-    assertEquals(allOutcome.stdout, Nil)
-    assert(allOutcome.stderr.head.contains("all requires at least one file"))
+  test("rules without a subcommand and with an unknown subcommand resolve through the handler"):
     val rulesOutcome = Cli.run(List("rules"))
     assertEquals(rulesOutcome.exitCode, ExitCodes.Clean)
     assert(rulesOutcome.stdout.mkString("\n").contains("rules list"))

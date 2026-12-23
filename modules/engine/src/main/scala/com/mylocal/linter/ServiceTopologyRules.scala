@@ -18,6 +18,7 @@ import com.github.javaparser.ast.{Modifier, Node}
 import com.github.javaparser.resolution.declarations.ResolvedMethodDeclaration
 import com.github.javaparser.symbolsolver.javaparsermodel.declarations.JavaParserMethodDeclaration
 import com.mylocal.tooling.LintFinding
+import fbrgates.rules.Severity
 import kyo.{Absent, Maybe, Present, Result}
 
 import scala.collection.mutable
@@ -176,7 +177,7 @@ object ServiceTopologyRules:
         rule = "shape-service-forbid-thin-service-relay",
         message =
           s"method '${method.getNameAsString}' only renames parameters into '${receiverName}.${call.getNameAsString}(...)'. Decision question: does this method own boundary semantics (validation, refinement, transaction scope, error mapping, selection, aggregation) that justify the extra hop, or is it a middleman whose callers can reach the dependency directly? Keep the first, remove the second",
-        severity = "warning"
+        severity = Severity.Warning
       )
     }
 
@@ -232,7 +233,7 @@ object ServiceTopologyRules:
             file = context.displayPath,
             line = lineOf(misplaced.helper),
             rule = "private-helper-locality",
-            severity = "warning",
+            severity = Severity.Warning,
             message =
               s"private helper '${misplaced.helper.getNameAsString}' is called only by the '${misplaced.ownerGroup}' entrypoint group but unrelated method(s) ${misplaced.separators.map(separator => s"'${separator.getNameAsString}'").distinct.mkString(", ")} separate them; place exclusive helpers (and helpers they own, transitively) directly after the owning entrypoint cluster, and shared helpers in a shared private section below the exclusive clusters"
           )
@@ -250,7 +251,7 @@ object ServiceTopologyRules:
             file = context.displayPath,
             line = lineOf(orphan),
             rule = "orphan-private-helper",
-            severity = "warning",
+            severity = Severity.Warning,
             message =
               s"private method '${orphan.getNameAsString}' in '${typeDecl.getNameAsString}' has no resolved callers in this class; orphan private helpers are dead-code candidates - delete it, or wire it into an entrypoint if it still carries live behavior"
           )
@@ -420,7 +421,7 @@ object ServiceTopologyRules:
       file = context.displayPath,
       line = line,
       rule = "service-capability-cohesion",
-      severity = "warning",
+      severity = Severity.Warning,
       message = detail
     )
 end ServiceTopologyRules

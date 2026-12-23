@@ -11,6 +11,7 @@ import com.mylocal.tooling.{
   ScanCliOptions,
   ScanReport
 }
+import fbrgates.rules.Severity
 import kyo.{Absent, Maybe, Present, Result}
 
 import java.io.File
@@ -316,10 +317,17 @@ object ErrorProneScan:
     Maybe.fromOption(selectedRules.find(rule => message.contains(rule.bugPatternName))) match
       case Present(rule) =>
         Result.succeed(
-          LintFinding(file = sourcePath, line = line, rule = rule.displayId, message = message, severity = "warning")
+          LintFinding(
+            file = sourcePath,
+            line = line,
+            rule = rule.displayId,
+            message = message,
+            severity = Severity.Warning
+          )
         )
       case Absent =>
         Result.fail(s"$sourcePath$lineSuffix: $message")
+  end renderDiagnostic
 
   private def toAbsolutePath(root: Path, rawFilePath: String): Path =
     val path = Paths.get(rawFilePath)

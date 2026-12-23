@@ -1,23 +1,7 @@
 package fbrgates.cli
+
+import fbrgates.rules.{EngineId, Severity}
 import kyo.Maybe
-
-enum Severity derives CanEqual:
-  case Error, Warning, Info, Hint
-
-  def render: String = this match
-    case Severity.Error   => "error"
-    case Severity.Warning => "warning"
-    case Severity.Info    => "info"
-    case Severity.Hint    => "hint"
-
-object Severity:
-
-  def fromRender(value: String): Severity =
-    value.trim.toLowerCase match
-      case "error"            => Severity.Error
-      case "warning" | "warn" => Severity.Warning
-      case "hint"             => Severity.Hint
-      case _                  => Severity.Info
 
 final case class SourceSpan(startLine: Int, startColumn: Int, endLine: Int, endColumn: Int)
 

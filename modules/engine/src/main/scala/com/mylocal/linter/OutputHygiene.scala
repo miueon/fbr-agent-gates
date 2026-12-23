@@ -6,10 +6,7 @@ import com.mylocal.tooling.LintFinding
 object OutputHygieneRules:
   val scanNoSystemOut: RuleScan = (context, fileIndex, _) =>
     fileIndex.methodCalls.collect {
-      case call
-          if Set("System.out.println", "System.err.println", "System.out.print", "System.err.print").contains(
-            call.toString
-          ) =>
+      case call if isSystemOutCall(call) =>
         LintFinding(
           file = context.displayPath,
           line = lineOf(call),
@@ -17,3 +14,11 @@ object OutputHygieneRules:
           message = s"Use Logger instead of ${call.toString}"
         )
     }
+
+  private def isSystemOutCall(call: MethodCallExpr): Boolean =
+    val qualifiedName =
+      maybeFromOptional(call.getScope).map(scope => s"${scope.toString}.${call.getNameAsString}")
+    qualifiedName.exists(qualifier =>
+      Set("System.out.println", "System.err.println", "System.out.print", "System.err.print").contains(qualifier)
+    )
+end OutputHygieneRules

@@ -12,6 +12,7 @@ import com.github.javaparser.ast.expr.{
 }
 import com.github.javaparser.ast.stmt.{DoStmt, ForEachStmt, ForStmt, TryStmt, WhileStmt}
 import com.mylocal.tooling.LintFinding
+import fbrgates.rules.Severity
 import kyo.{Absent, Maybe, Present, Result}
 
 import scala.jdk.CollectionConverters.*
@@ -184,7 +185,7 @@ object SqlPersistenceRules:
           site,
           "single-doc-write-in-loop-candidate",
           candidateBatchWriteMessage(site),
-          severity = "warning"
+          severity = Severity.Warning
         )
       }
 
@@ -733,7 +734,7 @@ object SqlPersistenceRules:
       site: SingleDocWriteLoopSite,
       rule: String,
       message: String,
-      severity: String = "error"
+      severity: Severity = Severity.Error
   ): LintFinding =
     LintFinding(
       file = context.displayPath,

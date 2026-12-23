@@ -1,5 +1,6 @@
 package fbrgates.cli
 import com.mylocal.errorprone.{ErrorProneResult, ErrorProneScan}
+import fbrgates.rules.Severity
 import kyo.{Base64, Maybe, Span}
 
 import java.nio.charset.StandardCharsets
@@ -30,11 +31,12 @@ object ErrorProneWorker:
         CliOutcome(ExitCodes.Usage, header("usage") :: lines, Nil)
       case ErrorProneResult.Completed(report) =>
         val findingLines = report.findings.map { finding =>
-          s"FBRGATES_EP_FINDING ${encode(finding.file)} ${finding.line} ${encode(finding.rule)} ${finding.severity} ${encode(finding.message)}"
+          s"FBRGATES_EP_FINDING ${encode(finding.file)} ${finding.line} ${encode(finding.rule)} ${finding.severity.render} ${encode(finding.message)}"
         }
         val errorLines = report.errors.map(error => s"FBRGATES_EP_ERROR ${encode(error)}")
         val exitCode =
-          if report.errors.nonEmpty || report.findings.exists(_.severity == "error") then ExitCodes.FindingsAtError
+          if report.errors.nonEmpty || report.findings.exists(_.severity == Severity.Error) then
+            ExitCodes.FindingsAtError
           else ExitCodes.Clean
         CliOutcome(exitCode, header("completed") :: (findingLines ++ errorLines).toList, Nil)
       case ErrorProneResult.Incomplete(diagnostics) =>

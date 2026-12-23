@@ -1,6 +1,7 @@
 package com.mylocal.linter
 import com.github.javaparser.ast.body.{ClassOrInterfaceDeclaration, EnumDeclaration, RecordDeclaration}
 import com.mylocal.tooling.LintFinding
+import fbrgates.rules.Severity
 import kyo.Maybe
 
 import scala.jdk.CollectionConverters.*
@@ -80,7 +81,7 @@ object TypeOwnershipRules:
           file = context.displayPath,
           line = line,
           rule = "top-level-type-two-consumers",
-          severity = "warning",
+          severity = Severity.Warning,
           message =
             s"top-level $kindKeyword '$simpleName' has $consumers consuming file(s) in the repo; nest it in its owning type, or land it together with the 2+ consumers that justify top-level placement"
         )

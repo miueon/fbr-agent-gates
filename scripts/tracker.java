@@ -71,6 +71,8 @@ class tracker {
     }
 
     static final class Fail extends Exception {
+        private static final long serialVersionUID = 1L;
+
         Fail(String m) { super(m); }
     }
 

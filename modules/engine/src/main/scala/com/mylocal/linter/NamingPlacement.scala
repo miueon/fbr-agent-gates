@@ -27,6 +27,7 @@ import com.github.javaparser.ast.expr.{
 import com.github.javaparser.ast.stmt.{BlockStmt, ExpressionStmt, ReturnStmt, SwitchStmt}
 import com.github.javaparser.ast.{CompilationUnit, Modifier, Node}
 import com.mylocal.tooling.LintFinding
+import fbrgates.rules.Severity
 import kyo.{Absent, Maybe, Present, Result}
 
 import java.nio.file.Files
@@ -161,7 +162,7 @@ object NamingPlacementRules:
         rule = "no-narrative-class-javadoc",
         message =
           s"class Javadoc for '${classDecl.getNameAsString}' only restates its own name. Decision question: which invariant, ownership boundary, lifecycle or failure behaviour does a reader need that the name cannot carry? State that, or drop the comment",
-        severity = "warning"
+        severity = Severity.Warning
       )
     }
 
@@ -177,7 +178,7 @@ object NamingPlacementRules:
           rule = "advisory-closed-set-string-state",
           message =
             s"'$name' is compared against ${literals.size} literal values ($sample). Decision question: is this set closed and owned here, so an enum would make the alternatives typed and exhaustive, or is it genuinely open/extensible external input whose contract belongs in documentation and validation?",
-          severity = "warning"
+          severity = Severity.Warning
         )
       }
 

@@ -1,6 +1,7 @@
 package com.mylocal.tooling
 
 import caseapp.core.parser.Parser
+import fbrgates.rules.Severity
 import kyo.{Absent, Maybe, Present, Result}
 
 import java.nio.file.Path
@@ -10,18 +11,18 @@ case class LintFinding(
     line: Int,
     rule: String,
     message: String,
-    severity: String = "error"
+    severity: Severity = Severity.Error
 ):
   def render: String =
     val location       = if line > 0 then s"$file:$line" else file
-    val advisoryMarker = if severity == "warning" then "[advisory] " else ""
+    val advisoryMarker = if severity == Severity.Warning then "[advisory] " else ""
     s"$location: ${rule}: $advisoryMarker$message"
 
 case class ScanReport(
     findings: Seq[LintFinding],
     errors: Seq[String] = Nil
 ):
-  def hasFailures: Boolean = findings.exists(_.severity != "warning") || errors.nonEmpty
+  def hasFailures: Boolean = findings.exists(_.severity != Severity.Warning) || errors.nonEmpty
 
 case class ScanCliOptions(
     filePaths: Seq[String],

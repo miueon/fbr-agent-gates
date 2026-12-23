@@ -1,4 +1,6 @@
 package fbrgates.cli
+
+import fbrgates.rules.{EngineId, Severity}
 import kyo.{Absent, Json, Maybe, Present}
 
 final case class AstGrepPosWire(line: Double, column: Double) derives kyo.Schema
@@ -22,9 +24,9 @@ object AstGrepFinding:
   private def toFinding(wire: AstGrepWire, witness: String): Maybe[Finding] =
     if wire.file.isEmpty || wire.ruleId.isEmpty then Absent
     else
-      val file            = if wire.file.startsWith("./") then wire.file.substring(2) else wire.file
-      val severity        = wire.severity.map(Severity.fromRender).getOrElse(Severity.Warning)
-      val message         = wire.message.orElse(wire.note).getOrElse("").trim
+      val file     = if wire.file.startsWith("./") then wire.file.substring(2) else wire.file
+      val severity = wire.severity.map(s => Severity.fromRender(s).getOrElse(Severity.Info)).getOrElse(Severity.Warning)
+      val message  = wire.message.orElse(wire.note).getOrElse("").trim
       val startLineZero   = wire.range.flatMap(_.start).map(_.line.toLong).getOrElse(0L)
       val startColumnZero = wire.range.flatMap(_.start).map(_.column.toLong).getOrElse(0L)
       val endLineZero     = wire.range.flatMap(_.end).map(_.line.toLong).getOrElse(startLineZero)

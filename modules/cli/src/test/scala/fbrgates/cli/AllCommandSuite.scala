@@ -1,5 +1,5 @@
 package fbrgates.cli
-import fbrgates.rules.{LedgerStatus, RuleLedger}
+import fbrgates.rules.{EngineId, LedgerStatus, RuleLedger}
 import kyo.{Absent, Present, Result}
 
 class AllCommandSuite extends munit.FunSuite:
@@ -65,18 +65,18 @@ class AllCommandSuite extends munit.FunSuite:
         assertEquals(total, 116)
         assertEquals(live, 112)
         assertEquals(retired, 4)
-        val perEngine = RuleLedger.knownEngines.map(engine => RuleLedger.engineCounts(rows, engine))
+        val perEngine = EngineId.values.toList.map(engine => RuleLedger.engineCounts(rows, engine))
         assertEquals(perEngine.map(_._1).sum, 116)
         assertEquals(perEngine.map(_._2).sum, 112)
         assertEquals(perEngine.map(_._3).sum, 4)
         assert(
           rows.exists(row =>
-            row.ruleId == "no-boolean-flag-state" && row.engine == "ast-grep" && row.status == LedgerStatus.Live
+            row.ruleId == "no-boolean-flag-state" && row.engine == EngineId.AstGrep && row.status == LedgerStatus.Live
           )
         )
         assert(
           rows.exists(row =>
-            row.ruleId == "no-boolean-flag-state" && row.engine == "error-prone" && row.status == LedgerStatus.Live
+            row.ruleId == "no-boolean-flag-state" && row.engine == EngineId.ErrorProne && row.status == LedgerStatus.Live
           )
         )
         assertEquals(RuleLedger.duplicateLiveDefects(rows), Nil)

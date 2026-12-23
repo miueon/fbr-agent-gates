@@ -1,4 +1,6 @@
 package fbrgates.cli
+
+import fbrgates.rules.{EngineId, Severity}
 import kyo.Present
 
 class FindingContractSuite extends munit.FunSuite:

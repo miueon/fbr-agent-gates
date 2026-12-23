@@ -1,6 +1,6 @@
 package fbrgates.cli
 import caseapp.core.parser.Parser
-import fbrgates.rules.RuleLedger
+import fbrgates.rules.{EngineId, RuleLedger}
 import kyo.*
 
 import java.nio.file.{Path, Paths}

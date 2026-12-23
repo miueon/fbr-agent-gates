@@ -1,4 +1,6 @@
 package fbrgates.cli
+
+import fbrgates.rules.EngineId
 import kyo.{Absent, Present, Result}
 
 object CliArgs:
@@ -17,9 +19,9 @@ object CliArgs:
       case Present(parsed) => Result.succeed(parsed)
       case Absent          => Result.fail(usageOutcome(s"unknown format $value (expected human|json)"))
 
-  def parseEngineValue(value: String): Result[CliOutcome, String] =
+  def parseEngineValue(value: String): Result[CliOutcome, EngineId] =
     EngineId.fromRender(value) match
-      case Present(parsed) => Result.succeed(parsed.render)
+      case Present(parsed) => Result.succeed(parsed)
       case Absent => Result.fail(usageOutcome(s"unknown engine $value (expected ast-grep|java-lint|error-prone)"))
 
   def ruleIds(value: String): Set[String] =

@@ -1,4 +1,6 @@
 package fbrgates.cli
+
+import fbrgates.rules.{EngineId, Severity}
 import kyo.*
 
 import java.nio.charset.StandardCharsets
@@ -116,10 +118,7 @@ object ErrorProneCommand:
       line = line,
       span = Absent,
       rule = rule,
-      severity = severity match
-        case "warning" => Severity.Warning
-        case "error"   => Severity.Error
-        case other     => Severity.fromRender(other),
+      severity = Severity.fromRender(severity).getOrElse(Severity.Info),
       engine = EngineId.ErrorProne,
       message = message,
       witness = s"error-prone@$rule"

@@ -1,5 +1,6 @@
 package fbrgates.cli
 import com.mylocal.tooling.{LintFinding, ScanReport}
+import fbrgates.rules.{EngineId, Severity}
 import kyo.Absent
 
 class JavaLintCommandSuite extends munit.FunSuite:
@@ -17,7 +18,7 @@ class JavaLintCommandSuite extends munit.FunSuite:
 
   test("a finding maps to the 009 record with the java-lint rule witness and no invented span"):
     val mapped = JavaLintCommand.toFinding(
-      LintFinding("backend/A.java", 12, "prefer-strings-format", "Use format.", "warning")
+      LintFinding("backend/A.java", 12, "prefer-strings-format", "Use format.", Severity.Warning)
     )
     assertEquals(mapped.file, "backend/A.java")
     assertEquals(mapped.line, 12)
@@ -27,18 +28,18 @@ class JavaLintCommandSuite extends munit.FunSuite:
     assertEquals(mapped.witness, "java-lint@prefer-strings-format")
     assertEquals(mapped.message, "Use format.")
     assertEquals(
-      JavaLintCommand.toFinding(LintFinding("B.java", 3, "NO_SYSTEM_OUT", "No.", "error")).severity,
+      JavaLintCommand.toFinding(LintFinding("B.java", 3, "NO_SYSTEM_OUT", "No.", Severity.Error)).severity,
       Severity.Error
     )
 
   test("report exit follows the CLI contract: error findings 1, warnings-only 0"):
     val warningOnly = JavaLintCommand.reportOutcome(
-      ScanReport(List(LintFinding("A.java", 1, "logger-field-shape", "Shape.", "warning")))
+      ScanReport(List(LintFinding("A.java", 1, "logger-field-shape", "Shape.", Severity.Warning)))
     )
     assertEquals(warningOnly.exitCode, ExitCodes.Clean)
     assertEquals(warningOnly.stderr, Nil)
     val errorFinding = JavaLintCommand.reportOutcome(
-      ScanReport(List(LintFinding("A.java", 1, "NO_SYSTEM_OUT", "No.", "error")))
+      ScanReport(List(LintFinding("A.java", 1, "NO_SYSTEM_OUT", "No.", Severity.Error)))
     )
     assertEquals(errorFinding.exitCode, ExitCodes.FindingsAtError)
 

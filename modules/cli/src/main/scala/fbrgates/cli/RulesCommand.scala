@@ -1,6 +1,6 @@
 package fbrgates.cli
 import caseapp.core.parser.Parser
-import fbrgates.rules.{LedgerStatus, RuleCorpus, RuleLedger}
+import fbrgates.rules.{EngineId, LedgerStatus, RuleCorpus, RuleLedger}
 import kyo.*
 
 import java.nio.charset.StandardCharsets
@@ -23,7 +23,7 @@ object RulesCommand:
     case "test" :: rest            => test(rest)
     case head :: _ => Sync.defer(CliArgs.usageOutcome(s"unknown rules subcommand $head (expected list|test)"))
 
-  private def parseEngineFilter(args: List[String]): Result[CliOutcome, Maybe[String]] =
+  private def parseEngineFilter(args: List[String]): Result[CliOutcome, Maybe[EngineId]] =
     if CliParsing.containsHelpToken(args) then Result.fail(CliArgs.helpOutcome(usageLines))
     else
       CliParsing.parse(args, Parser[RulesListOptions]).flatMap { (options, remaining) =>
@@ -54,7 +54,8 @@ object RulesCommand:
               val shown = engineFilter match
                 case Present(engine) => rows.filter(_.engine == engine)
                 case Absent          => rows
-              val rowLines = shown.map(row => s"${row.ruleId} ${row.engine} ${row.severity} ${row.status.render}")
+              val rowLines =
+                shown.map(row => s"${row.ruleId} ${row.engine.render} ${row.severity.render} ${row.status.render}")
               val (total, live, retired) = RuleLedger.counts(shown)
               val summary                = List(s"$total rows, $live live, $retired retired")
               CliOutcome(ExitCodes.Clean, rowLines ++ summary, Nil)
@@ -143,13 +144,14 @@ object RulesCommand:
     RuleLedger.packagedRows() match
       case Absent => failures += s"ast-grep: packaged ledger resource ${RuleLedger.resourcePath} is missing"
       case Present(rows) =>
-        val liveAstGrep = rows.filter(row => row.engine == "ast-grep" && row.status == LedgerStatus.Live).map(_.ruleId)
+        val liveAstGrep =
+          rows.filter(row => row.engine == EngineId.AstGrep && row.status == LedgerStatus.Live).map(_.ruleId)
         activeIds.foreach { id =>
           val count = liveAstGrep.count(_ == id)
           if count == 0 then failures += s"rule-ledger: ast-grep rule $id is missing from the ledger or not live"
           else if count > 1 then failures += s"rule-ledger: ast-grep rule $id appears $count times as live"
         }
-        rows.filter(row => row.engine == "ast-grep" && row.status == LedgerStatus.Retired).foreach { row =>
+        rows.filter(row => row.engine == EngineId.AstGrep && row.status == LedgerStatus.Retired).foreach { row =>
           if activeIds.contains(row.ruleId) then
             failures += s"rule-ledger: retired ast-grep rule ${row.ruleId} still has a corpus entry"
         }
