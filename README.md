@@ -22,9 +22,9 @@ Use subcommand `--help` for exact options, rule selection, JSON output, module o
 
 ## Agent workflow
 
-The unified acceptance gate is `bash lint.sh all --changed` (PRD-5 delivery target). It selects applicable staged, unstaged and nonignored untracked files relative to HEAD, including Java test sources, and dispatches Error Prone by owning Gradle module and source set. Run before committing. For a narrower task in a dirty checkout, pass explicit file paths instead. Use targeted Shape or JavaLint checks during edits when useful; run the combined acceptance gate once after edits, alongside the relevant build/test gate.
+The unified acceptance gate is `bash lint.sh all --changed`. It selects applicable staged, unstaged and nonignored untracked files relative to HEAD, including Java test sources, and dispatches Error Prone by owning Gradle module and source set. Run before committing. For a narrower task in a dirty checkout, pass explicit file paths instead. Use targeted Shape or JavaLint checks during edits when useful; run the combined acceptance gate once after edits, alongside the relevant build/test gate.
 
-For a harness with a Commands table and declarative gates, register `lint` as `bash lint.sh all --changed` and make it a required fast gate before `test`. No separate PowerShell bootstrap or harness-specific wrapper is needed. The published v0.1.0 release supports explicit file lists; the changed selector and mixed-module/test-classpath improvements are delivered together in the next release.
+For a harness with a Commands table and declarative gates, register `lint` as `bash lint.sh all --changed` and make it a required fast gate before `test`. No separate PowerShell bootstrap or harness-specific wrapper is needed.
 
 ## Installation and cache
 
