@@ -12,3 +12,5 @@ native/
 /dist/
 *.jar
 /bleep.yaml
+
+.metals/
