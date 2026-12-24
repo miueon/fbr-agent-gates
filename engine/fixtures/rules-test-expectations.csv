@@ -61,6 +61,11 @@ java-lint,BindTargetStaticMethodPositive.java,positive,managed-owner-no-static-m
 java-lint,CacheLoaderNoNullNearMissNegative.java,negative,cache-loader-no-null,-,
 java-lint,CacheLoaderNoNullNegative.java,negative,cache-loader-no-null,-,
 java-lint,CacheLoaderNoNullPositive.java,positive,cache-loader-no-null,8;12,
+java-lint,src/main/java/CatchReturnNullDedupPositive.java,positive,NO_PUBLIC_OR_DOMAIN_NULL_RETURN,6,dedup pair: catch-return-null stays silent on this line because NO_PUBLIC_OR_DOMAIN_NULL_RETURN already reports it
+java-lint,src/main/java/CatchReturnNullDedupPositive.java,negative,catch-return-null,-,dedup pair with NO_PUBLIC_OR_DOMAIN_NULL_RETURN on line 6
+java-lint,CatchReturnNullNegative.java,negative,catch-return-null,-,
+java-lint,CatchReturnNullNegative.java,positive,exception-branch-return,36,
+java-lint,CatchReturnNullPositive.java,positive,catch-return-null,10;18;27,
 java-lint,CollectorsToListNegative.java,negative,NO_COLLECTORS_TO_LIST,-,
 java-lint,CollectorsToListPositive.java,positive,NO_COLLECTORS_TO_LIST,10,
 java-lint,ContainerTypePostfixNamingNegative.java,negative,container-type-postfix-naming,-,
@@ -73,6 +78,8 @@ java-lint,DeterministicSchemaStyleNegative.java,negative,deterministic-schema-st
 java-lint,DeterministicSchemaStylePositive.java,positive,deterministic-schema-style,6;11;13;14;15;18;24,
 java-lint,DeterministicSchemaStyleSameLinePositive.java,positive,deterministic-schema-style,7,
 java-lint,DeterministicSchemaStyleUnownedPropertyNegative.java,negative,deterministic-schema-style,-,
+java-lint,ExceptionBranchReturnNegative.java,negative,exception-branch-return,-,legitimate-boundary negatives: generic Exception and RuntimeException and Throwable; DuplicateKeyException race; method-call translation; rethrow; multi-statement catch
+java-lint,ExceptionBranchReturnPositive.java,positive,exception-branch-return,12;20;28;36,
 java-lint,DtoApiFieldNoRawArrayNearMissNegative.java,negative,dto-api-field-no-raw-array,-,
 java-lint,DtoApiFieldNoRawArrayNegative.java,negative,dto-api-field-no-raw-array,-,
 java-lint,DtoApiFieldNoRawArrayPositive.java,positive,dto-api-field-no-raw-array,2,
@@ -126,6 +133,8 @@ java-lint,MultiStageStreamMapFilterPositive.java,positive,no-multi-stage-stream-
 java-lint,MultiStageStreamMapFilterPurePositive.java,positive,no-multi-stage-stream-map-filter,9,
 java-lint,MultiStageStreamMapFilterTerminalNegative.java,negative,no-multi-stage-stream-map-filter,-,
 java-lint,MultiStageStreamMapFilterTwoStageNegative.java,negative,no-multi-stage-stream-map-filter,-,
+java-lint,StreamIterateTerminalDropNegative.java,negative,stream-iterate-terminal-drop,-,negatives: 2-arg iterate; 3-arg iterate terminating in toList or forEach or count
+java-lint,StreamIterateTerminalDropPositive.java,positive,stream-iterate-terminal-drop,11;15;19,
 java-lint,NoDtoRecordContractNearMissNegative.java,negative,no-dto-record-contract,-,
 java-lint,NoDtoRecordContractNegative.java,negative,no-dto-record-contract,-,
 java-lint,NoDtoRecordContractPositive.java,positive,no-dto-record-contract,1,
@@ -135,10 +144,14 @@ java-lint,NoEnumConverterNullableForNotNullNestedPositive.java,positive,no-enumc
 java-lint,NoEnumConverterNullableForNotNullPositive.java,positive,no-enumconverter-nullable-for-notnull,3,
 java-lint,NoRawJdkConcurrencyNegative.java,negative,no-raw-jdk-concurrency,-,
 java-lint,NoRawJdkConcurrencyPositive.java,positive,no-raw-jdk-concurrency,7;9;10;11;12,
+java-lint,NoRawJdkConcurrencyParallelNegative.java,negative,no-raw-jdk-concurrency,-,issue 035 extension negatives: StreamSupport.stream with false; sequential pipeline; Executor.submit; unrelated domain parallel()
+java-lint,NoRawJdkConcurrencyParallelPositive.java,positive,no-raw-jdk-concurrency,13;17;21,issue 035 extension shapes: Stream.parallel x2 and StreamSupport.stream with true
 java-lint,NoRedundantEnumConverterNullCheckNearMissNegative.java,negative,no-redundant-enumconverter-null-check,-,
 java-lint,NoRedundantEnumConverterNullCheckPositive.java,positive,no-redundant-enumconverter-null-check,3,
 java-lint,NoRedundantEnumConverterNullCheckTernaryDefaultPositive.java,positive,no-redundant-enumconverter-null-check,3,
 java-lint,NoRedundantEnumConverterNullCheckTernaryPositive.java,positive,no-redundant-enumconverter-null-check,3,
+java-lint,NoRedundantBlankHelperNegative.java,negative,no-redundant-blank-helper,-,near-miss negatives: trim().isEmpty(); isBlank only; extra condition; wrapped helper; single operand; cross-parameter; multi-statement; package-private
+java-lint,NoRedundantBlankHelperPositive.java,positive,no-redundant-blank-helper,7;11,
 java-lint,NoRedundantNullabilityMethodReferenceNegative.java,negative,no-redundant-nullability-on-proven-notnull,-,
 java-lint,NoRedundantNullabilityOnProvenNotNullNegative.java,negative,no-redundant-nullability-on-proven-notnull,-,
 java-lint,NoRedundantNullabilityOnProvenNotNullPositive.java,positive,no-redundant-nullability-on-proven-notnull,4;11;20;30;35;40;46,
@@ -147,6 +160,8 @@ java-lint,NoRedundantNullabilityPublicOpenNegative.java,negative,no-redundant-nu
 java-lint,NoSystemOutNegative.java,negative,NO_SYSTEM_OUT,-,
 java-lint,NoSystemOutPositive.java,positive,NO_SYSTEM_OUT,3;4,
 java-lint,NullReturnNegative.java,negative,NO_PUBLIC_OR_DOMAIN_NULL_RETURN,-,
+java-lint,NoInjectedFieldNullGuardNegative.java,negative,no-injected-field-null-guard,-,exclusions: Nullable-annotated Inject field; Optional-typed Inject field; parameter guards; unrelated field access
+java-lint,NoInjectedFieldNullGuardPositive.java,positive,no-injected-field-null-guard,10;13,
 java-lint,OrphanPrivateHelperOverloadPositive.java,positive,orphan-private-helper,10,
 java-lint,OrphanPrivateHelperPositive.java,positive,orphan-private-helper,6,
 java-lint,PreferCollectionUtilNullEmptyCheckNearMissNegative.java,negative,prefer-collectionutil-null-empty-check,-,
@@ -158,6 +173,8 @@ java-lint,PreferCollectionUtilSafeListPositive.java,positive,prefer-collectionut
 java-lint,PreferCorengCollectionsNegative.java,negative,prefer-coreng-collection-constructors,-,
 java-lint,PreferCorengCollectionsPositive.java,positive,prefer-coreng-collection-constructors,8;9;10,
 java-lint,PreferCorengCollectionsPositive.java,positive,prefer-strings-format,11,second target rule firing in the collections fixture; String.format is prescribed as Strings.format
+java-lint,RepeatedDecodeInMethodNegative.java,negative,repeated-decode-in-method,-,negatives: cross-method repetition; intervening argument-root assignment; distinct arguments; distinct types; distinct receivers; non-decode calls
+java-lint,RepeatedDecodeInMethodPositive.java,positive,repeated-decode-in-method,8;14;20,
 java-lint,PreferEnumConverterNullableSameNameDefaultPositive.java,positive,prefer-enumconverter-nullable-same-name,3,
 java-lint,PreferEnumConverterNullableSameNameIfPositive.java,positive,prefer-enumconverter-nullable-same-name,3,
 java-lint,PreferEnumConverterNullableSameNameNearMissNegative.java,negative,prefer-enumconverter-nullable-same-name,-,

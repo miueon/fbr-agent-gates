@@ -272,7 +272,9 @@ object NamingPlacementRules:
       val isRaw =
         rawJdkConcurrencyMethodNames.contains(call.getNameAsString) ||
           (rawJdkExecutorFactoryNames.contains(call.getNameAsString) && scopeText.endsWith("Executors")) ||
-          (call.getNameAsString == "mapConcurrent" && scopeText.contains("Gatherers"))
+          (call.getNameAsString == "mapConcurrent" && scopeText.contains("Gatherers")) ||
+          isParallelStreamCall(call) ||
+          isTrueParallelStreamSupportCall(call)
       Maybe
         .when(isRaw)(
           LintFinding(
@@ -842,6 +844,28 @@ object NamingPlacementRules:
 
   private val rawJdkConcurrencyTypeNames =
     Set("Thread", "ForkJoinPool", "ThreadPoolExecutor", "ScheduledThreadPoolExecutor")
+
+  // Stream.parallel(): no-arg `parallel` on a scope that is itself a stream source or pipeline
+  private def isParallelStreamCall(call: MethodCallExpr): Boolean =
+    call.getNameAsString == "parallel" &&
+      call.getArguments.isEmpty &&
+      call.getScope.toMaybe.exists { scope =>
+        val scopeText = scope.toString
+        scopeText.contains(".stream()") ||
+        scopeText.contains(".parallelStream()") ||
+        scopeText.startsWith("Stream.") ||
+        (scope.isInstanceOf[MethodCallExpr] && scope.asInstanceOf[MethodCallExpr].getNameAsString == "stream")
+      }
+
+  // StreamSupport.stream(spliterator, true): the literal `true` opts into the common ForkJoinPool
+  private def isTrueParallelStreamSupportCall(call: MethodCallExpr): Boolean =
+    call.getNameAsString == "stream" &&
+      call.getArguments.size == 2 &&
+      call.getScope.toMaybe.exists(scope =>
+        scope.toString == "StreamSupport" || scope.toString.endsWith(".StreamSupport")
+      ) &&
+      call.getArgument(1).isInstanceOf[com.github.javaparser.ast.expr.BooleanLiteralExpr] &&
+      call.getArgument(1).asBooleanLiteralExpr().getValue
 
   private def foreignLoggerClassLiteral(field: FieldDeclaration): Maybe[String] =
     val enclosingName = field.findAncestor(classOf[TypeDeclaration[?]]).toMaybe.map(_.getNameAsString)

@@ -2,12 +2,15 @@ package com.mylocal.linter
 import com.github.javaparser.ast.Node
 import com.github.javaparser.ast.body.{ClassOrInterfaceDeclaration, FieldDeclaration, MethodDeclaration}
 import com.github.javaparser.ast.expr.{
+  AssignExpr,
   BinaryExpr,
+  CastExpr,
   ConditionalExpr,
   EnclosedExpr,
   Expression,
   FieldAccessExpr,
   LambdaExpr,
+  LiteralExpr,
   MethodCallExpr,
   MethodReferenceExpr,
   NameExpr,
@@ -17,6 +20,7 @@ import com.github.javaparser.ast.expr.{
 }
 import com.github.javaparser.ast.stmt.{
   BlockStmt,
+  CatchClause,
   ExpressionStmt,
   IfStmt,
   ReturnStmt,
@@ -26,6 +30,7 @@ import com.github.javaparser.ast.stmt.{
 }
 import com.github.javaparser.resolution.declarations.{ResolvedEnumConstantDeclaration, ResolvedValueDeclaration}
 import com.mylocal.tooling.LintFinding
+import fbrgates.rules.Severity
 import kyo.{Absent, Maybe, Present, Result}
 
 import scala.jdk.CollectionConverters.*
@@ -65,23 +70,45 @@ final case class SafeListMatch(
     listExpression: Expression
 )
 
+final case class InjectedFieldNullGuardMatch(
+    lineNode: Node,
+    fieldName: String,
+    checkedExpression: Expression
+)
+
+final case class RedundantBlankHelperMatch(
+    lineNode: Node,
+    methodName: String,
+    parameterName: String
+)
+
+final case class CatchReturnNullMatch(
+    lineNode: Node,
+    methodName: String,
+    caughtTypeName: String
+)
+
+final case class ExceptionBranchReturnMatch(
+    lineNode: Node,
+    methodName: String,
+    caughtTypeName: String,
+    returnedExpression: Expression
+)
+
+final case class RepeatedDecodeMatch(
+    lineNode: Node,
+    decodeCallText: String,
+    firstDecodeLine: Int
+)
+
 object NullabilityRules:
   val scanPublicOrDomainNullReturn: RuleScan = (context, fileIndex, _) =>
-    val isDomainPath = context.displayPath.contains("/domain/") || context.displayPath.contains("""\domain\""")
-    val isMainPath   = context.displayPath.contains("/src/main/") || context.displayPath.contains("""\src\main\""")
-
     fileIndex.returnStatements.collect {
       case returnStmt
           if returnStmt.getExpression.toMaybe.exists(_.isInstanceOf[NullLiteralExpr]) &&
-            returnStmt.findAncestor(classOf[MethodDeclaration]).toMaybe.exists { method =>
-              val inWebServiceImpl = method
-                .findAncestor(classOf[ClassOrInterfaceDeclaration])
-                .toMaybe
-                .exists(_.getNameAsString.endsWith("WebServiceImpl"))
-              !inWebServiceImpl && ((isMainPath && method.isPublic) || isDomainPath)
-            } =>
+            publicOrDomainNullReturnMethod(returnStmt).exists(isPublicOrDomainNullReturnable(context, _)) =>
         val methodName =
-          returnStmt.findAncestor(classOf[MethodDeclaration]).toMaybe.map(_.getNameAsString).getOrElse("<unknown>")
+          publicOrDomainNullReturnMethod(returnStmt).map(_.getNameAsString).getOrElse("<unknown>")
         LintFinding(
           file = context.displayPath,
           line = lineOf(returnStmt),
@@ -90,6 +117,65 @@ object NullabilityRules:
             s"method '$methodName' returns null; prefer Optional, Either, or a real value contract (only classes named `*WebServiceImpl` are exempt)"
         )
     }
+
+  val scanNoInjectedFieldNullGuard: RuleScan = (context, fileIndex, _) =>
+    fileIndex.methodDeclarations
+      .flatMap { method =>
+        methodBody(method).toChunk.flatMap { body =>
+          body.findAll(classOf[BinaryExpr]).asScala.toSeq.flatMap(injectedFieldNullGuardMatch(_, method))
+        }
+      }
+      .map(injectedFieldNullGuardFinding(context, _))
+      .distinctBy(finding => (finding.line, finding.message))
+
+  val noInjectedFieldNullGuardApplicable: JavaLintContext => Boolean = context =>
+    isProductionJavaNonTestOrFixturePath(context.displayPath)
+
+  val scanNoRedundantBlankHelper: RuleScan = (context, fileIndex, _) =>
+    fileIndex.methodDeclarations
+      .flatMap(noRedundantBlankHelperMatch)
+      .map(noRedundantBlankHelperFinding(context, _))
+
+  val noRedundantBlankHelperApplicable: JavaLintContext => Boolean = context =>
+    isProductionJavaNonTestOrFixturePath(context.displayPath)
+
+  val scanCatchReturnNull: RuleScan = (context, fileIndex, _) =>
+    val reportedElsewhere = publicOrDomainNullReturnLines(context, fileIndex)
+    fileIndex.methodDeclarations
+      .flatMap { method =>
+        methodBody(method).toChunk.flatMap { body =>
+          body.findAll(classOf[CatchClause]).asScala.toSeq.flatMap(catchReturnNullMatch(_, method))
+        }
+      }
+      .filterNot(matchResult => reportedElsewhere.contains(lineOf(matchResult.lineNode)))
+      .map(catchReturnNullFinding(context, _))
+
+  val catchReturnNullApplicable: JavaLintContext => Boolean = context =>
+    isProductionJavaNonTestOrFixturePath(context.displayPath)
+
+  val scanExceptionBranchReturn: RuleScan = (context, fileIndex, _) =>
+    fileIndex.methodDeclarations
+      .flatMap { method =>
+        methodBody(method).toChunk.flatMap { body =>
+          body.findAll(classOf[CatchClause]).asScala.toSeq.flatMap(exceptionBranchReturnMatch(_, method))
+        }
+      }
+      .map(exceptionBranchReturnFinding(context, _))
+
+  val exceptionBranchReturnApplicable: JavaLintContext => Boolean = context =>
+    isProductionJavaNonTestOrFixturePath(context.displayPath)
+
+  val scanRepeatedDecodeInMethod: RuleScan = (context, fileIndex, _) =>
+    fileIndex.methodDeclarations
+      .flatMap { method =>
+        methodBody(method).toChunk.flatMap { body =>
+          repeatedDecodeMatches(body.findAll(classOf[MethodCallExpr]).asScala.toSeq)
+        }
+      }
+      .map(repeatedDecodeFinding(context, _))
+
+  val repeatedDecodeInMethodApplicable: JavaLintContext => Boolean = context =>
+    isProductionJavaNonTestOrFixturePath(context.displayPath)
 
   val scanDbPrimaryKeyNoNotNull: RuleScan = (context, fileIndex, _) =>
     fileIndex.fieldDeclarations.collect {
@@ -311,6 +397,195 @@ object NullabilityRules:
 
   val preferCollectionUtilSafeListApplicable: JavaLintContext => Boolean = context =>
     isProductionJavaNonTestOrFixturePath(context.displayPath)
+
+  private def publicOrDomainNullReturnMethod(returnStmt: ReturnStmt): Maybe[MethodDeclaration] =
+    returnStmt.findAncestor(classOf[MethodDeclaration]).toMaybe
+
+  private def isPublicOrDomainNullReturnable(context: JavaLintContext, method: MethodDeclaration): Boolean =
+    val isDomainPath = context.displayPath.contains("/domain/") || context.displayPath.contains("""\domain\""")
+    val isMainPath   = context.displayPath.contains("/src/main/") || context.displayPath.contains("""\src\main\""")
+    val inWebServiceImpl = method
+      .findAncestor(classOf[ClassOrInterfaceDeclaration])
+      .toMaybe
+      .exists(_.getNameAsString.endsWith("WebServiceImpl"))
+    !inWebServiceImpl && ((isMainPath && method.isPublic) || isDomainPath)
+
+  // catch-return-null yields every line NO_PUBLIC_OR_DOMAIN_NULL_RETURN already reports, so the two never double-fire
+  private def publicOrDomainNullReturnLines(context: JavaLintContext, fileIndex: JavaLintFileIndex): Set[Int] =
+    fileIndex.returnStatements
+      .filter(returnStmt => returnStmt.getExpression.toMaybe.exists(_.isInstanceOf[NullLiteralExpr]))
+      .filter(returnStmt =>
+        publicOrDomainNullReturnMethod(returnStmt).exists(isPublicOrDomainNullReturnable(context, _))
+      )
+      .map(lineOf)
+      .toSet
+
+  private def declaringInjectedFields(method: MethodDeclaration): Map[String, FieldDeclaration] =
+    method
+      .findAncestor(classOf[ClassOrInterfaceDeclaration])
+      .toMaybe
+      .map { declaringClass =>
+        declaringClass.getFields.asScala.toSeq
+          .filter(field => hasAnnotation(field, "Inject") && !hasAnnotation(field, "Nullable"))
+          .filterNot(field => rawTypeText(field.getElementType.asString) == "Optional")
+          .flatMap(field => field.getVariables.asScala.toSeq.map(variable => variable.getNameAsString -> field))
+          .toMap
+      }
+      .getOrElse(Map.empty)
+
+  private def injectedFieldNullGuardMatch(
+      binaryExpr: BinaryExpr,
+      method: MethodDeclaration
+  ): Maybe[InjectedFieldNullGuardMatch] =
+    for
+      checkedExpression <- nullComparedExpression(binaryExpr, BinaryExpr.Operator.EQUALS)
+        .orElse(nullComparedExpression(binaryExpr, BinaryExpr.Operator.NOT_EQUALS))
+      fieldName     <- directReceiverName(checkedExpression)
+      injectedField <- Maybe.fromOption(declaringInjectedFields(method).get(fieldName))
+    yield InjectedFieldNullGuardMatch(binaryExpr, fieldName, checkedExpression)
+
+  private def noRedundantBlankHelperMatch(method: MethodDeclaration): Maybe[RedundantBlankHelperMatch] =
+    Maybe.when(method.isPrivate)(method).flatMap { privateMethod =>
+      for
+        body <- methodBody(privateMethod)
+        parameterName <- Maybe.when(privateMethod.getParameters.size == 1)(
+          privateMethod.getParameter(0).getNameAsString
+        )
+        returnStmt <- Maybe.when(body.getStatements.size == 1)(body.getStatement(0)).collect {
+          case returnStmt: ReturnStmt =>
+            returnStmt
+        }
+        expression <- returnStmt.getExpression.toMaybe
+        if isRedundantBlankCheck(expression, parameterName)
+      yield RedundantBlankHelperMatch(returnStmt, privateMethod.getNameAsString, parameterName)
+    }
+
+  private def isRedundantBlankCheck(expression: Expression, parameterName: String): Boolean =
+    unwrapExpression(expression) match
+      case binaryExpr: BinaryExpr if binaryExpr.getOperator == BinaryExpr.Operator.OR =>
+        (isNullCheckOnParameter(binaryExpr.getLeft, parameterName) &&
+          isBlankCallOnParameter(binaryExpr.getRight, parameterName)) ||
+        (isNullCheckOnParameter(binaryExpr.getRight, parameterName) &&
+          isBlankCallOnParameter(binaryExpr.getLeft, parameterName))
+      case _ =>
+        false
+
+  private def isNullCheckOnParameter(expression: Expression, parameterName: String): Boolean =
+    nullComparedExpression(expression, BinaryExpr.Operator.EQUALS).exists(isParameterReference(_, parameterName))
+
+  private def isBlankCallOnParameter(expression: Expression, parameterName: String): Boolean =
+    unwrapExpression(expression) match
+      case methodCallExpr: MethodCallExpr =>
+        methodCallExpr.getNameAsString == "isBlank" &&
+        methodCallExpr.getArguments.isEmpty &&
+        methodCallExpr.getScope.toMaybe.exists(isParameterReference(_, parameterName))
+      case _ =>
+        false
+
+  private def caughtTypeName(catchClause: CatchClause): String =
+    catchClause.getParameter.getType.asString
+
+  // the nearest enclosing MethodDeclaration of the catch clause must be the very method being scanned, so a catch
+  // nested inside a lambda or anonymous class body is never attributed to the outer method
+  private def enclosingMethodBeneath(catchClause: CatchClause, boundary: MethodDeclaration): Maybe[MethodDeclaration] =
+    catchClause.findAncestor(classOf[MethodDeclaration]).toMaybe.filter(_ == boundary)
+
+  private def catchReturnNullMatch(
+      catchClause: CatchClause,
+      method: MethodDeclaration
+  ): Maybe[CatchReturnNullMatch] =
+    val isPrivateNonNullable = !method.isPublic && !hasAnnotation(method, "Nullable")
+    for
+      _ <- Maybe.when(isPrivateNonNullable && enclosingMethodBeneath(catchClause, method).contains(method))(())
+      returnStmt <- Maybe.fromOption(
+        catchClause.getBody.getStatements.asScala.toSeq.collectFirst { case returnStmt: ReturnStmt =>
+          returnStmt
+        }
+      )
+      expression <- returnStmt.getExpression.toMaybe
+      if isNullLiteral(expression)
+    yield CatchReturnNullMatch(returnStmt, method.getNameAsString, caughtTypeName(catchClause))
+
+  private def exceptionBranchReturnMatch(
+      catchClause: CatchClause,
+      method: MethodDeclaration
+  ): Maybe[ExceptionBranchReturnMatch] =
+    val statements     = catchClause.getBody.getStatements.asScala.toSeq
+    val isSingleReturn = statements.sizeIs == 1 && statements.head.isInstanceOf[ReturnStmt]
+    for
+      returnStmt <- Maybe.when(isSingleReturn)(statements.head).collect { case returnStmt: ReturnStmt => returnStmt }
+      expression <- returnStmt.getExpression.toMaybe
+      if !isNullLiteral(expression) && isFixedValueExpression(expression)
+      caughtType   = caughtTypeName(catchClause)
+      caughtSimple = rawTypeText(caughtType)
+      if !genericCaughtTypeNames.contains(caughtSimple) &&
+        !duplicateKeyExceptionTypes.contains(caughtSimple) &&
+        !enclosingMethodBeneath(catchClause, method).exists(_.isPublic)
+    yield ExceptionBranchReturnMatch(returnStmt, method.getNameAsString, caughtType, expression)
+
+  // name, field access, literal or enum constant: a value the catch branch substitutes for the failure
+  private def isFixedValueExpression(expression: Expression): Boolean =
+    unwrapExpression(expression) match
+      case _: NameExpr | _: FieldAccessExpr | _: LiteralExpr | _: CastExpr =>
+        true
+      case _ =>
+        false
+
+  private val genericCaughtTypeNames = Set("Exception", "RuntimeException", "Throwable", "Error")
+
+  // DuplicateKeyException catches are the sanctioned race-handling idiom and return a default on purpose
+  private val duplicateKeyExceptionTypes = Set("DuplicateKeyException")
+
+  private val decodeMethodNames = Set("fromJSON", "readValue", "decode", "parse")
+
+  private def decodeCallKey(methodCallExpr: MethodCallExpr): Maybe[String] =
+    Maybe
+      .when(decodeMethodNames.contains(methodCallExpr.getNameAsString) && methodCallExpr.getArguments.size >= 1)(
+        s"${methodCallExpr.getScope.toMaybe.map(_.toString).getOrElse("")}.${methodCallExpr.getNameAsString}(${methodCallExpr.getArguments.asScala.toSeq.map(_.toString).mkString(",")})"
+      )
+      .filter(_.nonEmpty)
+
+  private def repeatedDecodeMatches(methodCalls: Seq[MethodCallExpr]): Seq[RepeatedDecodeMatch] =
+    val (firstSeen, repeated) =
+      methodCalls.sortBy(lineOf).foldLeft((Map.empty[String, Int], Nil: List[RepeatedDecodeMatch])) {
+        case ((seen, found), methodCallExpr) =>
+          decodeCallKey(methodCallExpr) match
+            case Present(key) =>
+              Maybe.fromOption(seen.get(key)) match
+                case Present(firstLine) =>
+                  if argumentRootReassignedBetween(methodCallExpr, firstLine) then (seen, found)
+                  else (seen, RepeatedDecodeMatch(methodCallExpr, key, firstLine) :: found)
+                case Absent =>
+                  (seen.updated(key, lineOf(methodCallExpr)), found)
+            case Absent =>
+              (seen, found)
+      }
+    repeated.reverse
+
+  private def argumentRootReassignedBetween(methodCallExpr: MethodCallExpr, firstLine: Int): Boolean =
+    val roots = methodCallExpr.getArguments.asScala.toSeq.flatMap(argumentRootName(_).toChunk)
+    val line  = lineOf(methodCallExpr)
+    methodCallExpr
+      .findAncestor(classOf[MethodDeclaration])
+      .toMaybe
+      .map { method =>
+        methodBody(method).toChunk.exists { body =>
+          body
+            .findAll(classOf[AssignExpr])
+            .asScala
+            .toSeq
+            .exists(assign =>
+              lineOf(assign) > firstLine && lineOf(assign) < line && roots.contains(assign.getTarget.toString)
+            )
+        }
+      }
+      .getOrElse(true)
+
+  private def argumentRootName(expression: Expression): Maybe[String] =
+    unwrapExpression(expression) match
+      case nameExpr: NameExpr               => Present(nameExpr.getNameAsString)
+      case fieldAccessExpr: FieldAccessExpr => Present(fieldAccessExpr.getScope.toString)
+      case _                                => Absent
 
   private def nullableConditionalBranches(conditionalExpr: ConditionalExpr): Maybe[(Expression, Expression)] =
     nullComparedExpression(conditionalExpr.getCondition, BinaryExpr.Operator.EQUALS)
@@ -916,6 +1191,63 @@ object NullabilityRules:
       line = lineOf(matchResult.lineNode),
       rule = "prefer-collectionutil-safe-list",
       message = s"nullable list defaulting to List.of() can use CollectionUtil.safeList(${matchResult.listExpression})"
+    )
+
+  private def injectedFieldNullGuardFinding(
+      context: JavaLintContext,
+      matchResult: InjectedFieldNullGuardMatch
+  ): LintFinding =
+    LintFinding(
+      file = context.displayPath,
+      line = lineOf(matchResult.lineNode),
+      rule = "no-injected-field-null-guard",
+      message =
+        s"injected field '${matchResult.fieldName}' is non-null by contract; remove the null guard on '${matchResult.checkedExpression}' (annotate the field @Nullable if absence is intentional)"
+    )
+
+  private def noRedundantBlankHelperFinding(
+      context: JavaLintContext,
+      matchResult: RedundantBlankHelperMatch
+  ): LintFinding =
+    LintFinding(
+      file = context.displayPath,
+      line = lineOf(matchResult.lineNode),
+      rule = "no-redundant-blank-helper",
+      message =
+        s"private helper '${matchResult.methodName}' only duplicates core-ng Strings.isBlank; inline Strings.isBlank(${matchResult.parameterName}) at its call sites and delete the helper"
+    )
+
+  private def catchReturnNullFinding(context: JavaLintContext, matchResult: CatchReturnNullMatch): LintFinding =
+    LintFinding(
+      file = context.displayPath,
+      line = lineOf(matchResult.lineNode),
+      rule = "catch-return-null",
+      message =
+        s"'${matchResult.methodName}' returns null from a catch of ${matchResult.caughtTypeName}; return Optional, a Result value, or rethrow instead of flattening the failure into an absent value",
+      severity = Severity.Warning
+    )
+
+  private def exceptionBranchReturnFinding(
+      context: JavaLintContext,
+      matchResult: ExceptionBranchReturnMatch
+  ): LintFinding =
+    LintFinding(
+      file = context.displayPath,
+      line = lineOf(matchResult.lineNode),
+      rule = "exception-branch-return",
+      message =
+        s"catch of ${matchResult.caughtTypeName} in '${matchResult.methodName}' returns a fixed value (${matchResult.returnedExpression}); let the specific exception propagate, translate it at the boundary, or handle the failure explicitly",
+      severity = Severity.Warning
+    )
+
+  private def repeatedDecodeFinding(context: JavaLintContext, matchResult: RepeatedDecodeMatch): LintFinding =
+    LintFinding(
+      file = context.displayPath,
+      line = lineOf(matchResult.lineNode),
+      rule = "repeated-decode-in-method",
+      message =
+        s"'${matchResult.decodeCallText}' is decoded again although the same call already ran on line ${matchResult.firstDecodeLine}; decode once into a local and reuse it",
+      severity = Severity.Warning
     )
 
   private def sameNameEnumConversionFinding(

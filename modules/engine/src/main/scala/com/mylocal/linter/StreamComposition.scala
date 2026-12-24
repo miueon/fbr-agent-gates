@@ -2,7 +2,10 @@ package com.mylocal.linter
 import com.github.javaparser.ast.Node
 import com.github.javaparser.ast.expr.{Expression, MethodCallExpr}
 import com.mylocal.tooling.LintFinding
-import kyo.Maybe
+import fbrgates.rules.Severity
+import kyo.{Absent, Maybe, Present}
+
+import scala.jdk.CollectionConverters.*
 
 final case class StreamMethodCallAnalysis(
     call: MethodCallExpr,
@@ -53,6 +56,40 @@ def isCollectorsToListCall(expression: Expression): Boolean =
       false
 
 val streamRelevantMethodNames = Set("map", "filter", "collect")
+
+private def isThreeArgStreamIterate(call: MethodCallExpr): Boolean =
+  call.getNameAsString == "iterate" &&
+    call.getArguments.size == 3 &&
+    call.getScope.toMaybe.exists(scope => scope.toString == "Stream" || scope.toString.endsWith(".Stream"))
+
+private def isGatherersFold(call: MethodCallExpr): Boolean =
+  call.getNameAsString == "fold" && call.getScope.toMaybe.exists(scope => scope.toString.contains("Gatherers"))
+
+// true when a chained stage above `call` (a MethodCallExpr whose scope chain includes `call`) is reduce(...)
+// or collect(Gatherers.fold(...)); walking stops as soon as the parent is no longer such a stage
+private def feedsFoldLikeTerminal(call: MethodCallExpr): Boolean =
+  Iterator
+    .iterate[Maybe[Node]](call.getParentNode.toMaybe) { current =>
+      current.flatMap {
+        case parentCall: MethodCallExpr if methodCallScopeChain(parentCall).contains(call) =>
+          parentCall.getParentNode.toMaybe
+        case _ => Absent
+      }
+    }
+    .takeWhile(_.nonEmpty)
+    .flatten
+    .collectFirst { case stage: MethodCallExpr if isReduceOrFoldCollect(stage) => Present(stage) }
+    .nonEmpty
+
+private def isReduceOrFoldCollect(call: MethodCallExpr): Boolean =
+  call.getNameAsString == "reduce" ||
+    (call.getNameAsString == "collect" && call.getArguments.asScala.exists(arg =>
+      arg match
+        case foldCall: MethodCallExpr => isGatherersFold(foldCall)
+        case _                        => false
+    ))
+
+final case class StreamIterateTerminalDropMatch(lineNode: Node, call: MethodCallExpr)
 
 private def looksLikeStreamCall(memo: JavaLintSemanticMemo, call: MethodCallExpr): Boolean =
   memo.resolvedMethodOwner(call).exists(looksLikeStreamType) ||
@@ -146,4 +183,23 @@ object StreamCompositionRules:
           )
       }
     )
+
+  val streamIterateTerminalDropApplicable: JavaLintContext => Boolean = context =>
+    isProductionJavaNonTestOrFixturePath(context.displayPath)
+
+  val scanStreamIterateTerminalDrop: RuleScan = (context, fileIndex, _) =>
+    fileIndex.methodCalls
+      .filter(isThreeArgStreamIterate)
+      .filter(feedsFoldLikeTerminal)
+      .map(call =>
+        LintFinding(
+          file = context.displayPath,
+          line = lineOf(call),
+          rule = "stream-iterate-terminal-drop",
+          message =
+            "Stream.iterate(seed, hasNext, next) folded with reduce/Gatherers.fold drops the seed-breaking element; use StreamUtil.iterateUntil so the boundary element is kept",
+          severity = Severity.Warning
+        )
+      )
+      .distinctBy(finding => (finding.line, finding.message))
 end StreamCompositionRules

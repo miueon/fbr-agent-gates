@@ -6,6 +6,7 @@ NO_SYSTEM_OUT,java-lint,error,live,issue:005,imported word-for-word from fbr-pro
 NO_SYSTEM_OUT_IN_PRODUCTION,error-prone,warning,live,issue:006,imported word-for-word from fbr-project pinned revision; engine passes every check as -Xep:<name>:WARN
 advisory-closed-set-string-state,java-lint,warning,live,issue:005,imported word-for-word from fbr-project pinned revision
 bo-boundary-dto-separation,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+catch-return-null,java-lint,warning,live,issue:035,"FP primitive reuse: advisory return null inside a catch of a non-public method; yields lines already reported by NO_PUBLIC_OR_DOMAIN_NULL_RETURN; design source java-stream-operators-lint PRD + issue 03"
 cache-loader-no-null,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
 container-type-postfix-naming,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
 db-primary-key-no-not-null,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
@@ -18,6 +19,7 @@ dto-no-duplicate-property-name,java-lint,error,live,issue:005,imported word-for-
 dto-no-inline-default-for-optional-object,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
 dto-request-response-public-fields-only,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
 duplicate-nested-type-across-files,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+exception-branch-return,java-lint,warning,live,issue:035,"FP primitive reuse: catch of a specific exception type whose only statement returns a fixed non-null value; excludes generic catches, DuplicateKeyException race handling, method-call returns, rethrow and multi-statement catches; design source java-stream-operators-lint PRD + issue 03"
 logger-field-shape,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
 managed-owner-no-static-method,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
 no-adjacent-stream-filter,ast-grep,hint,retired,issue:008,"retired ast-grep duplicate; live owner java-lint; classification on pinned 11,338-file list: 2 ast-grep sites all legacy-only, 0 matched, 0 retained-only; ast-grep active rules after retirement: 41"
@@ -38,6 +40,7 @@ no-fully-qualified-names-in-code,java-lint,error,live,issue:005,imported word-fo
 no-increment-decrement,ast-grep,error,live,issue:004,imported word-for-word from fbr-project pinned revision
 no-instinct-fallback-exception,ast-grep,error,live,issue:004,imported word-for-word from fbr-project pinned revision
 no-method-level-request-default,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+no-injected-field-null-guard,java-lint,error,live,issue:035,"FP primitive reuse: ==/!= null guard on an @Inject field inside its declaring class; design source java-stream-operators-lint PRD + issue 03"
 no-misplaced-owned-exception,error-prone,warning,live,issue:006,imported word-for-word from fbr-project pinned revision; engine passes every check as -Xep:<name>:WARN
 no-multi-stage-stream-map-filter,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
 no-mutable-accumulator,ast-grep,error,live,issue:004,imported word-for-word from fbr-project pinned revision
@@ -49,7 +52,8 @@ no-owned-exception-without-errorcode,error-prone,warning,live,issue:006,imported
 no-parameter-mutation,error-prone,warning,live,issue:006,imported word-for-word from fbr-project pinned revision; engine passes every check as -Xep:<name>:WARN
 no-path-param-blank-guard,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
 no-production-recursion,error-prone,warning,live,issue:006,imported word-for-word from fbr-project pinned revision; engine passes every check as -Xep:<name>:WARN
-no-raw-jdk-concurrency,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+no-raw-jdk-concurrency,java-lint,error,live,issue:005,"imported word-for-word from fbr-project pinned revision; issue 035 extends the scan body with Stream.parallel() and StreamSupport.stream(..., true) (no new id)"
+no-redundant-blank-helper,java-lint,error,live,issue:035,"FP primitive reuse: private helper whose single return duplicates core-ng Strings.isBlank; design source java-stream-operators-lint PRD + issue 03"
 no-redundant-enumconverter-null-check,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
 no-redundant-nullability-on-proven-notnull,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
 no-single-doc-write-in-loop,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
@@ -64,6 +68,7 @@ prefer-enumconverter-nullable-same-name,java-lint,error,live,issue:005,imported 
 prefer-nullutils-null-lift,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
 prefer-same-name-enum-conversion,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
 prefer-strings-format,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+repeated-decode-in-method,java-lint,warning,live,issue:035,"FP primitive reuse: second identical decode call (fromJSON/readValue/decode/parse) within one method with no intervening argument-root assignment; cross-method repetition deferred; design source java-stream-operators-lint PRD + issue 03"
 private-helper-locality,java-lint,warning,live,issue:005,imported word-for-word from fbr-project pinned revision
 service-capability-cohesion,java-lint,warning,live,issue:005,imported word-for-word from fbr-project pinned revision
 service-owner-naming-grammar,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
@@ -108,6 +113,7 @@ sql-no-wildcard-select,java-lint,error,live,issue:005,imported word-for-word fro
 sql-prefer-dbstringutil-placeholder-text,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
 sql-prefer-dbstringutil-table-name,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
 sql-prefer-repository-partial-update,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+stream-iterate-terminal-drop,java-lint,warning,live,issue:035,"FP primitive reuse: 3-arg Stream.iterate folded by reduce/Gatherers.fold; steers to StreamUtil.iterateUntil; design source java-stream-operators-lint PRD + issue 03"
 top-level-type-two-consumers,java-lint,warning,live,issue:005,imported word-for-word from fbr-project pinned revision
 transaction-commit-required,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
 webservice-exactly-one-http-method,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision

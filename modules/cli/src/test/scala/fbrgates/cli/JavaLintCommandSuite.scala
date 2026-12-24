@@ -10,7 +10,7 @@ class JavaLintCommandSuite extends munit.FunSuite:
     assertEquals(outcome.exitCode, ExitCodes.Clean)
     assertEquals(outcome.stderr, Nil)
     val ruleLines = outcome.stdout.filter(_.startsWith("  - "))
-    assertEquals(ruleLines.size, 61)
+    assertEquals(ruleLines.size, 67)
     val text = ruleLines.mkString("\n")
     assert(text.contains("no-fully-qualified-names-in-code"))
     assert(text.contains("NO_SYSTEM_OUT"))

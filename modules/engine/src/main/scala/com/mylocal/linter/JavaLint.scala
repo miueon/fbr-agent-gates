@@ -83,10 +83,16 @@ object JavaLint:
     preferNullUtilsNullLiftRule,
     preferCollectionUtilNullEmptyCheckRule,
     preferCollectionUtilSafeListRule,
+    noInjectedFieldNullGuardRule,
+    noRedundantBlankHelperRule,
+    catchReturnNullRule,
+    exceptionBranchReturnRule,
+    repeatedDecodeInMethodRule,
     adjacentStreamMapRule,
     adjacentStreamFilterRule,
     multiStageStreamMapFilterRule,
     collectorsToListRule,
+    streamIterateTerminalDropRule,
     dtoForbidCrossDtoNestedTypeRule,
     topLevelTypeTwoConsumersRule,
     duplicateNestedTypeAcrossFilesRule,
@@ -812,6 +818,54 @@ object JavaLint:
     scan = NullabilityRules.scanPreferCollectionUtilSafeList
   )
 
+  private val noInjectedFieldNullGuardRule = JavaLintRule(
+    id = "no-injected-field-null-guard",
+    description = "Flags null comparisons on @Inject fields, which are non-null by container contract",
+    phase = JavaLintPhase.SyntaxOnly,
+    needs = Set(JavaLintAstNeed.MethodDeclarations),
+    applicable = NullabilityRules.noInjectedFieldNullGuardApplicable,
+    scan = NullabilityRules.scanNoInjectedFieldNullGuard
+  )
+
+  private val noRedundantBlankHelperRule = JavaLintRule(
+    id = "no-redundant-blank-helper",
+    description = "Flags private helpers whose single return duplicates core-ng Strings.isBlank",
+    phase = JavaLintPhase.SyntaxOnly,
+    needs = Set(JavaLintAstNeed.MethodDeclarations),
+    applicable = NullabilityRules.noRedundantBlankHelperApplicable,
+    scan = NullabilityRules.scanNoRedundantBlankHelper
+  )
+
+  private val catchReturnNullRule = JavaLintRule(
+    id = "catch-return-null",
+    description =
+      "Advisory: flags `return null;` inside a catch clause of a non-public method, steering to Optional or Result",
+    phase = JavaLintPhase.SyntaxOnly,
+    needs = Set(JavaLintAstNeed.MethodDeclarations),
+    applicable = NullabilityRules.catchReturnNullApplicable,
+    scan = NullabilityRules.scanCatchReturnNull
+  )
+
+  private val exceptionBranchReturnRule = JavaLintRule(
+    id = "exception-branch-return",
+    description =
+      "Advisory: flags catch blocks of a specific exception type whose only statement returns a fixed value",
+    phase = JavaLintPhase.SyntaxOnly,
+    needs = Set(JavaLintAstNeed.MethodDeclarations),
+    applicable = NullabilityRules.exceptionBranchReturnApplicable,
+    scan = NullabilityRules.scanExceptionBranchReturn
+  )
+
+  private val repeatedDecodeInMethodRule = JavaLintRule(
+    id = "repeated-decode-in-method",
+    description =
+      "Advisory: flags a second identical decode call within one method where no argument root was reassigned",
+    phase = JavaLintPhase.SyntaxOnly,
+    needs = Set(JavaLintAstNeed.MethodDeclarations),
+    applicable = NullabilityRules.repeatedDecodeInMethodApplicable,
+    scan = NullabilityRules.scanRepeatedDecodeInMethod
+  )
+
   private val adjacentStreamMapRule = JavaLintRule(
     id = "no-adjacent-stream-map",
     description = "Detects adjacent Stream.map stages, including helper-returned stream chains",
@@ -846,6 +900,16 @@ object JavaLint:
     needs = Set(JavaLintAstNeed.MethodCalls),
     aliases = Set("no-collectors-to-list", "collectors_to_list"),
     scan = StreamCompositionRules.scanCollectorsToList
+  )
+
+  private val streamIterateTerminalDropRule = JavaLintRule(
+    id = "stream-iterate-terminal-drop",
+    description =
+      "Advisory: flags 3-arg Stream.iterate folded with reduce/Gatherers.fold, steering to StreamUtil.iterateUntil",
+    phase = JavaLintPhase.SyntaxOnly,
+    needs = Set(JavaLintAstNeed.MethodCalls),
+    applicable = StreamCompositionRules.streamIterateTerminalDropApplicable,
+    scan = StreamCompositionRules.scanStreamIterateTerminalDrop
   )
 
   private val dtoForbidCrossDtoNestedTypeRule = JavaLintRule(
