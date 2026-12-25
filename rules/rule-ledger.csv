@@ -43,7 +43,7 @@ no-increment-decrement,ast-grep,error,live,issue:004,imported word-for-word from
 no-instinct-fallback-exception,ast-grep,error,live,issue:004,imported word-for-word from fbr-project pinned revision
 no-method-level-request-default,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
 no-injected-field-null-guard,java-lint,error,live,issue:035,"FP primitive reuse: ==/!= null guard on an @Inject field inside its declaring class; design source java-stream-operators-lint PRD + issue 03"
-no-jackson-annotations,java-lint,error,live,issue:037,"FP placement: resolved Jackson annotation identity (FQN or import incl static nested) in business code; exceptions: *JSONMapper classes and service/asyncresult/contract *View wire DTOs"
+no-jackson-annotations,java-lint,error,live,issue:037,"FP placement: resolved Jackson annotation identity (FQN or import incl static nested) in business code; exemption only inside a compilation unit that constructs a Jackson mapper (new ObjectMapper/JsonMapper, builder() on a mapper type, or same-unit factory call) and only for mapper-configuration annotations (type-level or on mapper-typed members)"
 no-misplaced-owned-exception,error-prone,warning,live,issue:006,imported word-for-word from fbr-project pinned revision; engine passes every check as -Xep:<name>:WARN
 no-multi-stage-stream-map-filter,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
 no-mutable-accumulator,ast-grep,error,live,issue:004,imported word-for-word from fbr-project pinned revision

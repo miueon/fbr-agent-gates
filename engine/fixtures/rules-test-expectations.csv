@@ -296,10 +296,12 @@ java-lint,NoJacksonAnnotationsImportPositive.java,positive,no-jackson-annotation
 java-lint,NoJacksonAnnotationsFqnPositive.java,positive,no-jackson-annotations,1,
 java-lint,NoJacksonAnnotationsStaticNestedPositive.java,positive,no-jackson-annotations,4,
 java-lint,NoJacksonAnnotationsForeignNegative.java,negative,no-jackson-annotations,-,same-name non-Jackson annotation stays silent
-java-lint,NoJacksonAnnotationsMapperNegative.java,negative,no-jackson-annotations,-,JSONMapper class exemption
-java-lint,NoJacksonAnnotationsAdapterNegative.java,negative,no-jackson-annotations,-,asyncresult contract View exemption
+java-lint,NoJacksonAnnotationsNameOnlyMapperPositive.java,positive,no-jackson-annotations,4,*JSONMapper name without mapper construction earns no exemption
+java-lint,NoJacksonAnnotationsAsyncViewPositive.java,positive,no-jackson-annotations,6,asyncresult contract View earns no exemption
 java-lint,NoJacksonAnnotationsCoreNegative.java,negative,no-jackson-annotations,-,core framework json annotation stays silent
 java-lint,NoJacksonAnnotationsDatabindNegative.java,negative,no-jackson-annotations,-,databind type usage without annotations stays silent
+java-lint,NoJacksonAnnotationsGenuineMapperNegative.java,negative,no-jackson-annotations,-,mapper construction plus configuration annotations stays silent
+java-lint,NoJacksonAnnotationsMapperBusinessFieldPositive.java,positive,no-jackson-annotations,7,business field annotation fires even inside constructing class
 java-lint,PreferEntityOwnedEnumOwnedEntity.java,support,prefer-entity-owned-enum,-,
 java-lint,PreferEntityOwnedEnumGenericEntity.java,support,prefer-entity-owned-enum,-,
 java-lint,PreferEntityOwnedEnumMultiEntityA.java,support,prefer-entity-owned-enum,-,

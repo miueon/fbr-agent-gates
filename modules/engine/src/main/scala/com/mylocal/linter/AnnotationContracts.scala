@@ -1,6 +1,14 @@
 package com.mylocal.linter
-import com.github.javaparser.ast.Node
-import com.github.javaparser.ast.body.{ConstructorDeclaration, FieldDeclaration, TypeDeclaration}
+import com.github.javaparser.ast.`type`.Type
+import com.github.javaparser.ast.body.{
+  ConstructorDeclaration,
+  EnumConstantDeclaration,
+  FieldDeclaration,
+  MethodDeclaration,
+  Parameter,
+  TypeDeclaration,
+  VariableDeclarator
+}
 import com.github.javaparser.ast.expr.{
   AnnotationExpr,
   AssignExpr,
@@ -14,9 +22,12 @@ import com.github.javaparser.ast.expr.{
   NameExpr,
   NormalAnnotationExpr,
   NullLiteralExpr,
+  ObjectCreationExpr,
+  ThisExpr,
   UnaryExpr
 }
 import com.github.javaparser.ast.stmt.{BlockStmt, ExpressionStmt, IfStmt, ReturnStmt}
+import com.github.javaparser.ast.{CompilationUnit, Node}
 import com.github.javaparser.resolution.declarations.{ResolvedFieldDeclaration, ResolvedValueDeclaration}
 import com.github.javaparser.symbolsolver.javaparsermodel.declarations.JavaParserFieldDeclaration
 import com.mylocal.tooling.LintFinding
@@ -505,43 +516,87 @@ object AnnotationContractRules:
     isProductionJavaNonTestOrFixturePath(context.displayPath)
 
   val scanNoJacksonAnnotations: RuleScan = (context, fileIndex, _) =>
-    val resolution      = annotationNameResolution(fileIndex.compilationUnit)
-    val packageSegments = fileIndex.packageName.split('.').toSeq.filter(_.nonEmpty)
+    val resolution       = annotationNameResolution(fileIndex.compilationUnit)
+    val constructsMapper = compilationUnitConstructsJacksonMapper(fileIndex.compilationUnit)
     fileIndex.compilationUnit.findAll(classOf[AnnotationExpr]).asScala.toSeq.flatMap { annotation =>
       val resolvedName = resolution.resolve(annotation.getNameAsString)
       Maybe
         .when(
           resolvedName.exists(_.startsWith("com.fasterxml.jackson.annotation.")) &&
-            !isJacksonAnnotationExempt(annotation, packageSegments)
+            !(constructsMapper && isMapperConfigurationAnnotation(annotation))
         )(
           LintFinding(
             file = context.displayPath,
             line = lineOf(annotation),
             rule = "no-jackson-annotations",
             message =
-              s"Jackson annotation '${resolvedName.getOrElse(annotation.getNameAsString)}' must not be used in business code; use the core.framework.json machinery and keep Jackson annotations inside mapper-configuration or adapter-boundary wire types"
+              s"Jackson annotation '${resolvedName.getOrElse(annotation.getNameAsString)}' must not be used in business code; use the core.framework.json machinery and keep Jackson annotations inside a class that constructs a Jackson mapper"
           )
         )
         .toChunk
     }
 
-  private def isJacksonAnnotationExempt(annotation: AnnotationExpr, packageSegments: Seq[String]): Boolean =
-    val enclosingTypeNames = enclosingTypeDeclarationNames(annotation)
-    enclosingTypeNames.exists(_.endsWith("JSONMapper")) ||
-    (packageSegments.sliding(2).exists(_.mkString(".") == "asyncresult.contract") &&
-      enclosingTypeNames.exists(_.endsWith("View")))
+  private val jacksonMapperTypeNames = Set("ObjectMapper", "JsonMapper", "JSONMapper")
 
-  private def enclosingTypeDeclarationNames(node: Node): Seq[String] =
-    val names                = scala.collection.mutable.ArrayBuffer.empty[String]
-    var current: Maybe[Node] = maybeFromOptional(node.getParentNode)
-    while current.nonEmpty do
+  private def simpleNameOf(text: String): String =
+    text.takeWhile(_ != '<').split('.').lastOption.getOrElse(text).takeWhile(_ != '[').trim
+
+  private def simpleTypeName(nodeType: Type): String = simpleNameOf(nodeType.asString)
+
+  private def compilationUnitConstructsJacksonMapper(compilationUnit: CompilationUnit): Boolean =
+    val factoryMethodNames = compilationUnit
+      .findAll(classOf[MethodDeclaration])
+      .asScala
+      .toSeq
+      .filter(method => jacksonMapperTypeNames.contains(simpleTypeName(method.getType)))
+      .map(_.getNameAsString)
+      .toSet
+    val constructsViaNewOrBuilder =
+      compilationUnit
+        .findAll(classOf[ObjectCreationExpr])
+        .asScala
+        .exists(creation => jacksonMapperTypeNames.contains(simpleTypeName(creation.getType))) ||
+        compilationUnit.findAll(classOf[MethodCallExpr]).asScala.exists { call =>
+          call.getNameAsString == "builder" &&
+          call.getScope.toMaybe.exists(scope => jacksonMapperTypeNames.contains(simpleNameOf(scope.toString())))
+        }
+    val constructsViaFactoryCall = factoryMethodNames.nonEmpty &&
+      compilationUnit.findAll(classOf[MethodCallExpr]).asScala.exists { call =>
+        factoryMethodNames.contains(call.getNameAsString) &&
+        call.getScope.toMaybe.forall(_.isInstanceOf[ThisExpr])
+      }
+    constructsViaNewOrBuilder || constructsViaFactoryCall
+  end compilationUnitConstructsJacksonMapper
+
+  private def isMapperConfigurationAnnotation(annotation: AnnotationExpr): Boolean =
+    var current: Maybe[Node] = maybeFromOptional(annotation.getParentNode)
+    var result               = false
+    var searching            = true
+    while searching do
       current match
-        case Present(typeDeclaration: TypeDeclaration[?]) =>
-          names += typeDeclaration.getNameAsString
-          current = maybeFromOptional(typeDeclaration.getParentNode)
+        case Present(_: TypeDeclaration[?]) =>
+          result = true
+          searching = false
+        case Present(field: FieldDeclaration) =>
+          result = jacksonMapperTypeNames.contains(simpleTypeName(field.getElementType))
+          searching = false
+        case Present(variable: VariableDeclarator) =>
+          result = jacksonMapperTypeNames.contains(simpleTypeName(variable.getType))
+          searching = false
+        case Present(method: MethodDeclaration) =>
+          result = jacksonMapperTypeNames.contains(simpleTypeName(method.getType))
+          searching = false
+        case Present(parameter: Parameter) =>
+          result = jacksonMapperTypeNames.contains(simpleTypeName(parameter.getType))
+          searching = false
+        case Present(_: EnumConstantDeclaration) =>
+          searching = false
         case Present(otherNode) =>
           current = maybeFromOptional(otherNode.getParentNode)
-        case Absent => ()
-    names.toSeq
+        case Absent =>
+          searching = false
+    end while
+    result
+  end isMapperConfigurationAnnotation
 
 end AnnotationContractRules
