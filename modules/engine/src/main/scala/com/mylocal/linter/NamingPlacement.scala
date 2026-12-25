@@ -3,6 +3,7 @@ import com.github.javaparser.ast.`type`.ClassOrInterfaceType
 import com.github.javaparser.ast.body.{
   ClassOrInterfaceDeclaration,
   EnumConstantDeclaration,
+  EnumDeclaration,
   FieldDeclaration,
   TypeDeclaration,
   VariableDeclarator
@@ -922,4 +923,68 @@ object NamingPlacementRules:
           case _: IntegerLiteralExpr => true
           case _                     => false
       case _ => false
+  val noCollectionInInnerPackageApplicable: JavaLintContext => Boolean = context =>
+    isProductionJavaNonTestOrFixturePath(context.displayPath)
+
+  val scanNoCollectionInInnerPackage: RuleScan = (context, fileIndex, _) =>
+    val packageSegments = fileIndex.packageName.split('.').toSeq.filter(_.nonEmpty)
+    if isInnerDomainPackage(packageSegments) then
+      val resolution = annotationNameResolution(fileIndex.compilationUnit)
+      fileIndex.compilationUnit.findAll(classOf[ClassOrInterfaceDeclaration]).asScala.toSeq.flatMap { owner =>
+        Maybe
+          .when(
+            hasResolvedAnnotation(
+              owner.getAnnotations.asScala.toSeq,
+              resolution,
+              "core.framework.mongo.Collection"
+            )
+          )(
+            LintFinding(
+              file = context.displayPath,
+              line = lineOf(owner),
+              rule = "no-collection-in-inner-package",
+              message =
+                s"@Collection entity '${owner.getNameAsString}' must not live in an inner domain package (${fileIndex.packageName}); move it into the domain.collection package"
+            )
+          )
+          .toChunk
+      }
+    else Nil
+    end if
+
+  private def isInnerDomainPackage(packageSegments: Seq[String]): Boolean =
+    val domainIndex = packageSegments.indexOf("domain")
+    domainIndex >= 0 && packageSegments.drop(domainIndex + 1).contains("inner")
+
+  val noBlankLineBetweenEnumConstantsApplicable: JavaLintContext => Boolean = context =>
+    isProductionJavaNonTestOrFixturePath(context.displayPath)
+
+  val scanNoBlankLineBetweenEnumConstants: RuleScan = (context, fileIndex, _) =>
+    fileIndex.compilationUnit.findAll(classOf[EnumDeclaration]).asScala.toSeq.flatMap { enumDeclaration =>
+      enumDeclaration.getEntries.asScala.toSeq.sliding(2).toSeq.flatMap {
+        case Seq(previous, current) =>
+          val previousEndLine = previous.getEnd.toMaybe.map(_.line)
+          val currentBeginLine =
+            Maybe
+              .fromOption(current.getAnnotations.asScala.headOption)
+              .flatMap(annotation => maybeFromOptional(annotation.getBegin))
+              .map(_.line)
+              .orElse(maybeFromOptional(current.getBegin).map(_.line))
+          val hasBlankGap =
+            previousEndLine.zip(currentBeginLine).exists((endLine, beginLine) => beginLine > endLine + 1)
+          Maybe
+            .when(hasBlankGap)(
+              LintFinding(
+                file = context.displayPath,
+                line = currentBeginLine.getOrElse(lineOf(current)),
+                rule = "no-blank-line-between-enum-constants",
+                message =
+                  s"enum constants must not be separated by blank lines; keep the constant list of '${enumDeclaration.getNameAsString}' compact with each annotation directly above its constant"
+              )
+            )
+            .toChunk
+        case _ => Nil
+      }
+    }
+
 end NamingPlacementRules

@@ -1284,4 +1284,35 @@ object NullabilityRules:
         s"redundant null handling: '$checkedExpression' is proven non-null from ${proven.originLabels.mkString("; ")}; " +
           "remove this null/default handling"
     )
+  private val ownedValidationAnnotations = Set(
+    "core.framework.api.validate.Digits",
+    "core.framework.api.validate.Max",
+    "core.framework.api.validate.Min",
+    "core.framework.api.validate.NotBlank",
+    "core.framework.api.validate.NotNull",
+    "core.framework.api.validate.Pattern",
+    "core.framework.api.validate.Size"
+  )
+
+  val noValidationOnMongoIdApplicable: JavaLintContext => Boolean = context =>
+    isProductionJavaNonTestOrFixturePath(context.displayPath)
+
+  val scanNoValidationOnMongoId: RuleScan = (context, fileIndex, _) =>
+    val resolution = annotationNameResolution(fileIndex.compilationUnit)
+    fileIndex.fieldDeclarations.flatMap { field =>
+      val resolvedNames   = resolution.resolveAll(field.getAnnotations.asScala.toSeq)
+      val validationNames = resolvedNames.filter(ownedValidationAnnotations.contains)
+      Maybe
+        .when(resolvedNames.contains("core.framework.mongo.Id") && validationNames.nonEmpty)(
+          LintFinding(
+            file = context.displayPath,
+            line = lineOf(field),
+            rule = "no-validation-on-mongo-id",
+            message =
+              s"Mongo @Id field '${field.getVariable(0).getNameAsString}' must not carry validation annotation(s) ${validationNames.map(_.split('.').last).toSeq.sorted.mkString(", ")}; the id is assigned by the store, not validated"
+          )
+        )
+        .toChunk
+    }
+
 end NullabilityRules

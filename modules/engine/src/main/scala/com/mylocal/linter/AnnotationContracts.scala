@@ -1,6 +1,6 @@
 package com.mylocal.linter
 import com.github.javaparser.ast.Node
-import com.github.javaparser.ast.body.{ConstructorDeclaration, FieldDeclaration}
+import com.github.javaparser.ast.body.{ConstructorDeclaration, FieldDeclaration, TypeDeclaration}
 import com.github.javaparser.ast.expr.{
   AnnotationExpr,
   AssignExpr,
@@ -501,4 +501,47 @@ object AnnotationContractRules:
       message =
         s"$assignmentSummary to annotated field '${matchResult.fieldContract.ownerSummary}' violates its $annotationSummary contract"
     )
+  val noJacksonAnnotationsApplicable: JavaLintContext => Boolean = context =>
+    isProductionJavaNonTestOrFixturePath(context.displayPath)
+
+  val scanNoJacksonAnnotations: RuleScan = (context, fileIndex, _) =>
+    val resolution      = annotationNameResolution(fileIndex.compilationUnit)
+    val packageSegments = fileIndex.packageName.split('.').toSeq.filter(_.nonEmpty)
+    fileIndex.compilationUnit.findAll(classOf[AnnotationExpr]).asScala.toSeq.flatMap { annotation =>
+      val resolvedName = resolution.resolve(annotation.getNameAsString)
+      Maybe
+        .when(
+          resolvedName.exists(_.startsWith("com.fasterxml.jackson.annotation.")) &&
+            !isJacksonAnnotationExempt(annotation, packageSegments)
+        )(
+          LintFinding(
+            file = context.displayPath,
+            line = lineOf(annotation),
+            rule = "no-jackson-annotations",
+            message =
+              s"Jackson annotation '${resolvedName.getOrElse(annotation.getNameAsString)}' must not be used in business code; use the core.framework.json machinery and keep Jackson annotations inside mapper-configuration or adapter-boundary wire types"
+          )
+        )
+        .toChunk
+    }
+
+  private def isJacksonAnnotationExempt(annotation: AnnotationExpr, packageSegments: Seq[String]): Boolean =
+    val enclosingTypeNames = enclosingTypeDeclarationNames(annotation)
+    enclosingTypeNames.exists(_.endsWith("JSONMapper")) ||
+    (packageSegments.sliding(2).exists(_.mkString(".") == "asyncresult.contract") &&
+      enclosingTypeNames.exists(_.endsWith("View")))
+
+  private def enclosingTypeDeclarationNames(node: Node): Seq[String] =
+    val names                = scala.collection.mutable.ArrayBuffer.empty[String]
+    var current: Maybe[Node] = maybeFromOptional(node.getParentNode)
+    while current.nonEmpty do
+      current match
+        case Present(typeDeclaration: TypeDeclaration[?]) =>
+          names += typeDeclaration.getNameAsString
+          current = maybeFromOptional(typeDeclaration.getParentNode)
+        case Present(otherNode) =>
+          current = maybeFromOptional(otherNode.getParentNode)
+        case Absent => ()
+    names.toSeq
+
 end AnnotationContractRules

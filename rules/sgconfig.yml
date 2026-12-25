@@ -57,8 +57,6 @@ rules:
   no-early-return-control-flow:
     severity: warning
   # Shape constraint rules - these will show as warnings
-  shape-enum-constant-list-format:
-    severity: warning
   shape-builder-must-be-under-service-builder:
     severity: warning
   shape-client-must-be-under-client-package:

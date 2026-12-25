@@ -93,6 +93,11 @@ object JavaLint:
     multiStageStreamMapFilterRule,
     collectorsToListRule,
     streamIterateTerminalDropRule,
+    noCollectionInInnerPackageRule,
+    noValidationOnMongoIdRule,
+    noBlankLineBetweenEnumConstantsRule,
+    preferEntityOwnedEnumRule,
+    noJacksonAnnotationsRule,
     dtoForbidCrossDtoNestedTypeRule,
     topLevelTypeTwoConsumersRule,
     duplicateNestedTypeAcrossFilesRule,
@@ -910,6 +915,52 @@ object JavaLint:
     needs = Set(JavaLintAstNeed.MethodCalls),
     applicable = StreamCompositionRules.streamIterateTerminalDropApplicable,
     scan = StreamCompositionRules.scanStreamIterateTerminalDrop
+  )
+
+  private val noCollectionInInnerPackageRule = JavaLintRule(
+    id = "no-collection-in-inner-package",
+    description = "Flags @Collection entities placed in inner domain packages instead of domain.collection",
+    phase = JavaLintPhase.SyntaxOnly,
+    needs = Set.empty,
+    applicable = NamingPlacementRules.noCollectionInInnerPackageApplicable,
+    scan = NamingPlacementRules.scanNoCollectionInInnerPackage
+  )
+
+  private val noValidationOnMongoIdRule = JavaLintRule(
+    id = "no-validation-on-mongo-id",
+    description = "Flags owned validation annotations on the Mongo @Id field",
+    phase = JavaLintPhase.SyntaxOnly,
+    needs = Set(JavaLintAstNeed.FieldDeclarations),
+    applicable = NullabilityRules.noValidationOnMongoIdApplicable,
+    scan = NullabilityRules.scanNoValidationOnMongoId
+  )
+
+  private val noBlankLineBetweenEnumConstantsRule = JavaLintRule(
+    id = "no-blank-line-between-enum-constants",
+    description = "Flags blank lines separating enum constants; the constant list must stay compact",
+    phase = JavaLintPhase.SyntaxOnly,
+    needs = Set.empty,
+    applicable = NamingPlacementRules.noBlankLineBetweenEnumConstantsApplicable,
+    scan = NamingPlacementRules.scanNoBlankLineBetweenEnumConstants
+  )
+
+  private val preferEntityOwnedEnumRule = JavaLintRule(
+    id = "prefer-entity-owned-enum",
+    description = "Advisory: flags top-level persisted enums with no owning entity field in their module family",
+    phase = JavaLintPhase.SyntaxOnly,
+    needs = Set.empty,
+    applicable = TypeOwnershipRules.preferEntityOwnedEnumApplicable,
+    scan = TypeOwnershipRules.scanPreferEntityOwnedEnum
+  )
+
+  private val noJacksonAnnotationsRule = JavaLintRule(
+    id = "no-jackson-annotations",
+    description =
+      "Flags resolved Jackson annotation usage in business code outside mapper-configuration and adapter-boundary wire types",
+    phase = JavaLintPhase.SyntaxOnly,
+    needs = Set.empty,
+    applicable = AnnotationContractRules.noJacksonAnnotationsApplicable,
+    scan = AnnotationContractRules.scanNoJacksonAnnotations
   )
 
   private val dtoForbidCrossDtoNestedTypeRule = JavaLintRule(

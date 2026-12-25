@@ -29,10 +29,15 @@ import com.github.javaparser.GeneratedJavaParserConstants.{
   TEXT_BLOCK_CONTENT,
   TEXT_BLOCK_LITERAL
 }
+import com.github.javaparser.ast.Node
+import com.github.javaparser.ast.`type`.{ArrayType, ClassOrInterfaceType, Type, WildcardType}
+import com.github.javaparser.ast.body.{ClassOrInterfaceDeclaration, EnumDeclaration, RecordDeclaration, TypeDeclaration}
 import com.github.javaparser.{
   GeneratedJavaParserTokenManager,
+  JavaParser,
   JavaToken,
   LineEndingProcessingProvider,
+  ParserConfiguration,
   Providers,
   SimpleCharStream,
   TokenMgrException,
@@ -44,6 +49,7 @@ import kyo.{Absent, Maybe, Present, Result}
 import java.nio.file.attribute.BasicFileAttributes
 import java.nio.file.{FileVisitResult, Files, Path, SimpleFileVisitor}
 import scala.collection.mutable
+import scala.jdk.CollectionConverters.*
 
 final case class LexicalToken(kind: Int, category: JavaToken.Category, text: String, beginLine: Int)
 
@@ -88,6 +94,23 @@ final case class NestedTypeDeclarationSite(
     nestedDepth: Int,
     meetsNoiseFloor: Boolean
 )
+
+final case class TypedFieldFact(
+    ownerKey: String,
+    typeSimpleNames: Seq[String],
+    isEntityOrModelSource: Boolean
+)
+
+final case class TypedFieldIndex(
+    factsByFamily: Map[String, Vector[TypedFieldFact]],
+    taintedFamilyPackages: Set[(String, String)]
+):
+  def ownersOf(family: String, enumSimpleName: String): Set[String] =
+    factsByFamily
+      .getOrElse(family, Vector.empty)
+      .filter(fact => fact.isEntityOrModelSource && fact.typeSimpleNames.contains(enumSimpleName))
+      .map(_.ownerKey)
+      .toSet
 
 final class PlacementRepoIndex(
     identifierFiles: Vector[(Path, Set[String])],
@@ -410,4 +433,158 @@ object PlacementRepoIndex:
     else if normalizedPath.contains("/ajax/") then "ajax"
     else if normalizedPath.contains("/api/") then "api"
     else "other"
+
+  def familyKey(path: Path): Maybe[String] =
+    bindScopeKey(path).map { key =>
+      key.split('/').toSeq match
+        case Seq(top, module) =>
+          s"$top/${module.stripSuffix("-interface").stripSuffix("-api")}"
+        case _ => key
+    }
+
+  def typedFieldIndex(root: Path): TypedFieldIndex =
+    typedFieldIndexCache.synchronized(typedFieldIndexCache.getOrElseUpdate(root, buildTypedFieldIndex(root)))
+
+  private val typedFieldIndexCache = mutable.Map.empty[Path, TypedFieldIndex]
+
+  private final case class RawTypedField(
+      ownerKey: String,
+      typeReferences: Seq[(String, Boolean)],
+      isEntityOrModelSource: Boolean
+  )
+
+  private final case class TypedFieldFileSummary(
+      family: String,
+      packageName: String,
+      declaredTypeNames: Set[String],
+      fields: Seq[RawTypedField]
+  )
+
+  private val javaLangTypeNames = Set(
+    "Boolean",
+    "Byte",
+    "Character",
+    "Class",
+    "Comparable",
+    "Double",
+    "Enum",
+    "Error",
+    "Exception",
+    "Float",
+    "Integer",
+    "Iterable",
+    "Long",
+    "Math",
+    "Number",
+    "Object",
+    "Runnable",
+    "RuntimeException",
+    "Short",
+    "String",
+    "StringBuffer",
+    "StringBuilder",
+    "System",
+    "Throwable"
+  )
+
+  private def buildTypedFieldIndex(root: Path): TypedFieldIndex =
+    val parser    = new JavaParser(new ParserConfiguration())
+    val summaries = mutable.ArrayBuffer.empty[TypedFieldFileSummary]
+    walkJavaFiles(root).foreach { file =>
+      familyKey(file).foreach { family =>
+        Result.catching[Throwable](Files.readString(file)).toMaybe.foreach { text =>
+          parser.parse(text).getResult.toMaybe.foreach { compilationUnit =>
+            summaries += typedFieldSummary(root, file, family, compilationUnit)
+          }
+        }
+      }
+    }
+    val frozen = summaries.toSeq
+    val declaredByFamily = frozen.groupBy(_.family).map { (family, familySummaries) =>
+      family -> familySummaries.flatMap(_.declaredTypeNames).toSet
+    }
+    val taintedFamilyPackages = frozen
+      .filter { summary =>
+        val declared = declaredByFamily.getOrElse(summary.family, Set.empty)
+        summary.fields.exists { field =>
+          field.isEntityOrModelSource && field.typeReferences.exists { (simpleName, isBound) =>
+            !isBound && !javaLangTypeNames.contains(simpleName) && !declared.contains(simpleName)
+          }
+        }
+      }
+      .map(summary => (summary.family, summary.packageName))
+      .toSet
+    val factsByFamily = frozen.groupBy(_.family).map { (family, familySummaries) =>
+      family -> familySummaries
+        .flatMap(_.fields)
+        .map(raw => TypedFieldFact(raw.ownerKey, raw.typeReferences.map(_._1), raw.isEntityOrModelSource))
+        .toVector
+    }
+    TypedFieldIndex(factsByFamily, taintedFamilyPackages)
+  end buildTypedFieldIndex
+
+  private def typedFieldSummary(
+      root: Path,
+      file: Path,
+      family: String,
+      compilationUnit: com.github.javaparser.ast.CompilationUnit
+  ): TypedFieldFileSummary =
+    val declaredTypeNames =
+      compilationUnit.findAll(classOf[TypeDeclaration[?]]).asScala.map(_.getNameAsString).toSet
+    val imports           = compilationUnit.getImports.asScala.toSeq
+    val singleBoundNames  = imports.filterNot(_.isAsterisk).map(_.getNameAsString.split('.').last).toSet
+    val hasWildcardImport = imports.exists(_.isAsterisk)
+    val packageName       = currentPackageName(compilationUnit)
+    val packageSegments   = packageName.split('.').toSeq.filter(_.nonEmpty)
+    val displayPath       = root.relativize(file).toString
+    val isEntityOrModelSource = isProductionJavaOrFixturePath(displayPath) &&
+      !packageSegments.contains("service") && !packageSegments.contains("repository")
+    def isBound(simpleName: String, isWrittenQualified: Boolean): Boolean =
+      isWrittenQualified || singleBoundNames.contains(simpleName) || hasWildcardImport
+    def references(tpe: Type): Seq[(String, Boolean)] =
+      tpe match
+        case classType: ClassOrInterfaceType =>
+          val simpleName = classType.getNameAsString
+          Seq((simpleName, isBound(simpleName, classType.getScope.toMaybe.nonEmpty))) ++
+            classType.getTypeArguments.toMaybe.toChunk.flatMap(_.asScala).flatMap(references)
+        case arrayType: ArrayType =>
+          references(arrayType.getComponentType)
+        case wildcardType: WildcardType =>
+          wildcardType.getExtendedType.toMaybe.toChunk.flatMap(references) ++
+            wildcardType.getSuperType.toMaybe.toChunk.flatMap(references)
+        case _ => Nil
+    val fields = compilationUnit.findAll(classOf[TypeDeclaration[?]]).asScala.toSeq.flatMap { declaration =>
+      val ownerKey = typedFieldOwnerKey(compilationUnit, declaration)
+      declaration match
+        case classDeclaration: ClassOrInterfaceDeclaration =>
+          classDeclaration.getFields.asScala.toSeq
+            .map(field => RawTypedField(ownerKey, references(field.getElementType), isEntityOrModelSource))
+        case enumDeclaration: EnumDeclaration =>
+          enumDeclaration.getFields.asScala.toSeq
+            .map(field => RawTypedField(ownerKey, references(field.getElementType), isEntityOrModelSource))
+        case recordDeclaration: RecordDeclaration =>
+          recordDeclaration.getParameters.asScala.toSeq
+            .map(parameter => RawTypedField(ownerKey, references(parameter.getType), isEntityOrModelSource))
+        case _ => Nil
+    }
+    TypedFieldFileSummary(family, packageName, declaredTypeNames, fields)
+  end typedFieldSummary
+
+  private def typedFieldOwnerKey(
+      compilationUnit: com.github.javaparser.ast.CompilationUnit,
+      declaration: TypeDeclaration[?]
+  ): String =
+    var outermost: TypeDeclaration[?] = declaration
+    var current: Maybe[Node]          = maybeFromOptional(declaration.getParentNode)
+    while current.nonEmpty do
+      current match
+        case Present(parentType: TypeDeclaration[?]) =>
+          outermost = parentType
+          current = maybeFromOptional(parentType.getParentNode)
+        case Present(otherNode) =>
+          current = maybeFromOptional(otherNode.getParentNode)
+        case Absent => ()
+    val packageName = currentPackageName(compilationUnit)
+    if packageName.isEmpty then outermost.getNameAsString
+    else s"$packageName.${outermost.getNameAsString}"
 end PlacementRepoIndex

@@ -81,7 +81,6 @@ These rules enforce "where things live" (package/module shape constraints). They
 30. **shape-service-interface-kafka-contracts-forbid-methods** WARNING - Forbid methods/constructors under `*-service-interface/**/kafka/**`. Deferred from promotion: a private constants constructor and a static factory are legitimate contract shapes, so the predicate needs narrowing first
 31. **shape-forbid-package-typos** - Forbid typo packages like `.contoller` / `.serivce`
 32. **shape-webservice-must-be-under-api-package** - A `*WebService` interface must live directly in its `api` package (`app.<module>.api`), not in a domain sub-package (`api.<domain>`); DTOs stay in `api/<domain>`
-33. **shape-enum-constant-list-format** - Enum constants must not be separated by blank lines; each annotation sits directly above its constant
 
 ### Advisory taste rules (1 WARNING / 1 HINT)
 
@@ -97,8 +96,6 @@ Advisory only: these name a smell and the decision question, and never prescribe
 - `backend/product-service-interface/src/main/java/app/product/api/item/BOItemDraftWebService.java`
 - `backend/product-service-interface/src/main/java/app/product/api/menudraft/BOMenuDraftWebService.java`
 - `integration/ai-marketing-integration-service-interface/src/main/java/app/aimarketingintegration/api/questionnairelocation/QuestionnaireLocationWebService.java`
-
-`shape-enum-constant-list-format` (9 files): `backend/alert-service/.../domain/Trigger.java`, `backend/tenant-service-interface/.../api/subscription/SubscriptionServiceStatusView.java`, `frontend/merchant-site-interface/.../api/tenantsubscription/ServiceStatusAJAXView.java`, `frontend/operation-assistant-api-interface/.../api/gbp/{GBPDailyMetricOperationView,ListGBPReviewOperationResponse}.java`, `frontend/operation-assistant-api-interface/.../api/influencer/{InfluencerTaskStatusOperationView,TaskRecordStatusOperationView}.java`, `integration/influencer-integration-service-interface/.../api/influencer/{InfluencerTaskStatusView,TaskStatusView}.java`
 
 ## Usage
 

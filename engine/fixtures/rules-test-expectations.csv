@@ -274,3 +274,35 @@ java-lint,taste/ClosedSetStringStateNegative.java,negative,advisory-closed-set-s
 java-lint,taste/ClosedSetStringStatePositive.java,positive,advisory-closed-set-string-state,1,
 java-lint,taste/OrderService.java,support,no-narrative-class-javadoc,-,
 java-lint,taste/TenantService.java,support,no-narrative-class-javadoc,6,
+java-lint,NoCollectionInInnerPackagePositive.java,positive,no-collection-in-inner-package,5,
+java-lint,NoCollectionInInnerPackageDeepPositive.java,positive,no-collection-in-inner-package,5,
+java-lint,NoCollectionInDomainCollectionNegative.java,negative,no-collection-in-inner-package,-,legitimate domain.collection package stays silent
+java-lint,NoCollectionInWebControllerInnerNegative.java,negative,no-collection-in-inner-package,-,inner outside domain territory stays silent
+java-lint,NoCollectionInnerNoCollectionNegative.java,negative,no-collection-in-inner-package,-,inner package without @Collection stays silent
+java-lint,NoCollectionInInnerForeignNegative.java,negative,no-collection-in-inner-package,-,foreign same-name @Collection without core import stays silent
+java-lint,NoValidationOnMongoIdPositive.java,positive,no-validation-on-mongo-id,6,
+java-lint,NoValidationOnMongoIdNegative.java,negative,no-validation-on-mongo-id,-,adjacent-field validation; foreign FQN Id
+java-lint,NoBlankLineBetweenEnumConstantsPositive.java,positive,no-blank-line-between-enum-constants,5;7;9,
+java-lint,NoBlankLineBetweenEnumConstantsNegative.java,negative,no-blank-line-between-enum-constants,-,compact list; blank before first and after last stay silent
+java-lint,PreferEntityOwnedEnumPositive.java,positive,prefer-entity-owned-enum,5,
+java-lint,PreferEntityOwnedEnumPositive.java,positive,top-level-type-two-consumers,5,
+java-lint,PreferEntityOwnedEnumOwnedEnum.java,negative,prefer-entity-owned-enum,-,owned by direct entity field
+java-lint,PreferEntityOwnedEnumGenericEnum.java,negative,prefer-entity-owned-enum,-,owned by generic type argument field
+java-lint,PreferEntityOwnedEnumMultiEnum.java,negative,prefer-entity-owned-enum,-,multiple owners stay silent
+java-lint,PreferEntityOwnedEnumTaintedEnum.java,negative,prefer-entity-owned-enum,-,unresolved field type taints family silence
+java-lint,PreferEntityOwnedEnumServiceOnlyEnum.java,positive,prefer-entity-owned-enum,5,service-only field never counts as owner
+java-lint,PreferEntityOwnedEnumNestedNegative.java,negative,prefer-entity-owned-enum,-,nested enum is not a top-level candidate
+java-lint,NoJacksonAnnotationsImportPositive.java,positive,no-jackson-annotations,4,
+java-lint,NoJacksonAnnotationsFqnPositive.java,positive,no-jackson-annotations,1,
+java-lint,NoJacksonAnnotationsStaticNestedPositive.java,positive,no-jackson-annotations,4,
+java-lint,NoJacksonAnnotationsForeignNegative.java,negative,no-jackson-annotations,-,same-name non-Jackson annotation stays silent
+java-lint,NoJacksonAnnotationsMapperNegative.java,negative,no-jackson-annotations,-,JSONMapper class exemption
+java-lint,NoJacksonAnnotationsAdapterNegative.java,negative,no-jackson-annotations,-,asyncresult contract View exemption
+java-lint,NoJacksonAnnotationsCoreNegative.java,negative,no-jackson-annotations,-,core framework json annotation stays silent
+java-lint,NoJacksonAnnotationsDatabindNegative.java,negative,no-jackson-annotations,-,databind type usage without annotations stays silent
+java-lint,PreferEntityOwnedEnumOwnedEntity.java,support,prefer-entity-owned-enum,-,
+java-lint,PreferEntityOwnedEnumGenericEntity.java,support,prefer-entity-owned-enum,-,
+java-lint,PreferEntityOwnedEnumMultiEntityA.java,support,prefer-entity-owned-enum,-,
+java-lint,PreferEntityOwnedEnumMultiEntityB.java,support,prefer-entity-owned-enum,-,
+java-lint,PreferEntityOwnedEnumTaintedEntity.java,support,prefer-entity-owned-enum,-,
+java-lint,PreferEntityOwnedEnumServiceOnlyField.java,support,prefer-entity-owned-enum,-,

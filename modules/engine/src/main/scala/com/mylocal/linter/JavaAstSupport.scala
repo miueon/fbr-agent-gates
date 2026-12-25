@@ -5,7 +5,8 @@ import com.github.javaparser.ast.body.{
   EnumConstantDeclaration,
   FieldDeclaration,
   MethodDeclaration,
-  Parameter
+  Parameter,
+  TypeDeclaration
 }
 import com.github.javaparser.ast.expr.{
   AnnotationExpr,
@@ -26,6 +27,51 @@ import com.github.javaparser.ast.{CompilationUnit, Node}
 import kyo.{Absent, Maybe, Present}
 
 import scala.jdk.CollectionConverters.*
+
+final case class AnnotationNameResolution(
+    singleImports: Seq[(String, String)],
+    wildcardPrefixes: Seq[String],
+    declaredTypeNames: Set[String]
+):
+  def resolve(writtenName: String): Maybe[String] =
+    if writtenName.contains('.') then
+      val segments = writtenName.split('.').toSeq
+      segments.headOption
+        .flatMap(first =>
+          singleImports.collectFirst {
+            case (simple, imported) if simple == first =>
+              s"$imported.${segments.drop(1).mkString(".")}"
+          }
+        )
+        .map(resolved => Present(resolved))
+        .getOrElse(Present(writtenName))
+    else if declaredTypeNames.contains(writtenName) then Absent
+    else
+      val candidates = singleImports.collect { case (simple, imported) if simple == writtenName => imported } ++
+        wildcardPrefixes.map(prefix => s"$prefix.$writtenName")
+      candidates.distinct match
+        case Seq(single) => Present(single)
+        case _           => Absent
+
+  def resolveAll(annotations: Seq[AnnotationExpr]): Set[String] =
+    annotations.flatMap(annotation => resolve(annotation.getNameAsString).toChunk).toSet
+end AnnotationNameResolution
+
+def annotationNameResolution(compilationUnit: CompilationUnit): AnnotationNameResolution =
+  val imports = compilationUnit.getImports.asScala.toSeq
+  val singleImports =
+    imports.filterNot(_.isAsterisk).map(imp => (imp.getNameAsString.split('.').last, imp.getNameAsString))
+  val wildcardPrefixes = imports.filter(_.isAsterisk).map(_.getNameAsString.stripSuffix(".*"))
+  val declaredTypeNames =
+    compilationUnit.findAll(classOf[TypeDeclaration[?]]).asScala.map(_.getNameAsString).toSet
+  AnnotationNameResolution(singleImports, wildcardPrefixes, declaredTypeNames)
+
+def hasResolvedAnnotation(
+    annotations: Seq[AnnotationExpr],
+    resolution: AnnotationNameResolution,
+    qualifiedName: String
+): Boolean =
+  annotations.exists(annotation => resolution.resolve(annotation.getNameAsString).exists(_ == qualifiedName))
 
 def lineOf(node: Node): Int =
   maybeFromOptional(node.getRange).map(_.begin.line).getOrElse(-1)

@@ -2,7 +2,7 @@ package com.mylocal.linter
 import com.github.javaparser.ast.body.{ClassOrInterfaceDeclaration, EnumDeclaration, RecordDeclaration}
 import com.mylocal.tooling.LintFinding
 import fbrgates.rules.Severity
-import kyo.Maybe
+import kyo.{Absent, Maybe, Present}
 
 import scala.jdk.CollectionConverters.*
 
@@ -87,4 +87,48 @@ object TypeOwnershipRules:
         )
       )
       .toChunk
+  val preferEntityOwnedEnumApplicable: JavaLintContext => Boolean = context => isPlacementGatePath(context.displayPath)
+
+  val scanPreferEntityOwnedEnum: RuleScan = (context, fileIndex, _) =>
+    val resolution = annotationNameResolution(fileIndex.compilationUnit)
+    val index      = PlacementRepoIndex.typedFieldIndex(context.root)
+    fileIndex.compilationUnit.getTypes.asScala.toSeq.flatMap {
+      case enumDeclaration: EnumDeclaration =>
+        val isPersisted = enumDeclaration.getEntries.asScala.exists { entry =>
+          entry.getAnnotations.asScala.exists { annotation =>
+            resolution
+              .resolve(annotation.getNameAsString)
+              .exists(resolved => persistedEnumAnnotations.contains(resolved))
+          }
+        }
+        if isPersisted then
+          PlacementRepoIndex.familyKey(context.absolutePath) match
+            case Present(family) =>
+              val enumSimpleName = enumDeclaration.getNameAsString
+              Maybe
+                .when(
+                  !index.taintedFamilyPackages.contains((family, fileIndex.packageName)) &&
+                    index.ownersOf(family, enumSimpleName).isEmpty
+                )(
+                  LintFinding(
+                    file = context.displayPath,
+                    line = lineOf(enumDeclaration),
+                    rule = "prefer-entity-owned-enum",
+                    severity = Severity.Warning,
+                    message =
+                      s"persisted enum '$enumSimpleName' has 0 owning entity fields in module family '$family'; nest it in its owning entity or keep a typed entity field referencing it"
+                  )
+                )
+                .toChunk
+            case Absent => Nil
+        else Nil
+        end if
+      case _ => Nil
+    }
+
+  private val persistedEnumAnnotations = Set(
+    "core.framework.db.DBEnumValue",
+    "core.framework.mongo.MongoEnumValue"
+  )
+
 end TypeOwnershipRules

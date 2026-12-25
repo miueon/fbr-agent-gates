@@ -28,6 +28,8 @@ no-adjacent-stream-map,ast-grep,hint,retired,issue:008,"retired ast-grep duplica
 no-adjacent-stream-map,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
 no-annotation-contract-violating-assignment,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
 no-annotation-owned-validation,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+no-blank-line-between-enum-constants,java-lint,error,live,issue:037,"FP placement: line gap between consecutive enum constants (comment lines count as gap); retires shape-enum-constant-list-format ast-grep warning twin"
+no-collection-in-inner-package,java-lint,error,live,issue:037,"FP placement: @Collection entity in inner domain package (domain.inner / domain.collection.inner / nested inner segments); legitimate domain.collection stays silent; disjoint from shape-mongo-collection-outside-domain-collection-package"
 no-boolean-flag-state,ast-grep,error,live,issue:004,imported word-for-word from fbr-project pinned revision
 no-boolean-flag-state,error-prone,warning,live,issue:006,imported word-for-word from fbr-project pinned revision; engine passes every check as -Xep:<name>:WARN
 no-do-while-loop,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
@@ -41,6 +43,7 @@ no-increment-decrement,ast-grep,error,live,issue:004,imported word-for-word from
 no-instinct-fallback-exception,ast-grep,error,live,issue:004,imported word-for-word from fbr-project pinned revision
 no-method-level-request-default,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
 no-injected-field-null-guard,java-lint,error,live,issue:035,"FP primitive reuse: ==/!= null guard on an @Inject field inside its declaring class; design source java-stream-operators-lint PRD + issue 03"
+no-jackson-annotations,java-lint,error,live,issue:037,"FP placement: resolved Jackson annotation identity (FQN or import incl static nested) in business code; exceptions: *JSONMapper classes and service/asyncresult/contract *View wire DTOs"
 no-misplaced-owned-exception,error-prone,warning,live,issue:006,imported word-for-word from fbr-project pinned revision; engine passes every check as -Xep:<name>:WARN
 no-multi-stage-stream-map-filter,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
 no-mutable-accumulator,ast-grep,error,live,issue:004,imported word-for-word from fbr-project pinned revision
@@ -57,6 +60,7 @@ no-redundant-blank-helper,java-lint,error,live,issue:035,"FP primitive reuse: pr
 no-redundant-enumconverter-null-check,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
 no-redundant-nullability-on-proven-notnull,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
 no-single-doc-write-in-loop,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+no-validation-on-mongo-id,java-lint,error,live,issue:037,"FP placement: owned core validate annotations on the core.framework.mongo.Id field; same-field only; foreign same-name Id silent via import/FQN resolution"
 no-single-letter-semantic-local,ast-grep,hint,live,issue:004,imported word-for-word from fbr-project pinned revision
 no-traditional-for-loop,ast-grep,error,live,issue:004,imported word-for-word from fbr-project pinned revision
 no-while-loop,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
@@ -67,6 +71,7 @@ prefer-coreng-collection-constructors,java-lint,error,live,issue:005,imported wo
 prefer-enumconverter-nullable-same-name,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
 prefer-nullutils-null-lift,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
 prefer-same-name-enum-conversion,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+prefer-entity-owned-enum,java-lint,warning,live,issue:037,"FP placement: top-level persisted enum (@MongoEnumValue/@DBEnumValue) with zero owning entity fields in its module family; silence on multiple owners; unresolved-type taint scoped to exact package"
 prefer-strings-format,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
 repeated-decode-in-method,java-lint,warning,live,issue:035,"FP primitive reuse: second identical decode call (fromJSON/readValue/decode/parse) within one method with no intervening argument-root assignment; cross-method repetition deferred; design source java-stream-operators-lint PRD + issue 03"
 private-helper-locality,java-lint,warning,live,issue:005,imported word-for-word from fbr-project pinned revision
@@ -78,7 +83,7 @@ shape-column-projection-class-name-must-end-with-view,ast-grep,warning,live,issu
 shape-column-projection-must-be-in-domain-view,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
 shape-controller-outside-controller-package,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
 shape-converter-must-be-under-service-package,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
-shape-enum-constant-list-format,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
+shape-enum-constant-list-format,ast-grep,warning,retired,issue:004,"retired ast-grep duplicate; live owner java-lint no-blank-line-between-enum-constants; issue 037 retire-and-replace at ERROR severity"
 shape-exception-must-be-under-exception-package,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
 shape-forbid-computation-in-persisted-document,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
 shape-forbid-kakfa-package-typo,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
