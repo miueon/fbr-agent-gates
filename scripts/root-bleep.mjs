@@ -172,7 +172,7 @@ function testProject(project, suites) {
   const output = rawOutput.replace(/\u001b\[[0-9;]*m/g, "");
   if (suites.length !== 0) {
     for (const suite of suites) {
-      if (!output.includes(`PASSED ${suite}`)) {
+      if (!output.includes(`PASSED ${suite}`) && !output.includes(`PASSED fbrgates.cli.${suite}`)) {
         console.error(`root-bleep: requested suite ${suite} produced no PASSED receipt; refusing zero-test success`);
         return 2;
       }
