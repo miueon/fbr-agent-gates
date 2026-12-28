@@ -22,6 +22,34 @@ object TransactionContractRules:
       }
     }
 
+  val scanBeginTransactionTryWithResources: RuleScan = (context, fileIndex, _) =>
+    fileIndex.compilationUnit.findAll(classOf[MethodCallExpr]).asScala.toSeq.collect {
+      case methodCallExpr if isBeginTransactionCall(methodCallExpr) && !isTryWithResourcesInitializer(methodCallExpr) =>
+        LintFinding(
+          file = context.displayPath,
+          line = lineOf(methodCallExpr),
+          rule = "transaction-begin-requires-try-with-resources",
+          message =
+            "beginTransaction() must be a try-with-resources resource (try (var tx = database.beginTransaction())) so cleanup and rollback run on all paths"
+        )
+    }
+
+  val beginTransactionTryWithResourcesApplicable: JavaLintContext => Boolean = context =>
+    isProductionJavaOrFixturePath(context.displayPath)
+
+  private def isTryWithResourcesInitializer(call: MethodCallExpr): Boolean =
+    call.getParentNode.toMaybe.exists {
+      case variableDeclarator: VariableDeclarator =>
+        variableDeclarator.getParentNode.toMaybe.exists {
+          case variableDeclarationExpr: VariableDeclarationExpr =>
+            variableDeclarationExpr.findAncestor(classOf[TryStmt]).toMaybe.exists { tryStmt =>
+              tryStmt.getResources.contains(variableDeclarationExpr)
+            }
+          case _ => false
+        }
+      case _ => false
+    }
+
   val transactionCommitRequiredApplicable: JavaLintContext => Boolean = context =>
     isProductionJavaOrFixturePath(context.displayPath)
 

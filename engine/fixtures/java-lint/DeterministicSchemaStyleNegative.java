@@ -25,7 +25,7 @@ class DeterministicSchemaStyleNegative {
     @Property(name = "events")
     java.util.List<java.time.Instant> events;
     @Field(name = "created_time")
-    java.time.Instant createdTime;
+    java.time.ZonedDateTime createdTime;
     @Property(name = "updated_time")
     java.time.ZonedDateTime updatedTime;
     static String metadata;

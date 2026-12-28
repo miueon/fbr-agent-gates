@@ -73,11 +73,14 @@ java-lint,ContainerTypePostfixNamingPositive.java,positive,container-type-postfi
 java-lint,DbPrimaryKeyNoNotNullNearMissNegative.java,negative,db-primary-key-no-not-null,-,
 java-lint,DbPrimaryKeyNoNotNullNegative.java,negative,db-primary-key-no-not-null,-,
 java-lint,DbPrimaryKeyNoNotNullPositive.java,positive,db-primary-key-no-not-null,6,
+java-lint,DbPrimaryKeyValidationPositive.java,positive,db-primary-key-no-not-null,7,DB-LINT-06: @PrimaryKey with @NotBlank/@Size validation
 java-lint,DeterministicSchemaStyleExcludedNegative.java,negative,deterministic-schema-style,-,
 java-lint,DeterministicSchemaStyleNegative.java,negative,deterministic-schema-style,-,
 java-lint,DeterministicSchemaStylePositive.java,positive,deterministic-schema-style,6;11;13;14;15;18;24,
 java-lint,DeterministicSchemaStyleSameLinePositive.java,positive,deterministic-schema-style,7,
 java-lint,DeterministicSchemaStyleUnownedPropertyNegative.java,negative,deterministic-schema-style,-,
+java-lint,DeterministicSchemaPersistenceNegative.java,negative,deterministic-schema-style,-,DB-LINT-03/04/07: @Table LocalDateTime and date-only fields are valid; @Collection ZonedDateTime/LocalDate valid
+java-lint,DeterministicSchemaPersistencePositive.java,positive,deterministic-schema-style,12;15;16,DB-LINT-03 @Column snake_case; DB-LINT-07 createdAt/_at naming on @Table
 java-lint,ExceptionBranchReturnNegative.java,negative,exception-branch-return,-,legitimate-boundary negatives: generic Exception and RuntimeException and Throwable; DuplicateKeyException race; method-call translation; rethrow; multi-statement catch
 java-lint,ExceptionBranchReturnPositive.java,positive,exception-branch-return,12;20;28;36,
 java-lint,DtoApiFieldNoRawArrayNearMissNegative.java,negative,dto-api-field-no-raw-array,-,
@@ -210,9 +213,13 @@ java-lint,ServiceNamingManagedPostfixPositive.java,positive,service-owner-naming
 java-lint,ServiceNamingStaticServicePostfixPositive.java,positive,service-owner-naming-grammar,3,
 java-lint,ServiceNamingUnapprovedPostfixPositive.java,positive,service-owner-naming-grammar,3,
 java-lint,ServiceValueTypeFactoryNegative.java,negative,managed-owner-no-static-method,-,
-java-lint,SingleDocWriteInLoopCandidate.java,support,single-doc-write-in-loop-candidate,15;25;34;42;58,
+java-lint,SingleDocWriteInLoopCandidate.java,support,single-doc-write-in-loop-candidate,15;25;34;42;44;58,DB-LINT-01: collection.update in loop is candidate-only (no same-kind batch API)
 java-lint,SingleDocWriteInLoopNegative.java,negative,no-single-doc-write-in-loop,-,
 java-lint,SingleDocWriteInLoopPositive.java,positive,no-single-doc-write-in-loop,14;20;27;40;52,
+java-lint,SingleDocWriteInLoopBatchNegative.java,negative,no-single-doc-write-in-loop,-,DB-LINT-01: batchExecute/batchUpsert single calls are the allowed same-kind batch shape
+java-lint,SingleDocWriteInLoopBatchNegative.java,negative,single-doc-write-in-loop-candidate,-,
+java-lint,SingleDocWriteInLoopBatchPositive.java,positive,no-single-doc-write-in-loop,12;17;23,DB-LINT-01: method-reference replace in forEach; looped database.execute same template; looped repository.insert
+java-lint,SingleDocWriteInLoopBatchPositive.java,negative,single-doc-write-in-loop-candidate,-,
 java-lint,SqlNoSingleQuoteSqlNearMissNegative.java,negative,sql-no-single-quote-sql,-,
 java-lint,SqlNoSingleQuoteSqlNegative.java,negative,sql-no-single-quote-sql,-,
 java-lint,SqlNoSingleQuoteSqlPositive.java,positive,sql-no-single-quote-sql,6,
@@ -231,6 +238,11 @@ java-lint,SqlPreferRepositoryPartialUpdateBroadWhereNegative.java,negative,sql-p
 java-lint,SqlPreferRepositoryPartialUpdateConditionalPositive.java,positive,sql-prefer-repository-partial-update,5,
 java-lint,SqlPreferRepositoryPartialUpdateFunctionNegative.java,negative,sql-prefer-repository-partial-update,-,
 java-lint,SqlPreferRepositoryPartialUpdatePositive.java,positive,sql-prefer-repository-partial-update,5,
+java-lint,SqlMultiTableViaRepositoryNegative.java,negative,sql-multi-table-via-repository,-,DB-LINT-15: JOIN via Database allowed; single-table Repository allowed
+java-lint,SqlMultiTableViaRepositoryNegative.java,negative,projection-view-not-registered,-,result class without @Column projection declaration needs no registration
+java-lint,SqlMultiTableViaRepositoryPositive.java,positive,sql-multi-table-via-repository,5;9,DB-LINT-15: JOIN SQL via Repository select/selectOne
+java-lint,SqlPreferDBStringUtilPlaceholderTextManualInNegative.java,negative,sql-prefer-dbstringutil-placeholder-text,-,DB-LINT-02/08 ruling: manual parameterized IN placeholders allowed
+java-lint,SqlNoSingleQuoteSqlJsonPathNegative.java,negative,sql-no-single-quote-sql,-,DB-LINT-02: JSON-path literal is structure not a bind value
 java-lint,StaticNamespaceLoggingNegative.java,negative,logger-field-shape,-,
 java-lint,ThinServiceRelayNegativeService.java,negative,shape-service-forbid-thin-service-relay,-,
 java-lint,ThinServiceRelayPositiveService.java,positive,shape-service-forbid-thin-service-relay,7,
@@ -245,6 +257,23 @@ java-lint,TopLevelTypeTwoConsumersPositive.java,positive,top-level-type-two-cons
 java-lint,TransactionCommitRequiredNearMissNegative.java,negative,transaction-commit-required,-,
 java-lint,TransactionCommitRequiredNegative.java,negative,transaction-commit-required,-,
 java-lint,TransactionCommitRequiredPositive.java,positive,transaction-commit-required,5,
+java-lint,TransactionBeginTryWithResourcesNegative.java,negative,transaction-begin-requires-try-with-resources,-,DB-LINT-11: try-with-resources form allowed
+java-lint,TransactionBeginTryWithResourcesNegative.java,negative,transaction-commit-required,-,
+java-lint,TransactionBeginTryWithResourcesPositive.java,positive,transaction-begin-requires-try-with-resources,5,DB-LINT-11: bare beginTransaction() assignment
+java-lint,NoMaxValueBatchLimitNegative.java,negative,no-max-value-batch-limit,-,DB-LINT-12: explicit BATCH_SIZE and enum sort weight are allowed
+java-lint,NoMaxValueBatchLimitPositive.java,positive,no-max-value-batch-limit,2;5,DB-LINT-12: Integer.MAX_VALUE limit constant and limit argument
+java-lint,NoNullSkipLimitNegative.java,negative,no-null-skip-limit,-,DB-LINT-09: guarded nullable pagination values allowed
+java-lint,NoNullSkipLimitPositive.java,positive,no-null-skip-limit,3;4,DB-LINT-09: literal skip(null)/limit(null)
+java-lint,NoServiceRepositoryReachThroughNegative.java,negative,no-service-repository-reach-through,-,DB-LINT-14: real service method and direct repository injection allowed
+java-lint,NoServiceRepositoryReachThroughPositive.java,positive,no-service-repository-reach-through,6;7,DB-LINT-14: getter and field reach-through forms
+java-lint,ProjectionViewRegistrationApp.java,negative,projection-view-not-registered,-,DB-S2-01: db().view registration site
+java-lint,ProjectionViewRegistrationEntities.java,negative,projection-view-not-registered,-,DB-S2-01: @Column projection declarations
+java-lint,ProjectionViewRegistrationNegative.java,negative,projection-view-not-registered,-,DB-S2-01: registered projection consumed via Database.select
+java-lint,ProjectionViewRegistrationPositive.java,positive,projection-view-not-registered,5,DB-S2-01: unregistered projection used as Database.select result class
+java-lint,AutoIncrementOrder057.java,negative,upsert-on-auto-increment-entity,-,DB-S2-07: entity declaration site
+java-lint,PlainOrder057.java,negative,upsert-on-auto-increment-entity,-,DB-S2-07: entity declaration site
+java-lint,UpsertAutoIncrementNegative.java,negative,upsert-on-auto-increment-entity,-,DB-S2-07: plain-key repository upsert and service-level upsert allowed
+java-lint,UpsertAutoIncrementPositive.java,positive,upsert-on-auto-increment-entity,5,DB-S2-07: repository upsert on autoIncrement entity
 java-lint,TrivialConverterWrapperNegativeService.java,negative,shape-service-forbid-trivial-converter-wrapper,-,
 java-lint,TrivialConverterWrapperPositiveService.java,positive,shape-service-forbid-trivial-converter-wrapper,2,
 java-lint,UnresolvedExternalThinServiceRelayPositiveService.java,positive,shape-service-forbid-thin-service-relay,8,

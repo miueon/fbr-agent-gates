@@ -5,7 +5,7 @@ public class SqlPreferDBStringUtilPlaceholderTextPositive {
     private final Database database = new Database();
 
     void deleteUsers(List<String> userIds) {
-        var placeholders = userIds.stream().map(id -> "?").collect(Collectors.joining(","));
+        var placeholders = userIds.stream().map(id -> "\"" + id + "\"").collect(Collectors.joining(","));
         database.execute(Strings.format("DELETE FROM users WHERE id IN ({})", placeholders), userIds.toArray());
     }
 }

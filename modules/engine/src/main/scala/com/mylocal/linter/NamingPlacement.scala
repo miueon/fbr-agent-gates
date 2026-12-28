@@ -80,11 +80,23 @@ object NamingPlacementRules:
               report(annotation, "Mongo collection name must be snake_case; plural meaning requires review")
             )
       }
+      val hasCollectionAnnotation =
+        owner.getAnnotations.asScala.exists(frameworkAnnotation(_, "core.framework.mongo.Collection"))
+      val hasTableAnnotation =
+        owner.getAnnotations.asScala.exists(frameworkAnnotation(_, "core.framework.db.Table"))
       val ownedSchemaPath = !context.displayPath.contains("/client/") &&
-        (context.displayPath.contains("/api/") || context.displayPath.contains("/ajax/") ||
-          owner.getAnnotations.asScala.exists(frameworkAnnotation(_, "core.framework.mongo.Collection")))
-      if ownedSchemaPath && isKnownSchema(owner) then
+        (context.displayPath.contains("/api/") || context.displayPath.contains("/ajax/") || hasCollectionAnnotation)
+      val schemaApplies = !context.displayPath.contains("/client/") &&
+        (ownedSchemaPath || hasCollectionAnnotation || hasTableAnnotation) && isKnownSchema(owner)
+      if schemaApplies then
         val fields = schemaFields(owner)
+        if hasCollectionAnnotation then
+          fields.foreach { field =>
+            if isMongoForbiddenTemporalField(field) then
+              field.getVariables.asScala.foreach(variable =>
+                report(variable, "Mongo @Collection temporal field must be ZonedDateTime, not Instant or LocalDateTime")
+              )
+          }
         fields.foreach { field =>
           val temporal = isInstantField(field)
           if temporal then
@@ -96,9 +108,12 @@ object NamingPlacementRules:
           field.getAnnotations.asScala.foreach { annotation =>
             val property   = frameworkAnnotation(annotation, "core.framework.api.json.Property")
             val mongoField = frameworkAnnotation(annotation, "core.framework.mongo.Field")
-            if property || mongoField then
+            val column     = frameworkAnnotation(annotation, "core.framework.db.Column")
+            if property || mongoField || column then
               annotationStringValue(annotation).foreach { name =>
                 if property && !snake(name) then report(annotation, "DTO @Property name must be snake_case")
+                if (mongoField || column) && !snake(name) then
+                  report(annotation, "@Field/@Column name must be snake_case")
                 if temporal && !name.endsWith("_time") then
                   report(annotation, "instant-bearing serialized field name must end with _time")
               }
@@ -819,7 +834,10 @@ object NamingPlacementRules:
     owner.getFields.asScala.toSeq.filterNot(_.isStatic)
 
   private def isKnownSchema(owner: ClassOrInterfaceDeclaration): Boolean =
-    owner.getAnnotations.asScala.exists(frameworkAnnotation(_, "core.framework.mongo.Collection")) ||
+    owner.getAnnotations.asScala.exists(annotation =>
+      frameworkAnnotation(annotation, "core.framework.mongo.Collection") ||
+        frameworkAnnotation(annotation, "core.framework.db.Table")
+    ) ||
       schemaFields(owner).exists(
         _.getAnnotations.asScala.exists(frameworkAnnotation(_, "core.framework.api.json.Property"))
       )
@@ -831,6 +849,13 @@ object NamingPlacementRules:
     field.getElementType.asClassOrInterfaceType().getTypeArguments.isEmpty &&
     field.getVariables.asScala.forall(!_.getType.isArrayType) &&
     qualifiedSyntaxName(field, field.getElementType.asString).exists(temporalTypes.contains)
+
+  private def isMongoForbiddenTemporalField(field: FieldDeclaration): Boolean =
+    val forbiddenTypes = Set("java.time.Instant", "java.time.LocalDateTime")
+    field.getElementType.isClassOrInterfaceType &&
+    field.getElementType.asClassOrInterfaceType().getTypeArguments.isEmpty &&
+    field.getVariables.asScala.forall(!_.getType.isArrayType) &&
+    qualifiedSyntaxName(field, field.getElementType.asString).exists(forbiddenTypes.contains)
 
   private val rawJdkConcurrencyMethodNames = Set("supplyAsync", "runAsync", "parallelStream")
 
@@ -944,7 +969,7 @@ object NamingPlacementRules:
               line = lineOf(owner),
               rule = "no-collection-in-inner-package",
               message =
-                s"@Collection entity '${owner.getNameAsString}' must not live in an inner domain package (${fileIndex.packageName}); move it into the domain.collection package"
+                s"@Collection entity '${owner.getNameAsString}' must not live in an inner domain package (${fileIndex.packageName}); move it to the domain root or its owning business subpackage"
             )
           )
           .toChunk
