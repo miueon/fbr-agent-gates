@@ -6,14 +6,14 @@ class RulesCommandSuite extends munit.FunSuite:
     val outcome = TestRuntime.runAsync(RulesCommand.run(List("list")))
     assertEquals(outcome.exitCode, ExitCodes.Clean)
     assertEquals(outcome.stderr, Nil)
-    assertEquals(outcome.stdout.size, 132)
+    assertEquals(outcome.stdout.size, 134)
     assertEquals(outcome.stdout.head, "NO_COLLECTORS_TO_LIST java-lint error live")
-    assertEquals(outcome.stdout.last, "131 rows, 126 live, 5 retired")
+    assertEquals(outcome.stdout.last, "133 rows, 128 live, 5 retired")
 
   test("rules list --engine filters rows and the counts line sums correctly"):
     val astGrep = TestRuntime.runAsync(RulesCommand.run(List("list", "--engine", "ast-grep")))
     assertEquals(astGrep.exitCode, ExitCodes.Clean)
-    assertEquals(astGrep.stdout.last, "45 rows, 40 live, 5 retired")
+    assertEquals(astGrep.stdout.last, "47 rows, 42 live, 5 retired")
     assert(astGrep.stdout.dropRight(1).forall(_.contains(" ast-grep ")))
     val javaLint = TestRuntime.runAsync(RulesCommand.run(List("list", "--engine", "java-lint")))
     assertEquals(javaLint.exitCode, ExitCodes.Clean)

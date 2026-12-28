@@ -42,7 +42,10 @@ class RulesTest {
       "shape-property-annotation-forbidden-in-domain"));
 
   // Catalog ids with no positive fixture anywhere (no upstream fixture exists).
-  static final Set<String> JL_UNCOVERED = new TreeSet<>(List.of());
+  // The four CoreContractRules ids are regression-tested by CoreContractSuite
+  // in cli-test instead of the engine fixture batch.
+  static final Set<String> JL_UNCOVERED = new TreeSet<>(List.of(
+      "no-identity-switch", "no-manual-result-unpacking", "no-result-on-wire", "no-validation-present-sentinel"));
   static final Set<String> EP_UNCOVERED = new TreeSet<>(List.of(
       "NO_IMPERATIVE_FOR_LOOPS", "NO_SYSTEM_OUT_IN_PRODUCTION"));
 
@@ -208,8 +211,7 @@ class RulesTest {
   }
   static Suite javaLintSuite(Path root) throws Exception {
     Suite suite = new Suite("java-lint");
-    List<String> catalog = catalogIds(root.resolve("modules/engine/src/main/scala/com/mylocal/linter/JavaLint.scala"),
-        Pattern.compile("(?m)^\\s+id = \"([^\"]+)\""));
+    List<String> catalog = javaLintCatalogIds(root);
     List<Expectation> expectations = expectations("java-lint", root, suite);
     Path stage = stageFixtureRoot(root, "java-lint", "java-lint");
     List<String> files = fixtureFiles(stage, "java-lint");
@@ -293,8 +295,7 @@ class RulesTest {
     }
     Map<String, Set<String>> corpusByEngine = Map.of(
         "ast-grep", new TreeSet<>(activeAstGrepIds(root, suite)),
-        "java-lint", new TreeSet<>(catalogIds(root.resolve("modules/engine/src/main/scala/com/mylocal/linter/JavaLint.scala"),
-            Pattern.compile("(?m)^\\s+id = \"([^\"]+)\""))),
+        "java-lint", new TreeSet<>(javaLintCatalogIds(root)),
         "error-prone", new TreeSet<>(catalogIds(root.resolve("modules/engine/src/main/scala/com/mylocal/errorprone/ErrorProneLocal.scala"),
             Pattern.compile("displayId = \"([^\"]+)\""))));
     Map<String, Map<String, Integer>> liveCounts = new TreeMap<>();
@@ -320,8 +321,8 @@ class RulesTest {
         suite.fail("rule-ledger: rule " + id + " has unknown status " + status);
         continue;
       }
-      if (!f[4].matches("issue:\\d+")) {
-        suite.fail("rule-ledger: rule " + id + " has owner_issue " + f[4] + ", expected issue:NNN");
+      if (!f[4].matches("issue:\\d+|java-coreng")) {
+        suite.fail("rule-ledger: rule " + id + " has owner_issue " + f[4] + ", expected issue:NNN or java-coreng");
       }
       if (status.equals("live")) {
         liveRows++;
@@ -356,6 +357,14 @@ class RulesTest {
           + corpusByEngine.get("java-lint").size() + ", error-prone " + corpusByEngine.get("error-prone").size() + ")";
     }
     return suite;
+  }
+
+  static List<String> javaLintCatalogIds(Path root) throws IOException {
+    List<String> ids = new ArrayList<>(catalogIds(root.resolve("modules/engine/src/main/scala/com/mylocal/linter/JavaLint.scala"),
+        Pattern.compile("(?m)^\\s+id = \"([^\"]+)\"")));
+    ids.addAll(catalogIds(root.resolve("modules/engine/src/main/scala/com/mylocal/linter/CoreContractRules.scala"),
+        Pattern.compile("(?m)rule\\(\"([^\"]+)\"")));
+    return ids;
   }
 
   static List<String> catalogIds(Path source, Pattern pattern) throws IOException {
