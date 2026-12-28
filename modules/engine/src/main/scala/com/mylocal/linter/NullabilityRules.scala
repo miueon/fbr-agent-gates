@@ -22,9 +22,12 @@ import com.github.javaparser.ast.expr.{
   MethodReferenceExpr,
   NameExpr,
   NullLiteralExpr,
+  ObjectCreationExpr,
   PatternExpr,
   RecordPatternExpr,
+  StringLiteralExpr,
   SwitchExpr,
+  TextBlockLiteralExpr,
   ThisExpr,
   TypePatternExpr,
   UnaryExpr
@@ -37,7 +40,8 @@ import com.github.javaparser.ast.stmt.{
   ReturnStmt,
   Statement,
   SwitchEntry,
-  SwitchStmt
+  SwitchStmt,
+  ThrowStmt
 }
 import com.github.javaparser.resolution.declarations.{ResolvedEnumConstantDeclaration, ResolvedValueDeclaration}
 import com.mylocal.tooling.LintFinding
@@ -106,6 +110,22 @@ final case class ExceptionBranchReturnMatch(
     returnedExpression: Expression
 )
 
+final case class CatchLogRethrowMatch(
+    lineNode: Node,
+    methodName: String,
+    caughtTypeName: String
+)
+
+final case class ManualBlankCheckMatch(
+    lineNode: Node,
+    checkedExpression: Expression
+)
+
+final case class BoundaryExceptionCodeMatch(
+    lineNode: Node,
+    exceptionType: String
+)
+
 final case class RepeatedDecodeMatch(
     lineNode: Node,
     decodeCallText: String,
@@ -113,6 +133,12 @@ final case class RepeatedDecodeMatch(
 )
 
 object NullabilityRules:
+  val boundaryExceptionTypesWithExplicitCode = Set(
+    "BadRequestException",
+    "NotFoundException",
+    "ConflictException",
+    "ForbiddenException"
+  )
   val scanPublicOrDomainNullReturn: RuleScan = (context, fileIndex, _) =>
     fileIndex.returnStatements.collect {
       case returnStmt
@@ -174,6 +200,42 @@ object NullabilityRules:
       .map(exceptionBranchReturnFinding(context, _))
 
   val exceptionBranchReturnApplicable: JavaLintContext => Boolean = context =>
+    isProductionJavaNonTestOrFixturePath(context.displayPath)
+
+  val scanCatchLogRethrow: RuleScan = (context, fileIndex, _) =>
+    fileIndex.methodDeclarations
+      .flatMap { method =>
+        methodBody(method).toChunk.flatMap { body =>
+          body.findAll(classOf[CatchClause]).asScala.toSeq.flatMap(catchLogRethrowMatch(_, method))
+        }
+      }
+      .map(catchLogRethrowFinding(context, _))
+
+  val catchLogRethrowApplicable: JavaLintContext => Boolean = context =>
+    isProductionJavaNonTestOrFixturePath(context.displayPath)
+
+  val scanManualBlankCheck: RuleScan = (context, fileIndex, _) =>
+    fileIndex.methodDeclarations
+      .flatMap { method =>
+        methodBody(method).toChunk.flatMap { body =>
+          body.findAll(classOf[BinaryExpr]).asScala.toSeq.flatMap(manualBlankCheckMatch(_))
+        }
+      }
+      .map(manualBlankCheckFinding(context, _))
+
+  val manualBlankCheckApplicable: JavaLintContext => Boolean = context =>
+    isProductionJavaNonTestOrFixturePath(context.displayPath)
+
+  val scanBoundaryExceptionExplicitErrorCode: RuleScan = (context, fileIndex, _) =>
+    fileIndex.compilationUnit
+      .findAll(classOf[ObjectCreationExpr])
+      .asScala
+      .toSeq
+      .flatMap(objectCreation =>
+        boundaryExceptionCodeMatch(objectCreation).map(boundaryExceptionCodeFinding(context, _)).toChunk
+      )
+
+  val boundaryExceptionExplicitErrorCodeApplicable: JavaLintContext => Boolean = context =>
     isProductionJavaNonTestOrFixturePath(context.displayPath)
 
   val scanRepeatedDecodeInMethod: RuleScan = (context, fileIndex, _) =>
@@ -629,6 +691,128 @@ object NullabilityRules:
         !duplicateKeyExceptionTypes.contains(caughtSimple) &&
         !enclosingMethodBeneath(catchClause, method).exists(_.isPublic)
     yield ExceptionBranchReturnMatch(returnStmt, method.getNameAsString, caughtType, expression)
+
+  private def catchLogRethrowMatch(
+      catchClause: CatchClause,
+      method: MethodDeclaration
+  ): Maybe[CatchLogRethrowMatch] =
+    val statements = catchClause.getBody.getStatements.asScala.toSeq
+    val caughtName = catchClause.getParameter.getNameAsString
+    val ownedByMethod =
+      catchClause.findAncestor(classOf[MethodDeclaration]).toMaybe.exists(_.getNameAsString == method.getNameAsString)
+    for
+      _         <- Maybe.when(statements.sizeIs == 2 && ownedByMethod)(())
+      first     <- Maybe.fromOption(statements.headOption).collect { case stmt: ExpressionStmt => stmt }
+      logCall   <- Present(first.getExpression).collect { case call: MethodCallExpr => call }
+      throwStmt <- Maybe.fromOption(statements.lift(1)).collect { case stmt: ThrowStmt => stmt }
+      thrown    <- Present(throwStmt.getExpression)
+      if !isErrorCodeBearingLogCall(logCall)
+      if thrown.isInstanceOf[NameExpr] && thrown.asInstanceOf[NameExpr].getNameAsString == caughtName
+      if !carriesPerCallContext(logCall, caughtName)
+    yield CatchLogRethrowMatch(throwStmt, method.getNameAsString, caughtTypeName(catchClause))
+
+  private def isErrorCodeBearingLogCall(call: MethodCallExpr): Boolean =
+    val argumentsText      = call.getArguments.asScala.toSeq.map(_.toString).mkString(" ")
+    val hasErrorCodeMarker = argumentsText.contains("errorCode") || argumentsText.contains("Markers")
+    hasErrorCodeMarker
+
+  private def carriesPerCallContext(call: MethodCallExpr, caughtName: String): Boolean =
+    val arguments            = call.getArguments.asScala.toSeq
+    val hasThrowableArgument = arguments.exists(argument => argument.toString == caughtName)
+    val hasContextArgument = arguments.exists(argument =>
+      unwrapExpression(argument) match
+        case nameExpr: NameExpr                             => nameExpr.getNameAsString != caughtName
+        case _: StringLiteralExpr | _: TextBlockLiteralExpr => false
+        case _                                              => true
+    )
+    (hasContextArgument && !hasThrowableArgument) || (hasThrowableArgument && arguments.size > 1)
+
+  private def manualBlankCheckMatch(binaryExpr: BinaryExpr): Maybe[ManualBlankCheckMatch] =
+    if binaryExpr.getOperator != BinaryExpr.Operator.OR then Absent
+    else
+      val left  = unwrapExpression(binaryExpr.getLeft)
+      val right = unwrapExpression(binaryExpr.getRight)
+      val nullChecked = nullComparedExpression(left, BinaryExpr.Operator.EQUALS)
+        .orElse(nullComparedExpression(right, BinaryExpr.Operator.EQUALS))
+      val blankCall = List(left, right).collect {
+        case call: MethodCallExpr if isSelfIsBlankCall(call) => call
+      }.headOption
+      for
+        checked  <- nullChecked
+        call     <- Maybe.fromOption(blankCall)
+        receiver <- maybeFromOptional(call.getScope)
+        if sameExpression(receiver, checked)
+        if isTextReceiver(checked)
+        if !insideRedundantBlankHelper(binaryExpr)
+      yield ManualBlankCheckMatch(binaryExpr, checked)
+
+  private def isSelfIsBlankCall(expression: Expression): Boolean =
+    unwrapExpression(expression) match
+      case call: MethodCallExpr =>
+        call.getNameAsString == "isBlank" && call.getArguments.isEmpty && call.getScope.isPresent
+      case _ => false
+
+  private def isTextReceiver(expression: Expression): Boolean =
+    resolvedExpressionTypeDescription(expression) match
+      case Present(description) =>
+        val raw = rawTypeText(description)
+        raw == "String" || raw == "CharSequence" || raw == "java.lang.String" || raw == "java.lang.CharSequence"
+      case Absent => false
+
+  private def insideRedundantBlankHelper(binaryExpr: BinaryExpr): Boolean =
+    binaryExpr
+      .findAncestor(classOf[MethodDeclaration])
+      .toMaybe
+      .exists(method =>
+        method.isPrivate && method.getParameters.size() == 1 &&
+          methodBody(method).exists(_.getStatements.size() == 1)
+      )
+
+  private def boundaryExceptionCodeMatch(
+      creation: ObjectCreationExpr
+  ): Maybe[BoundaryExceptionCodeMatch] =
+    val exceptionType = creation.getType.getNameAsString
+    for
+      _ <- Maybe.when(boundaryExceptionTypesWithExplicitCode.contains(exceptionType))(())
+      _ <- Maybe.when(creation.getArguments.size() == 1)(())
+    yield BoundaryExceptionCodeMatch(creation, exceptionType)
+
+  private def catchLogRethrowFinding(
+      context: JavaLintContext,
+      matchResult: CatchLogRethrowMatch
+  ): LintFinding =
+    LintFinding(
+      file = context.displayPath,
+      line = lineOf(matchResult.lineNode),
+      rule = "no-catch-log-rethrow",
+      message =
+        s"catch of ${matchResult.caughtTypeName} in '${matchResult.methodName}' only logs and rethrows the same exception; the framework boundary already logs it - remove the try/catch, or keep it only when it adds an error-code marker, a translated exception or actual handling",
+      severity = Severity.Warning
+    )
+
+  private def manualBlankCheckFinding(
+      context: JavaLintContext,
+      matchResult: ManualBlankCheckMatch
+  ): LintFinding =
+    LintFinding(
+      file = context.displayPath,
+      line = lineOf(matchResult.lineNode),
+      rule = "prefer-strings-isblank",
+      message =
+        s"manual null-or-isBlank check on '${matchResult.checkedExpression}' can use Strings.isBlank(...); a null-or-isEmpty check is not the same predicate (whitespace-only text is not empty) and is not flagged here"
+    )
+
+  private def boundaryExceptionCodeFinding(
+      context: JavaLintContext,
+      matchResult: BoundaryExceptionCodeMatch
+  ): LintFinding =
+    LintFinding(
+      file = context.displayPath,
+      line = lineOf(matchResult.lineNode),
+      rule = "boundary-exception-explicit-errorcode",
+      message =
+        s"${matchResult.exceptionType} constructed with the 1-arg constructor silently defaults its error code; use the constructor with an explicit error code"
+    )
 
   // name, field access, literal or enum constant: a value the catch branch substitutes for the failure
   private def isFixedValueExpression(expression: Expression): Boolean =

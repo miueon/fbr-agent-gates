@@ -310,4 +310,7 @@ def isAllCapsConstant(name: String): Boolean =
 def isPlacementGatePath(displayPath: String): Boolean =
   displayPath.contains("/src/main/java/") || displayPath.startsWith("tools/fixtures/java-lint")
 
+def isTestJavaPath(displayPath: String): Boolean =
+  displayPath.contains("/src/test/java/")
+
 val validationLambdaMethodNames = Set("filter", "peek", "forEach", "allMatch", "anyMatch", "noneMatch")
