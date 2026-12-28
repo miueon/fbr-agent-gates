@@ -50,6 +50,19 @@ object JavaLint:
     dtoRequestResponsePublicFieldsOnlyRule,
     dtoNoInlineDefaultForOptionalObjectRule,
     boBoundaryDtoSeparationRule,
+    boMutationOperatorRequiredRule,
+    dtoNestedTypeMustBeStaticRule,
+    wireEnumViewSuffixRequiredRule,
+    noEnumDualContractAnnotationsRule,
+    dtoBooleanWrapperRequiredRule,
+    webserviceVerbHttpMethodMatchRule,
+    webserviceImplNamingRule,
+    builderConverterClassShapeRule,
+    noRedundantEnumNameAccessorRule,
+    injectFieldNameFromTypeRule,
+    noOptionalFieldOrParameterRule,
+    noDefaultOnExhaustiveSwitchRule,
+    enumValueOfNameTotalityRule,
     webserviceExactlyOneHttpMethodRule,
     webserviceMethodRequiresPathRule,
     webservicePathParamMatchRule,
@@ -685,7 +698,8 @@ object JavaLint:
 
   private val containerTypePostfixNamingRule = JavaLintRule(
     id = "container-type-postfix-naming",
-    description = "Flags Optional/Map/collection locals and private fields whose names do not reflect container shape",
+    description =
+      "Flags Optional/Map/collection locals, private fields and parameters whose names do not reflect container shape",
     phase = JavaLintPhase.Semantic,
     needs = Set.empty,
     applicable = NamingPlacementRules.containerTypePostfixNamingApplicable,
@@ -789,6 +803,127 @@ object JavaLint:
     needs = Set(JavaLintAstNeed.MethodDeclarations),
     applicable = NullabilityRules.preferSameNameEnumConversionApplicable,
     scan = NullabilityRules.scanPreferSameNameEnumConversion
+  )
+
+  private val boMutationOperatorRequiredRule = JavaLintRule(
+    id = "bo-mutation-operator-required",
+    description =
+      "Flags BO create/update/upsert request DTOs whose operator audit field is missing or lacks @NotNull/@NotBlank",
+    phase = JavaLintPhase.SyntaxOnly,
+    needs = Set.empty,
+    applicable = DtoContractRules.boMutationOperatorRequiredApplicable,
+    scan = DtoContractRules.scanBoMutationOperatorRequired
+  )
+
+  private val dtoNestedTypeMustBeStaticRule = JavaLintRule(
+    id = "dto-nested-type-must-be-static",
+    description = "Flags non-static nested DTO types inside request/response/view contract classes",
+    phase = JavaLintPhase.SyntaxOnly,
+    needs = Set.empty,
+    applicable = DtoContractRules.dtoNestedTypeMustBeStaticApplicable,
+    scan = DtoContractRules.scanDtoNestedTypeMustBeStatic
+  )
+
+  private val wireEnumViewSuffixRequiredRule = JavaLintRule(
+    id = "wire-enum-view-suffix-required",
+    description = "Flags top-level wire enums carrying @Property constants whose name does not end with View",
+    phase = JavaLintPhase.SyntaxOnly,
+    needs = Set.empty,
+    applicable = DtoContractRules.wireEnumViewSuffixRequiredApplicable,
+    scan = DtoContractRules.scanWireEnumViewSuffixRequired
+  )
+
+  private val noEnumDualContractAnnotationsRule = JavaLintRule(
+    id = "no-enum-dual-contract-annotations",
+    description = "Flags one enum class carrying both persisted and wire contract annotations",
+    phase = JavaLintPhase.SyntaxOnly,
+    needs = Set.empty,
+    applicable = DtoContractRules.noEnumDualContractAnnotationsApplicable,
+    scan = DtoContractRules.scanNoEnumDualContractAnnotations
+  )
+
+  private val dtoBooleanWrapperRequiredRule = JavaLintRule(
+    id = "dto-boolean-wrapper-required",
+    description = "Flags primitive boolean fields on contract DTOs; use the Boolean wrapper",
+    phase = JavaLintPhase.SyntaxOnly,
+    needs = Set(JavaLintAstNeed.FieldDeclarations),
+    applicable = DtoContractRules.dtoBooleanWrapperRequiredApplicable,
+    scan = DtoContractRules.scanDtoBooleanWrapperRequired
+  )
+
+  private val webserviceVerbHttpMethodMatchRule = JavaLintRule(
+    id = "webservice-verb-http-method-match",
+    description = "Flags WebService methods whose explicit CRUD verb does not match the HTTP method annotation",
+    phase = JavaLintPhase.SyntaxOnly,
+    needs = Set(JavaLintAstNeed.MethodDeclarations),
+    applicable = WebServiceContractRules.webserviceVerbHttpMethodMatchApplicable,
+    scan = WebServiceContractRules.scanWebserviceVerbHttpMethodMatch
+  )
+
+  private val webserviceImplNamingRule = JavaLintRule(
+    id = "webservice-impl-naming",
+    description = "Flags single-WebService-interface implementations not named exactly <Interface>Impl",
+    phase = JavaLintPhase.SyntaxOnly,
+    needs = Set.empty,
+    applicable = WebServiceContractRules.webserviceImplNamingApplicable,
+    scan = WebServiceContractRules.scanWebserviceImplNaming
+  )
+
+  private val builderConverterClassShapeRule = JavaLintRule(
+    id = "builder-converter-shape-mismatch",
+    description =
+      "Flags *Builder classes with no instance state/methods and *Converter classes with instance state, instance methods or DI",
+    phase = JavaLintPhase.SyntaxOnly,
+    needs = Set.empty,
+    applicable = NamingPlacementRules.builderConverterClassShapeApplicable,
+    scan = NamingPlacementRules.scanBuilderConverterClassShape
+  )
+
+  private val noRedundantEnumNameAccessorRule = JavaLintRule(
+    id = "no-redundant-enum-name-accessor",
+    description =
+      "Flags enum value()/code() accessors that only return name() unless required by an implemented interface",
+    phase = JavaLintPhase.SyntaxOnly,
+    needs = Set.empty,
+    applicable = NamingPlacementRules.noRedundantEnumNameAccessorApplicable,
+    scan = NamingPlacementRules.scanNoRedundantEnumNameAccessor
+  )
+
+  private val injectFieldNameFromTypeRule = JavaLintRule(
+    id = "inject-field-name-from-type",
+    description = "Flags @Inject fields whose name does not derive from the full type name",
+    phase = JavaLintPhase.SyntaxOnly,
+    needs = Set(JavaLintAstNeed.FieldDeclarations),
+    applicable = NamingPlacementRules.injectFieldNameFromTypeApplicable,
+    scan = NamingPlacementRules.scanInjectFieldNameFromType
+  )
+
+  private val noOptionalFieldOrParameterRule = JavaLintRule(
+    id = "no-optional-field-or-parameter",
+    description = "Flags Optional fields and parameters; Optional is return-only (suppression escape hatch)",
+    phase = JavaLintPhase.SyntaxOnly,
+    needs = Set(JavaLintAstNeed.FieldDeclarations),
+    applicable = NullabilityRules.noOptionalFieldOrParameterApplicable,
+    scan = NullabilityRules.scanNoOptionalFieldOrParameter
+  )
+
+  private val noDefaultOnExhaustiveSwitchRule = JavaLintRule(
+    id = "no-default-on-exhaustive-switch",
+    description = "Flags default branches on switches exhaustively covering a closed enum/sealed type",
+    phase = JavaLintPhase.Semantic,
+    needs = Set.empty,
+    applicable = NullabilityRules.noDefaultOnExhaustiveSwitchApplicable,
+    scan = NullabilityRules.scanNoDefaultOnExhaustiveSwitch
+  )
+
+  private val enumValueOfNameTotalityRule = JavaLintRule(
+    id = "enum-valueof-name-totality",
+    description =
+      "Flags Target.valueOf(source.name()) bridges whose source constants are not a name subset of the target",
+    phase = JavaLintPhase.Semantic,
+    needs = Set(JavaLintAstNeed.MethodCalls),
+    applicable = NullabilityRules.enumValueOfNameTotalityApplicable,
+    scan = NullabilityRules.scanEnumValueOfNameTotality
   )
 
   private val noRedundantNullabilityOnProvenNotNullRule = JavaLintRule(

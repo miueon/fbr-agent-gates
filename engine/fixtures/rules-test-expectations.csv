@@ -98,7 +98,7 @@ java-lint,DtoNoDuplicatePropertyNamePositive.java,positive,dto-no-duplicate-prop
 java-lint,DtoNoInlineDefaultForOptionalObjectNearMissNegative.java,negative,dto-no-inline-default-for-optional-object,-,
 java-lint,DtoNoInlineDefaultForOptionalObjectNegative.java,negative,dto-no-inline-default-for-optional-object,-,
 java-lint,DtoNoInlineDefaultForOptionalObjectPositive.java,positive,dto-no-inline-default-for-optional-object,2;4,
-java-lint,DtoPluralListOperationDriftNearMissNegative.java,negative,no-dto-plural-list-operation-drift,-,
+java-lint,DtoPluralListOperationDriftPathPositive.java,positive,no-dto-plural-list-operation-drift,1;6,PRD-12 #056 WAPI-L02: plural resource segment beyond /list now flags on get paths too
 java-lint,DtoPluralListOperationDriftNegative.java,negative,no-dto-plural-list-operation-drift,-,
 java-lint,DtoPluralListOperationDriftPositive.java,positive,no-dto-plural-list-operation-drift,1;6,
 java-lint,DtoRequestResponsePublicFieldsOnlyNearMissNegative.java,negative,dto-request-response-public-fields-only,-,
@@ -308,3 +308,37 @@ java-lint,PreferEntityOwnedEnumMultiEntityA.java,support,prefer-entity-owned-enu
 java-lint,PreferEntityOwnedEnumMultiEntityB.java,support,prefer-entity-owned-enum,-,
 java-lint,PreferEntityOwnedEnumTaintedEntity.java,support,prefer-entity-owned-enum,-,
 java-lint,PreferEntityOwnedEnumServiceOnlyField.java,support,prefer-entity-owned-enum,-,
+java-lint,WebserviceVerbHttpMethodMatchPositive.java,positive,webservice-verb-http-method-match,8;12;16;20;24,PRD-12 #056 WAPI-L01 explicit CRUD verbs
+java-lint,WebserviceVerbHttpMethodMatchNegative.java,negative,webservice-verb-http-method-match,-,PRD-12 #056 WAPI-L01 body-bean POST get/search and non-CRUD verbs allowed
+java-lint,BoMutationOperatorRequiredPositive.java,positive,bo-mutation-operator-required,2;9,PRD-12 #056 WAPI-L04 operator must carry both annotations
+java-lint,BoMutationOperatorRequiredNegative.java,negative,bo-mutation-operator-required,-,PRD-12 #056 WAPI-L04 optional nonblank field allowed and read DTO allowed
+java-lint,BuilderConverterClassShapePositive.java,positive,builder-converter-shape-mismatch,2;8;16,PRD-12 #056 WAPI-L09 class shape only
+java-lint,BuilderConverterClassShapeNegative.java,negative,builder-converter-shape-mismatch,-,PRD-12 #056 WAPI-L09 static factory entry with instance state allowed
+java-lint,DtoNestedTypeMustBeStaticPositive.java,positive,dto-nested-type-must-be-static,2,PRD-12 #056 WAPI-L10
+java-lint,DtoNestedTypeMustBeStaticNegative.java,negative,dto-nested-type-must-be-static,-,PRD-12 #056 WAPI-L10 static nested and enum and interface nested allowed
+java-lint,WireEnumViewSuffixRequiredPositive.java,positive,wire-enum-view-suffix-required,4,PRD-12 #056 WAPI-L11
+java-lint,WireEnumViewSuffixRequiredNegative.java,negative,wire-enum-view-suffix-required,-,PRD-12 #056 WAPI-L11 inner enum and persisted enum allowed
+java-lint,EnumDualContractAnnotationsPositive.java,positive,no-enum-dual-contract-annotations,4,PRD-12 #056 WAPI-L12 alias WDOM-L04 one implementation
+java-lint,EnumDualContractAnnotationsNegative.java,negative,no-enum-dual-contract-annotations,-,PRD-12 #056 per-enum predicate allows distinct nested enums in one file
+java-lint,WebserviceImplNamingPositive.java,positive,webservice-impl-naming,2;5,PRD-12 #056 WAPI-L16
+java-lint,WebserviceImplNamingNegative.java,negative,webservice-impl-naming,-,PRD-12 #056 abstract and multi-interface implementations allowed
+java-lint,EnumValueOfNameTotalityPositive.java,positive,enum-valueof-name-totality,3,PRD-12 #056 WAPI-S2-10 enum name-subset totality
+java-lint,EnumValueOfNameTotalityNegative.java,negative,enum-valueof-name-totality,-,PRD-12 #056 superset target and explicit switch mapping allowed
+java-lint,EnumRedundantNameAccessorPositive.java,positive,no-redundant-enum-name-accessor,8;12,PRD-12 #056 WDOM-L03
+java-lint,EnumRedundantNameAccessorNegative.java,negative,no-redundant-enum-name-accessor,-,PRD-12 #056 required interface contract and stored wire value allowed
+java-lint,DtoBooleanWrapperRequiredPositive.java,positive,dto-boolean-wrapper-required,4,PRD-12 #056 WDOM-L08 contract DTO fields only
+java-lint,DtoBooleanWrapperRequiredNegative.java,negative,dto-boolean-wrapper-required,-,PRD-12 #056 locals and non-contract fields allowed
+java-lint,InjectFieldNameFromTypePositive.java,positive,inject-field-name-from-type,2,PRD-12 #056 WDOM-L10 abbreviated injected name
+java-lint,InjectFieldNameFromTypeNegative.java,negative,inject-field-name-from-type,-,PRD-12 #056 acronym fold and meaningful distinct-instance names allowed
+java-lint,NoOptionalFieldOrParameterPositive.java,positive,no-optional-field-or-parameter,4;6,PRD-12 #056 WDOM-L14 Optional return-only
+java-lint,NoOptionalFieldOrParameterNegative.java,negative,no-optional-field-or-parameter,-,PRD-12 #056 suppression escape hatch and Optional return and local allowed
+java-lint,NoDefaultOnExhaustiveSwitchPositive.java,positive,no-default-on-exhaustive-switch,7;19;28,PRD-12 #056 WDOM-L16 exhaustively coverable closed switches
+java-lint,NoDefaultOnExhaustiveSwitchNegative.java,negative,no-default-on-exhaustive-switch,-,PRD-12 #056 default on open or partial switch allowed
+java-lint,ListDtoSingularNounPositive.java,positive,no-dto-plural-list-operation-drift,1;4;7,PRD-12 #056 WAPI-L05 generalized List DTO noun
+java-lint,ListDtoSingularNounNegative.java,negative,no-dto-plural-list-operation-drift,-,PRD-12 #056 singular ending in s allowlist
+java-lint,PluralPathResourcePositive.java,positive,no-dto-plural-list-operation-drift,6,PRD-12 #056 WAPI-L02 singular path noun beyond /list
+java-lint,PluralPathResourceNegative.java,negative,no-dto-plural-list-operation-drift,-,PRD-12 #056 singular resource and action segments and status allowlist
+java-lint,ServiceListMethodSingularPositive.java,positive,no-dto-plural-list-operation-drift,4;8,PRD-12 #056 WDOM-L12 extended to service methods
+java-lint,ServiceListMethodSingularNegative.java,negative,no-dto-plural-list-operation-drift,-,PRD-12 #056 singular service list methods allowed
+java-lint,ContainerParameterPostfixPositive.java,positive,container-type-postfix-naming,6;9;12,PRD-12 #056 WDOM-L18 container postfix on parameters
+java-lint,ContainerParameterPostfixNegative.java,negative,container-type-postfix-naming,-,PRD-12 #056 bound webservice parameters excluded

@@ -1,10 +1,13 @@
 package com.mylocal.linter
-import com.github.javaparser.ast.`type`.ClassOrInterfaceType
+import com.github.javaparser.ast.`type`.{ClassOrInterfaceType, Type}
 import com.github.javaparser.ast.body.{
   ClassOrInterfaceDeclaration,
+  ConstructorDeclaration,
   EnumConstantDeclaration,
   EnumDeclaration,
   FieldDeclaration,
+  MethodDeclaration,
+  Parameter,
   TypeDeclaration,
   VariableDeclarator
 }
@@ -22,6 +25,7 @@ import com.github.javaparser.ast.expr.{
   ObjectCreationExpr,
   StringLiteralExpr,
   TextBlockLiteralExpr,
+  ThisExpr,
   UnaryExpr,
   VariableDeclarationExpr
 }
@@ -262,7 +266,30 @@ object NamingPlacementRules:
             .flatMap(variable => containerNamingMatch(variable, "local variable"))
       }
 
-    (privateFieldMatches ++ localVariableMatches).map(containerNamingFinding(context, _))
+    val parameterMatches =
+      fileIndex.compilationUnit.findAll(classOf[Parameter]).asScala.toSeq.flatMap { parameter =>
+        val inMethodOrConstructor = parameter.getParentNode.toMaybe.exists {
+          case _: MethodDeclaration      => true
+          case _: ConstructorDeclaration => true
+          case _                         => false
+        }
+        val boundParameter =
+          hasAnnotation(parameter, "QueryParam") || hasAnnotation(parameter, "PathParam") ||
+            hasAnnotation(parameter, "Path")
+        val inWebServiceInterface =
+          parameter
+            .findAncestor(classOf[ClassOrInterfaceDeclaration])
+            .toMaybe
+            .exists(owner => owner.isInterface && owner.getNameAsString.endsWith("WebService"))
+        Maybe
+          .when(inMethodOrConstructor && !boundParameter && !inWebServiceInterface) {
+            containerNamingMatchForParameter(parameter, "parameter")
+          }
+          .flatten
+          .toChunk
+      }
+
+    (privateFieldMatches ++ localVariableMatches ++ parameterMatches).map(containerNamingFinding(context, _))
 
   val containerTypePostfixNamingApplicable: JavaLintContext => Boolean = context =>
     isProductionJavaOrFixturePath(context.displayPath) && !context.displayPath.contains("/src/test/java/")
@@ -394,6 +421,111 @@ object NamingPlacementRules:
 
   val serviceOwnerNamingGrammarApplicable: JavaLintContext => Boolean = context =>
     isPlacementGatePath(context.displayPath)
+
+  val scanBuilderConverterClassShape: RuleScan = (context, fileIndex, _) =>
+    fileIndex.compilationUnit.findAll(classOf[ClassOrInterfaceDeclaration]).asScala.toSeq.flatMap { classDeclaration =>
+      val className   = classDeclaration.getNameAsString
+      val isBuilder   = className.endsWith("Builder")
+      val isConverter = className.endsWith("Converter")
+      Maybe
+        .when(
+          !classDeclaration.isInterface && !classDeclaration.isAbstract && (isBuilder || isConverter)
+        ) {
+          val instanceFields = classDeclaration.getFields.asScala.toSeq.filterNot(_.isStatic)
+          val instanceMethods =
+            classDeclaration.getMethods.asScala.toSeq.filterNot(_.isStatic)
+          val hasInjectedField =
+            classDeclaration.getFields.asScala.toSeq.exists(field => hasAnnotation(field, "Inject"))
+          if isBuilder && instanceFields.isEmpty && instanceMethods.isEmpty then
+            Present(
+              LintFinding(
+                file = context.displayPath,
+                line = lineOf(classDeclaration),
+                rule = "builder-converter-shape-mismatch",
+                message =
+                  s"'*Builder' class '$className' holds no instance state and declares no instance methods; a Builder is stateful instance construction (a static factory entry point such as 'static builder()' is allowed only alongside instance state). Rename stateless static work to '*Converter'"
+              )
+            )
+          else if isConverter && (instanceFields.nonEmpty || instanceMethods.nonEmpty || hasInjectedField) then
+            Present(
+              LintFinding(
+                file = context.displayPath,
+                line = lineOf(classDeclaration),
+                rule = "builder-converter-shape-mismatch",
+                message =
+                  s"'*Converter' class '$className' carries instance state, instance methods or injected state; a Converter is stateless static pure transformation without DI. Rename stateful instance work to '*Builder'"
+              )
+            )
+          else Absent
+          end if
+        }
+        .flatten
+        .toChunk
+    }
+
+  val builderConverterClassShapeApplicable: JavaLintContext => Boolean = context =>
+    isProductionJavaNonTestOrFixturePath(context.displayPath)
+
+  val scanNoRedundantEnumNameAccessor: RuleScan = (context, fileIndex, _) =>
+    fileIndex.compilationUnit.findAll(classOf[EnumDeclaration]).asScala.toSeq.flatMap { enumDeclaration =>
+      Maybe
+        .when(enumDeclaration.getImplementedTypes.isEmpty) {
+          enumDeclaration.getMethods.asScala.toSeq.flatMap { methodDeclaration =>
+            Maybe
+              .when(
+                Set("value", "code").contains(methodDeclaration.getNameAsString) &&
+                  methodDeclaration.getParameters.isEmpty &&
+                  rawTypeText(methodDeclaration.getType.asString) == "String" &&
+                  returnsNameCall(methodDeclaration)
+              ) {
+                LintFinding(
+                  file = context.displayPath,
+                  line = lineOf(methodDeclaration),
+                  rule = "no-redundant-enum-name-accessor",
+                  message =
+                    s"enum accessor '${methodDeclaration.getNameAsString}()' in '${enumDeclaration.getNameAsString}' only returns 'name()'; delete the redundant alias and use the framework enum codec / 'name()' (an accessor required by an implemented interface contract is allowed)"
+                )
+              }
+              .toChunk
+          }
+        }
+        .getOrElse(Nil)
+    }
+
+  val noRedundantEnumNameAccessorApplicable: JavaLintContext => Boolean = context =>
+    isProductionJavaNonTestOrFixturePath(context.displayPath)
+
+  val scanInjectFieldNameFromType: RuleScan = (context, fileIndex, _) =>
+    fileIndex.compilationUnit.findAll(classOf[ClassOrInterfaceDeclaration]).asScala.toSeq.flatMap { owner =>
+      val entries = owner.getFields.asScala.toSeq
+        .filter(field => !field.isStatic && hasAnnotation(field, "Inject"))
+        .flatMap { field =>
+          field.getVariables.asScala.toSeq
+            .map(variable => (field, variable.getNameAsString, expectedInjectFieldName(field.getElementType)))
+        }
+      val countsByExpected = entries.groupMap(_._3)(_._2).view.mapValues(_.size).toMap
+      entries.flatMap { case (field, variableName, expectedName) =>
+        val capitalizedExpected =
+          expectedName.headOption.map(head => s"${head.toUpper}${expectedName.tail}").getOrElse(expectedName)
+        val isDistinctInstanceName = countsByExpected.getOrElse(expectedName, 0) >= 2 &&
+          (variableName.endsWith(capitalizedExpected) ||
+            (variableName.startsWith(expectedName) && variableName.length > expectedName.length))
+        Maybe
+          .when(variableName != expectedName && !isDistinctInstanceName) {
+            LintFinding(
+              file = context.displayPath,
+              line = lineOf(field),
+              rule = "inject-field-name-from-type",
+              message =
+                s"@Inject field '$variableName' in '${owner.getNameAsString}' does not derive from its full type name; expected '$expectedName' (meaningful qualified names are allowed only to distinguish distinct instances of the same type)"
+            )
+          }
+          .toChunk
+      }
+    }
+
+  val injectFieldNameFromTypeApplicable: JavaLintContext => Boolean = context =>
+    isProductionJavaNonTestOrFixturePath(context.displayPath)
 
   val scanPreferCorengCollectionConstructors: RuleScan = (context, fileIndex, _) =>
     fileIndex.compilationUnit.findAll(classOf[ObjectCreationExpr]).asScala.toSeq.flatMap { creation =>
@@ -700,6 +832,99 @@ object NamingPlacementRules:
       }
       .flatten
   end containerNamingMatch
+
+  private def containerNamingMatchForParameter(
+      parameter: Parameter,
+      ownerLabel: String
+  ): Maybe[ContainerNamingMatch] =
+    val variableName = parameter.getNameAsString
+
+    Maybe
+      .when(!isAllCapsConstant(variableName)) {
+        val typeDescription = Result
+          .catching[Throwable](parameter.getType.resolve())
+          .toMaybe
+          .map(resolvedType =>
+            Result.catching[Throwable](resolvedType.describe()).toMaybe.getOrElse(resolvedType.toString)
+          )
+          .getOrElse(parameter.getType.asString)
+        containerNamingKind(typeDescription).flatMap { kind =>
+          kind match
+            case ContainerNamingKind.Optional =>
+              Maybe.when(!variableName.endsWith("Opt")) {
+                ContainerNamingMatch(
+                  parameter,
+                  variableName,
+                  typeDescription,
+                  kind,
+                  ownerLabel,
+                  "rename with an Opt suffix"
+                )
+              }
+            case ContainerNamingKind.Map =>
+              val conforms = variableName.endsWith("Map") && hasExplicitMapKeyDimensionShape(variableName)
+              Maybe.when(!conforms) {
+                ContainerNamingMatch(
+                  parameter,
+                  variableName,
+                  typeDescription,
+                  kind,
+                  ownerLabel,
+                  mapNamingExpectation(variableName, Absent)
+                )
+              }
+            case ContainerNamingKind.Collection =>
+              Maybe.when(!isPluralLikeName(variableName)) {
+                ContainerNamingMatch(
+                  parameter,
+                  variableName,
+                  typeDescription,
+                  kind,
+                  ownerLabel,
+                  "rename to a plural-like collection name"
+                )
+              }
+        }
+      }
+      .flatten
+  end containerNamingMatchForParameter
+
+  private def returnsNameCall(methodDeclaration: MethodDeclaration): Boolean =
+    methodDeclaration.getBody.toMaybe.exists { body =>
+      body.getStatements.asScala.toSeq match
+        case Seq(returnStmt: ReturnStmt) =>
+          returnStmt.getExpression.toMaybe.exists {
+            case call: MethodCallExpr =>
+              call.getNameAsString == "name" && call.getArguments.isEmpty &&
+              call.getScope.toMaybe.forall(_.isInstanceOf[ThisExpr])
+            case _ => false
+          }
+        case _ => false
+    }
+
+  private def lowerCamelAcronymFold(name: String): String =
+    if name.isEmpty then name
+    else
+      val firstLowerIndex = name.indexWhere(_.isLower)
+      if firstLowerIndex < 0 then name.toLowerCase
+      else if firstLowerIndex <= 1 then s"${name.head.toLower}${name.tail}"
+      else
+        val acronymRun = name.take(firstLowerIndex)
+        s"${acronymRun.dropRight(1).toLowerCase}${name.drop(firstLowerIndex - 1)}"
+
+  private def expectedInjectFieldName(fieldType: Type): String =
+    fieldType match
+      case classType: ClassOrInterfaceType =>
+        val rawName  = rawTypeText(classType.asString)
+        val typeArgs = classType.getTypeArguments.toMaybe.map(_.asScala.toSeq).getOrElse(Nil)
+        val isIndexedCollection =
+          (rawName == "MongoCollection" || rawName == "Repository" || rawName.endsWith("Collection")) &&
+            typeArgs.sizeIs == 1
+        if isIndexedCollection then
+          val suffix = if rawName == "MongoCollection" then "Collection" else rawName
+          s"${lowerCamelAcronymFold(rawTypeText(typeArgs.head.asString))}$suffix"
+        else lowerCamelAcronymFold(rawName)
+      case other => lowerCamelAcronymFold(rawTypeText(other.asString))
 
   private def containerNamingFinding(context: JavaLintContext, matchResult: ContainerNamingMatch): LintFinding =
     LintFinding(

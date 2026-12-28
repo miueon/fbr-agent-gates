@@ -7,7 +7,8 @@ import com.github.javaparser.ast.body.{
   EnumDeclaration,
   FieldDeclaration,
   MethodDeclaration,
-  RecordDeclaration
+  RecordDeclaration,
+  TypeDeclaration
 }
 import com.github.javaparser.ast.expr.AnnotationExpr
 import com.mylocal.tooling.LintFinding
@@ -140,6 +141,143 @@ object DtoContractRules:
 
   val boBoundaryDtoSeparationApplicable: JavaLintContext => Boolean = context => isApiContractPath(context.displayPath)
 
+  val scanBoMutationOperatorRequired: RuleScan = (context, fileIndex, _) =>
+    fileIndex.compilationUnit.findAll(classOf[ClassOrInterfaceDeclaration]).asScala.toSeq.flatMap { classDeclaration =>
+      Maybe
+        .when(!classDeclaration.isInterface && isBoMutationRequestName(classDeclaration.getNameAsString)) {
+          val operatorFields = classDeclaration.getFields.asScala.toSeq.flatMap { fieldDeclaration =>
+            fieldDeclaration.getVariables.asScala.toSeq.collect {
+              case variable if variable.getNameAsString == "operator" => fieldDeclaration
+            }
+          }
+          Maybe.fromOption(operatorFields.headOption) match
+            case Absent =>
+              Seq(
+                LintFinding(
+                  file = context.displayPath,
+                  line = lineOf(classDeclaration),
+                  rule = "bo-mutation-operator-required",
+                  message =
+                    s"BO mutation request '${classDeclaration.getNameAsString}' has no 'operator' audit field; declare '@NotNull @NotBlank @Property(name = \"operator\") public String operator;'. An optional field that merely forbids blanks when present is a different contract and does not satisfy this"
+                )
+              )
+            case Present(operatorField) =>
+              val missing = Seq("NotNull", "NotBlank").filterNot(name => hasAnnotation(operatorField, name))
+              Maybe
+                .when(missing.nonEmpty) {
+                  LintFinding(
+                    file = context.displayPath,
+                    line = lineOf(operatorField),
+                    rule = "bo-mutation-operator-required",
+                    message =
+                      s"BO mutation request '${classDeclaration.getNameAsString}' operator field must carry both @NotNull and @NotBlank; missing ${missing.map(name => s"@$name").mkString(", ")}"
+                  )
+                }
+                .toChunk
+          end match
+        }
+        .getOrElse(Nil)
+    }
+
+  val boMutationOperatorRequiredApplicable: JavaLintContext => Boolean = context =>
+    isApiContractPath(context.displayPath)
+
+  val scanDtoNestedTypeMustBeStatic: RuleScan = (context, fileIndex, _) =>
+    fileIndex.compilationUnit.findAll(classOf[ClassOrInterfaceDeclaration]).asScala.toSeq.flatMap { classDeclaration =>
+      val immediateOwner = classDeclaration.findAncestor(classOf[TypeDeclaration[?]]).toMaybe
+      Maybe
+        .when(
+          !classDeclaration.isInterface &&
+            !classDeclaration.isStatic &&
+            immediateOwner.exists {
+              case owner: ClassOrInterfaceDeclaration => !owner.isInterface
+              case _                                  => false
+            } &&
+            outermostEnclosingClass(classDeclaration).exists(owner => isDtoContractName(owner.getNameAsString))
+        ) {
+          LintFinding(
+            file = context.displayPath,
+            line = lineOf(classDeclaration),
+            rule = "dto-nested-type-must-be-static",
+            message =
+              s"nested DTO type '${classDeclaration.getNameAsString}' must be declared 'public static class'; a non-static nested type captures the outer DTO instance"
+          )
+        }
+        .toChunk
+    }
+
+  val dtoNestedTypeMustBeStaticApplicable: JavaLintContext => Boolean = context =>
+    isApiContractPath(context.displayPath)
+
+  val scanWireEnumViewSuffixRequired: RuleScan = (context, fileIndex, _) =>
+    fileIndex.compilationUnit.findAll(classOf[EnumDeclaration]).asScala.toSeq.flatMap { enumDeclaration =>
+      Maybe
+        .when(
+          enumDeclaration.findAncestor(classOf[TypeDeclaration[?]]).isEmpty &&
+            !enumDeclaration.getNameAsString.endsWith("View") &&
+            enumDeclaration.getEntries.asScala.exists(entry => hasAnnotation(entry, "Property"))
+        ) {
+          LintFinding(
+            file = context.displayPath,
+            line = lineOf(enumDeclaration),
+            rule = "wire-enum-view-suffix-required",
+            message =
+              s"top-level wire enum '${enumDeclaration.getNameAsString}' carries @Property constants; wire enums are named '*View' (inner DTO enums and persisted enums are out of scope)"
+          )
+        }
+        .toChunk
+    }
+
+  val wireEnumViewSuffixRequiredApplicable: JavaLintContext => Boolean = context =>
+    isApiContractPath(context.displayPath)
+
+  val scanNoEnumDualContractAnnotations: RuleScan = (context, fileIndex, _) =>
+    fileIndex.compilationUnit.findAll(classOf[EnumDeclaration]).asScala.toSeq.flatMap { enumDeclaration =>
+      val annotationNames = enumDeclaration.getEntries.asScala.toSeq.flatMap { entry =>
+        entry.getAnnotations.asScala.toSeq.map(_.getNameAsString)
+      }
+      val hasPersisted = annotationNames.exists(persistedEnumAnnotationNames.contains)
+      val hasWire      = annotationNames.contains("Property")
+      Maybe
+        .when(hasPersisted && hasWire) {
+          LintFinding(
+            file = context.displayPath,
+            line = lineOf(enumDeclaration),
+            rule = "no-enum-dual-contract-annotations",
+            message =
+              s"enum '${enumDeclaration.getNameAsString}' carries both persisted (@DBEnumValue/@MongoEnumValue) and wire (@Property) annotations; one enum class carries one contract — split into distinct persisted and wire enums"
+          )
+        }
+        .toChunk
+    }
+
+  val noEnumDualContractAnnotationsApplicable: JavaLintContext => Boolean = context =>
+    isProductionJavaNonTestOrFixturePath(context.displayPath)
+
+  val scanDtoBooleanWrapperRequired: RuleScan = (context, fileIndex, _) =>
+    fileIndex.fieldDeclarations.flatMap { fieldDeclaration =>
+      Maybe
+        .when(
+          !fieldDeclaration.isStatic &&
+            fieldDeclaration.getElementType.isPrimitiveType &&
+            fieldDeclaration.getElementType.asString == "boolean" &&
+            enclosingDtoContractClass(fieldDeclaration).nonEmpty
+        ) {
+          val fieldNames = fieldDeclaration.getVariables.asScala.toSeq.map(_.getNameAsString).mkString(", ")
+          LintFinding(
+            file = context.displayPath,
+            line = lineOf(fieldDeclaration),
+            rule = "dto-boolean-wrapper-required",
+            message =
+              s"contract DTO field '$fieldNames' uses primitive 'boolean'; contract DTO fields use the 'Boolean' wrapper (default 'Boolean.FALSE' when a default is intended)"
+          )
+        }
+        .toChunk
+    }
+
+  val dtoBooleanWrapperRequiredApplicable: JavaLintContext => Boolean = context =>
+    isApiContractPath(context.displayPath)
+
   val scanDtoFieldRequiresPropertyOrQueryParam: RuleScan = (context, fileIndex, _) =>
     fileIndex.fieldDeclarations.collect {
       case fieldDeclaration
@@ -224,16 +362,30 @@ object DtoContractRules:
     isApiContractPath(context.displayPath)
 
   val scanDtoPluralListOperationDrift: RuleScan = (context, fileIndex, _) =>
+    val isApiPath = isApiContractPath(context.displayPath)
     val methodFindings = fileIndex.methodDeclarations.flatMap { methodDeclaration =>
-      singlePluralListMethodResource(methodDeclaration.getNameAsString).map { resource =>
-        LintFinding(
-          file = context.displayPath,
-          line = lineOf(methodDeclaration),
-          rule = "no-dto-plural-list-operation-drift",
-          message =
-            s"method '${methodDeclaration.getNameAsString}' pluralizes list resource '$resource'; prefer list + singular noun"
-        )
-      }
+      val ownerName = methodDeclaration
+        .findAncestor(classOf[ClassOrInterfaceDeclaration])
+        .toMaybe
+        .map(_.getNameAsString)
+        .getOrElse("")
+      val ownerApplies =
+        ownerName.endsWith("Service") || ownerName.endsWith("WebServiceImpl") || ownerName.endsWith("WebService")
+      Maybe
+        .when(isApiPath || ownerApplies) {
+          singlePluralListMethodResource(methodDeclaration.getNameAsString)
+        }
+        .flatten
+        .map { resource =>
+          LintFinding(
+            file = context.displayPath,
+            line = lineOf(methodDeclaration),
+            rule = "no-dto-plural-list-operation-drift",
+            message =
+              s"method '${methodDeclaration.getNameAsString}' pluralizes list resource '$resource'; prefer list + singular noun"
+          )
+        }
+        .toChunk
     }
 
     val classFindings = fileIndex.compilationUnit.findAll(classOf[ClassOrInterfaceDeclaration]).asScala.toSeq.flatMap {
@@ -258,7 +410,7 @@ object DtoContractRules:
               line = lineOf(annotationExpr),
               rule = "no-dto-plural-list-operation-drift",
               message =
-                s"path '$pathValue' pluralizes list resource '$resource'; prefer singular resource segment before '/list'"
+                s"path '$pathValue' pluralizes resource '$resource'; keep the resource path noun singular — the list operation already carries the collection semantics"
             )
           }
         }
@@ -267,7 +419,7 @@ object DtoContractRules:
     methodFindings ++ classFindings ++ pathFindings
 
   val dtoPluralListOperationDriftApplicable: JavaLintContext => Boolean = context =>
-    isInterfaceDtoPath(context.displayPath)
+    isProductionJavaNonTestOrFixturePath(context.displayPath) || isApiContractPath(context.displayPath)
 
   val scanDtoForbidCrossDtoNestedType: RuleScan = (context, fileIndex, semanticMemoOpt) =>
     semanticMemoOpt.toChunk.flatMap { semanticMemo =>
@@ -418,45 +570,63 @@ object DtoContractRules:
 
   private def singlePluralListMethodResource(methodName: String): Maybe[String] =
     Maybe
-      .when(methodName.startsWith("list"))(methodName.stripPrefix("list"))
-      .filter(_.nonEmpty)
+      .when(
+        methodName.startsWith("list") && methodName.length > 4 && methodName.charAt(4).isUpper
+      )(methodName.stripPrefix("list"))
       .flatMap { resource =>
         val resourceWords = camelWords(resource)
-        Maybe.when(resourceWords.size == 1 && isPluralLikeWord(resourceWords.head))(resourceWords.head)
+        Maybe.when(resourceWords.nonEmpty && isPluralLikeWord(resourceWords.last))(resourceWords.last)
       }
 
   private def singlePluralListDtoResource(className: String): Maybe[String] =
     Maybe
-      .when(className.startsWith("List"))(className.stripPrefix("List"))
+      .fromOption(listContractDtoSuffixes.find(className.endsWith))
+      .map(className.stripSuffix)
       .filter(_.nonEmpty)
-      .flatMap { resourceAndSuffix =>
-        Maybe.fromOption(
-          listContractDtoSuffixes
-            .to(LazyList)
-            .flatMap { suffix =>
-              Maybe
-                .when(resourceAndSuffix.endsWith(suffix)) {
-                  resourceAndSuffix.stripSuffix(suffix)
-                }
-                .filter(_.nonEmpty)
-            }
-            .headOption
-        )
+      .flatMap { stem =>
+        listInfixIndex(stem).map(index => stem.drop(index + "List".length))
       }
+      .filter(_.nonEmpty)
       .flatMap { resource =>
         val resourceWords = camelWords(resource)
-        Maybe.when(resourceWords.size == 1 && isPluralLikeWord(resourceWords.head))(resourceWords.head)
+        Maybe.when(resourceWords.nonEmpty && isPluralLikeWord(resourceWords.last))(resourceWords.last)
       }
+
+  private def listInfixIndex(stem: String): Maybe[Int] =
+    Maybe.fromOption(
+      LazyList
+        .iterate(stem.indexOf("List"))(index => if index < 0 then -1 else stem.indexOf("List", index + 1))
+        .takeWhile(_ >= 0)
+        .find(index => index + 4 < stem.length && stem.charAt(index + 4).isUpper)
+    )
 
   private def pluralizedListPathResource(pathValue: String): Maybe[String] =
-    val segments = pathValue.split('/').toSeq.filter(_.nonEmpty)
+    val segments = pathValue
+      .split('/')
+      .toSeq
+      .filter(_.nonEmpty)
+      .filterNot(segment => segment.startsWith(":") || (segment.startsWith("{") && segment.endsWith("}")))
+    val resourceSegment =
+      if segments.lastOption.contains("list") && segments.size >= 2 then segments(segments.size - 2)
+      else segments.dropWhile(segment => surfacePathPrefixes.contains(segment.toLowerCase)).headOption.getOrElse("")
 
     Maybe
-      .when(segments.lastOption.contains("list") && segments.size >= 2) {
-        segments(segments.size - 2)
-      }
+      .when(resourceSegment.nonEmpty)(resourceSegment)
       .filter(segment => segment.forall(ch => ch.isLower || ch.isDigit))
       .filter(isPluralLikeWord)
+
+  private val surfacePathPrefixes = Set("ajax", "bo", "mobile-app", "mobile", "api")
+
+  private val persistedEnumAnnotationNames = Set("DBEnumValue", "MongoEnumValue")
+
+  private def isBoMutationRequestName(className: String): Boolean =
+    val afterBo = className.stripPrefix("BO")
+    val verb    = Seq("Create", "Update", "Upsert").find(afterBo.startsWith)
+    verb.exists(verbName =>
+      afterBo.length > verbName.length &&
+        afterBo.charAt(verbName.length).isUpper &&
+        className.endsWith("Request")
+    )
 
   private def boundaryDtoTypeFinding(context: JavaLintContext, matchResult: BoundaryDtoTypeMatch): LintFinding =
     LintFinding(
