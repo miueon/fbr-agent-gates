@@ -113,7 +113,14 @@ object JavaLint:
     orphanPrivateHelperRule,
     serviceCapabilityCohesionRule,
     preferCorengCollectionConstructorsRule,
-    preferStringsFormatRule
+    preferStringsFormatRule,
+    trivialPrivateForwardingHelperRule,
+    catchLogRethrowRule,
+    boundaryExceptionExplicitErrorCodeRule,
+    manualBlankCheckRule,
+    noThreadSleepInTestsRule,
+    schedulerLambdaJobRule,
+    testModuleSchemaRule
   )
 
   def invoke(args: Array[String]): JavaLintResult < Async =
@@ -1040,6 +1047,83 @@ object JavaLint:
     aliases = Set("SERVICE_OWNER_NAMING_GRAMMAR", "service_owner_naming_grammar"),
     applicable = NamingPlacementRules.serviceOwnerNamingGrammarApplicable,
     scan = NamingPlacementRules.scanServiceOwnerNamingGrammar
+  )
+
+  private val trivialPrivateForwardingHelperRule = JavaLintRule(
+    id = "no-trivial-private-forwarding-helper",
+    description =
+      "Advisory: flags private helpers in *Service.java that only forward parameters to a non-injected, non-Converter receiver; helpers naming a semantic predicate, constraint or policy are allowed",
+    phase = JavaLintPhase.SyntaxOnly,
+    needs = Set(JavaLintAstNeed.MethodDeclarations),
+    aliases = Set("NO_TRIVIAL_PRIVATE_FORWARDING_HELPER", "trivial_private_forwarding_helper"),
+    applicable = ServiceTopologyRules.trivialPrivateForwardingHelperApplicable,
+    scan = ServiceTopologyRules.scanTrivialPrivateForwardingHelper
+  )
+
+  private val catchLogRethrowRule = JavaLintRule(
+    id = "no-catch-log-rethrow",
+    description =
+      "Advisory: flags catch blocks that only log (without an error-code marker or per-call context) and rethrow the identical exception",
+    phase = JavaLintPhase.SyntaxOnly,
+    needs = Set(JavaLintAstNeed.MethodDeclarations),
+    aliases = Set("NO_CATCH_LOG_RETHROW", "catch_log_rethrow"),
+    applicable = NullabilityRules.catchLogRethrowApplicable,
+    scan = NullabilityRules.scanCatchLogRethrow
+  )
+
+  private val boundaryExceptionExplicitErrorCodeRule = JavaLintRule(
+    id = "boundary-exception-explicit-errorcode",
+    description =
+      "Flags 1-arg constructions of BadRequestException/NotFoundException/ConflictException/ForbiddenException, whose constructors silently default the error code",
+    phase = JavaLintPhase.SyntaxOnly,
+    needs = Set(JavaLintAstNeed.MethodDeclarations),
+    aliases = Set("BOUNDARY_EXCEPTION_EXPLICIT_ERRORCODE", "boundary_exception_explicit_errorcode"),
+    applicable = NullabilityRules.boundaryExceptionExplicitErrorCodeApplicable,
+    scan = NullabilityRules.scanBoundaryExceptionExplicitErrorCode
+  )
+
+  private val manualBlankCheckRule = JavaLintRule(
+    id = "prefer-strings-isblank",
+    description =
+      "Flags inline String/CharSequence null-or-isBlank checks that can use Strings.isBlank; null-or-isEmpty checks are never flagged (different predicate on whitespace-only text)",
+    phase = JavaLintPhase.Semantic,
+    needs = Set(JavaLintAstNeed.MethodDeclarations),
+    aliases = Set("PREFER_STRINGS_ISBLANK", "manual_blank_check"),
+    applicable = NullabilityRules.manualBlankCheckApplicable,
+    scan = NullabilityRules.scanManualBlankCheck
+  )
+
+  private val noThreadSleepInTestsRule = JavaLintRule(
+    id = "no-thread-sleep-in-tests",
+    description =
+      "Advisory: flags Thread.sleep in test paths used to synchronize assertions; deliberate race-window reproduction sleeps are allowed",
+    phase = JavaLintPhase.SyntaxOnly,
+    needs = Set(JavaLintAstNeed.MethodCalls),
+    aliases = Set("NO_THREAD_SLEEP_IN_TESTS", "thread_sleep_in_tests"),
+    applicable = NamingPlacementRules.noThreadSleepInTestsApplicable,
+    scan = NamingPlacementRules.scanNoThreadSleepInTests
+  )
+
+  private val schedulerLambdaJobRule = JavaLintRule(
+    id = "scheduler-job-must-be-named-class",
+    description =
+      "Advisory: flags scheduler registrations (fixedRate/dailyAt/hourlyAt/weeklyAt/monthlyAt/trigger) whose Job argument is a lambda, method reference or anonymous class instead of bind(...Job.class)",
+    phase = JavaLintPhase.SyntaxOnly,
+    needs = Set(JavaLintAstNeed.MethodCalls),
+    aliases = Set("SCHEDULER_JOB_MUST_BE_NAMED_CLASS", "scheduler_lambda_job"),
+    applicable = NamingPlacementRules.schedulerLambdaJobApplicable,
+    scan = NamingPlacementRules.scanSchedulerLambdaJob
+  )
+
+  private val testModuleSchemaRule = JavaLintRule(
+    id = "test-module-schema-initialization",
+    description =
+      "Advisory: flags DB-backed TestModule.initialize() implementations that use initDB() without initDB().createSchema(); non-DB test modules are allowed",
+    phase = JavaLintPhase.SyntaxOnly,
+    needs = Set(JavaLintAstNeed.MethodDeclarations),
+    aliases = Set("TEST_MODULE_SCHEMA_INITIALIZATION", "testmodule_schema"),
+    applicable = NamingPlacementRules.testModuleSchemaApplicable,
+    scan = NamingPlacementRules.scanTestModuleSchemaInitialization
   )
 
   private val privateHelperLocalityRule = JavaLintRule(

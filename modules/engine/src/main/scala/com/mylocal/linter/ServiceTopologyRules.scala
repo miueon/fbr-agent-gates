@@ -205,6 +205,36 @@ object ServiceTopologyRules:
 
   val trivialConverterWrapperApplicable: JavaLintContext => Boolean = _.displayPath.endsWith("Service.java")
 
+  val scanTrivialPrivateForwardingHelper: RuleScan = (context, fileIndex, _) =>
+    fileIndex.methodDeclarations.flatMap { method =>
+      for
+        serviceClass <- enclosingServiceClass(method).toChunk
+        if method.isPrivate
+        body <- methodBody(method).toChunk
+        if body.getStatements.size() == 1
+        call <- body
+          .getStatement(0)
+          .match
+            case returnStmt: ReturnStmt =>
+              returnStmt.getExpression.toMaybe.collect { case callExpr: MethodCallExpr => callExpr }
+            case _ => Absent
+        receiverName <- directReceiverName(call)
+        if !injectedDependencyFields(serviceClass).contains(receiverName)
+        if !receiverName.endsWith("Converter")
+        if simplePassThroughArguments(method, call)
+      yield LintFinding(
+        file = context.displayPath,
+        line = lineOf(method),
+        rule = "no-trivial-private-forwarding-helper",
+        message =
+          s"private helper '${method.getNameAsString}' only forwards its parameters to '$receiverName.${call.getNameAsString}(...)'; inline the call at its call sites unless the helper names a semantic predicate, constraint or policy",
+        severity = Severity.Warning
+      )
+    }
+
+  val trivialPrivateForwardingHelperApplicable: JavaLintContext => Boolean = context =>
+    isProductionJavaNonTestOrFixturePath(context.displayPath) && context.displayPath.endsWith("Service.java")
+
   val scanManagedOwnerNoStaticMethod: RuleScan = (context, fileIndex, _) =>
     fileIndex.compilationUnit.findAll(classOf[ClassOrInterfaceDeclaration]).asScala.toSeq.flatMap { typeDecl =>
       if typeDecl.isInterface || ownerShapeOf(typeDecl, context) != OwnerShape.ManagedOwner then Nil

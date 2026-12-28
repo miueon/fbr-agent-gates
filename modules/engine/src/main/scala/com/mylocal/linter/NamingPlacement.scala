@@ -47,6 +47,11 @@ final case class ContainerNamingMatch(
     expectation: String
 )
 
+final case class TestSchemaMatch(
+    lineNode: Node,
+    testModuleName: String
+)
+
 final case class MapKeyDimension(words: Seq[String]):
   private def capitalize(word: String): String =
     if word.isEmpty then word
@@ -958,6 +963,111 @@ object NamingPlacementRules:
 
   val noBlankLineBetweenEnumConstantsApplicable: JavaLintContext => Boolean = context =>
     isProductionJavaNonTestOrFixturePath(context.displayPath)
+
+  val scanNoThreadSleepInTests: RuleScan = (context, fileIndex, _) =>
+    fileIndex.compilationUnit.findAll(classOf[MethodCallExpr]).asScala.toSeq.flatMap { call =>
+      val isThreadSleep =
+        call.getNameAsString == "sleep" &&
+          call.getScope.toMaybe.exists(_.toString == "Thread")
+      Maybe
+        .when(isThreadSleep && !isRaceWindowSleep(call))(
+          LintFinding(
+            file = context.displayPath,
+            line = lineOf(call),
+            rule = "no-thread-sleep-in-tests",
+            message =
+              "Thread.sleep in a test synchronizes on wall-clock time and flakes; await a latch/condition with a timeout, or drive time via an injected clock. A deliberate race-window reproduction keeps the sleep off the assertion precondition path",
+            severity = Severity.Warning
+          )
+        )
+        .toChunk
+    }
+
+  val noThreadSleepInTestsApplicable: JavaLintContext => Boolean = context => isTestJavaPath(context.displayPath)
+
+  private def isRaceWindowSleep(call: MethodCallExpr): Boolean =
+    call
+      .findAncestor(classOf[com.github.javaparser.ast.body.MethodDeclaration])
+      .toMaybe
+      .exists(_.getNameAsString.toLowerCase.contains("race"))
+
+  val scanSchedulerLambdaJob: RuleScan = (context, fileIndex, _) =>
+    fileIndex.compilationUnit.findAll(classOf[MethodCallExpr]).asScala.toSeq.flatMap { call =>
+      val isSchedulerRegistration =
+        SchedulerRegistrationMethodNames.contains(call.getNameAsString) &&
+          call.getArguments.size() >= 2 &&
+          isSchedulerReceiver(call)
+      val jobArgument = if isSchedulerRegistration then call.getArgument(1) else null
+      val forbiddenJob =
+        isSchedulerRegistration && (jobArgument match
+          case _: LambdaExpr | _: MethodReferenceExpr => true
+          case creation: ObjectCreationExpr           => creation.getAnonymousClassBody.isPresent
+          case _                                      => false)
+      Maybe
+        .when(forbiddenJob)(
+          LintFinding(
+            file = context.displayPath,
+            line = lineOf(call),
+            rule = "scheduler-job-must-be-named-class",
+            message =
+              "scheduler job must be a named Job class bound via bind(...Job.class); a lambda, method reference or anonymous class is rejected at boot by SchedulerConfig.validateJob",
+            severity = Severity.Warning
+          )
+        )
+        .toChunk
+    }
+
+  val schedulerLambdaJobApplicable: JavaLintContext => Boolean = context =>
+    isProductionJavaNonTestOrFixturePath(context.displayPath)
+
+  private val SchedulerRegistrationMethodNames =
+    Set("fixedRate", "dailyAt", "hourlyAt", "weeklyAt", "monthlyAt", "trigger")
+
+  private def isSchedulerReceiver(call: MethodCallExpr): Boolean =
+    val scopeText = call.getScope.toMaybe.map(_.toString).getOrElse("")
+    scopeText == "schedule()" || scopeText.endsWith("schedule()") || scopeText.contains("Scheduler") ||
+    scopeText.endsWith("Scheduler") || scopeText.contains("schedule")
+
+  val scanTestModuleSchemaInitialization: RuleScan = (context, fileIndex, _) =>
+    fileIndex.compilationUnit
+      .findAll(classOf[ClassOrInterfaceDeclaration])
+      .asScala
+      .toSeq
+      .flatMap { typeDecl =>
+        if !typeDecl.getNameAsString.endsWith("TestModule") then Nil
+        else
+          typeDecl.getMethods.asScala.toSeq.flatMap { method =>
+            testModuleSchemaMatch(typeDecl, method).map { matchResult =>
+              LintFinding(
+                file = context.displayPath,
+                line = lineOf(matchResult.lineNode),
+                rule = "test-module-schema-initialization",
+                message =
+                  s"DB-backed test module '${matchResult.testModuleName}' uses initDB() without initDB().createSchema(); add initDB().createSchema() after load(...) so Flyway/HSQLDB creates tables - non-DB test modules do not need it",
+                severity = Severity.Warning
+              )
+            }.toChunk
+          }
+      }
+
+  val testModuleSchemaApplicable: JavaLintContext => Boolean = context => isTestJavaPath(context.displayPath)
+
+  private def testModuleSchemaMatch(
+      typeDecl: ClassOrInterfaceDeclaration,
+      method: com.github.javaparser.ast.body.MethodDeclaration
+  ): Maybe[TestSchemaMatch] =
+    if method.getNameAsString != "initialize" then Absent
+    else
+      methodBody(method) match
+        case Present(body) =>
+          val calls     = body.findAll(classOf[MethodCallExpr]).asScala.toSeq
+          val hasInitDb = calls.exists(_.getNameAsString == "initDB")
+          val hasSchema = calls.exists(call => call.getNameAsString == "createSchema")
+          val hasLoad   = calls.exists(_.getNameAsString == "load")
+          val dbBacked  = hasLoad && hasInitDb
+          val dbEvident = hasInitDb && !hasSchema && dbBacked
+          Maybe.when(dbEvident)(TestSchemaMatch(method, typeDecl.getNameAsString))
+        case Absent => Absent
 
   val scanNoBlankLineBetweenEnumConstants: RuleScan = (context, fileIndex, _) =>
     fileIndex.compilationUnit.findAll(classOf[EnumDeclaration]).asScala.toSeq.flatMap { enumDeclaration =>
