@@ -1,0 +1,96 @@
+id: shape-webservice-forbid-raw-view-message-body
+snapshots:
+  ? |-
+    interface OrderWebService {
+      OrderView getOrder();
+    }
+    class OrderView {
+    }
+  : labels:
+    - source: OrderView
+      style: primary
+      start: 30
+      end: 39
+    - source: OrderView getOrder();
+      style: secondary
+      start: 30
+      end: 51
+    - source: OrderWebService
+      style: secondary
+      start: 10
+      end: 25
+    - source: |-
+        interface OrderWebService {
+          OrderView getOrder();
+        }
+      style: secondary
+      start: 0
+      end: 53
+  ? |-
+    interface OrderWebService {
+      app.foo.OrderView getOrder();
+    }
+  : labels:
+    - source: app.foo.OrderView
+      style: primary
+      start: 30
+      end: 47
+    - source: app.foo.OrderView getOrder();
+      style: secondary
+      start: 30
+      end: 59
+    - source: OrderWebService
+      style: secondary
+      start: 10
+      end: 25
+    - source: |-
+        interface OrderWebService {
+          app.foo.OrderView getOrder();
+        }
+      style: secondary
+      start: 0
+      end: 61
+  ? |-
+    interface OrderWebService {
+      void update(OrderView body);
+    }
+    class OrderView {
+    }
+  : labels:
+    - source: OrderView body
+      style: primary
+      start: 42
+      end: 56
+    - source: OrderWebService
+      style: secondary
+      start: 10
+      end: 25
+    - source: |-
+        interface OrderWebService {
+          void update(OrderView body);
+        }
+      style: secondary
+      start: 0
+      end: 60
+  ? |-
+    interface OrderWebService {
+      void update(final OrderView body);
+    }
+    class OrderView {
+    }
+  : labels:
+    - source: final OrderView body
+      style: primary
+      start: 42
+      end: 62
+    - source: OrderWebService
+      style: secondary
+      start: 10
+      end: 25
+    - source: |-
+        interface OrderWebService {
+          void update(final OrderView body);
+        }
+      style: secondary
+      start: 0
+      end: 66

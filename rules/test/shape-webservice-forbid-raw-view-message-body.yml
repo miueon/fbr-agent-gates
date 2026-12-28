@@ -1,0 +1,56 @@
+id: shape-webservice-forbid-raw-view-message-body
+valid:
+  - |-
+    interface StatusWebService {
+      void byStatus(@PathParam("v") StatusView view);
+      void byQuery(@QueryParam("v") StatusView view);
+    }
+    enum StatusView {
+      ACTIVE, INACTIVE
+    }
+  - |-
+    interface OrderWebService {
+      OrderResponse getOrder();
+      void update(@PathParam("id") String id, UpdateRequest request);
+      java.util.List views();
+    }
+    class OrderResponse {
+    }
+    class UpdateRequest {
+    }
+  - |-
+    interface Helper {
+      OrderView helper();
+      void consume(OrderView view);
+    }
+    class OrderView {
+    }
+  - |-
+    class OrderResponse {
+      OrderView detail;
+    }
+    class OrderView {
+    }
+invalid:
+  - |-
+    interface OrderWebService {
+      OrderView getOrder();
+    }
+    class OrderView {
+    }
+  - |-
+    interface OrderWebService {
+      void update(OrderView body);
+    }
+    class OrderView {
+    }
+  - |-
+    interface OrderWebService {
+      void update(final OrderView body);
+    }
+    class OrderView {
+    }
+  - |-
+    interface OrderWebService {
+      app.foo.OrderView getOrder();
+    }

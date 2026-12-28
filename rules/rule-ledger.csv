@@ -130,3 +130,5 @@ webservice-method-requires-path,java-lint,error,live,issue:005,imported word-for
 webservice-path-param-match,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
 webservice-query-param-bean-shape,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
 webservice-single-request-bean,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+no-authored-suppression,ast-grep,error,live,java-coreng,N1: authored @SuppressWarnings/@SuppressFBWarnings annotations and CHECKSTYLE:OFF|ON / NOPMD comments forbidden; fix underlying code; owner-approved exceptions only
+shape-webservice-forbid-raw-view-message-body,ast-grep,error,live,java-coreng,F-N7: raw *View direct parameter/return type in *WebService signatures forbidden; @PathParam/@QueryParam enum views excluded; generic-wrapped/array/varargs bodies out of predicate scope

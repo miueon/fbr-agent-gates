@@ -1,0 +1,53 @@
+id: no-authored-suppression
+snapshots:
+  ? |-
+    @SuppressWarnings("unchecked")
+    class WithSuppression {
+      int value;
+    }
+  : labels:
+    - source: '@SuppressWarnings("unchecked")'
+      style: primary
+      start: 0
+      end: 30
+  ? |-
+    class WithCheckstyleSwitch {
+      // CHECKSTYLE:OFF
+      int value;
+      // CHECKSTYLE:ON
+    }
+  : labels:
+    - source: // CHECKSTYLE:OFF
+      style: primary
+      start: 31
+      end: 48
+  ? |-
+    class WithFbSuppression {
+      @SuppressFBWarnings("NP_NULL_ON_SOME_PATH")
+      int value;
+    }
+  : labels:
+    - source: '@SuppressFBWarnings("NP_NULL_ON_SOME_PATH")'
+      style: primary
+      start: 28
+      end: 71
+  ? |-
+    class WithNopmd {
+      /* NOPMD */
+      int value;
+    }
+  : labels:
+    - source: /* NOPMD */
+      style: primary
+      start: 20
+      end: 31
+  ? |-
+    class WithQualifiedSuppression {
+      @java.lang.SuppressWarnings("rawtypes")
+      java.util.List data;
+    }
+  : labels:
+    - source: '@java.lang.SuppressWarnings("rawtypes")'
+      style: primary
+      start: 35
+      end: 74

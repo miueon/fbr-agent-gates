@@ -1,0 +1,44 @@
+id: no-authored-suppression
+valid:
+  - |-
+    class Plain {
+      int plain;
+    }
+  - |-
+    class Mentions {
+      String note = "CHECKSTYLE:OFF inside a string literal";
+      // this prose comment mentions NOPMD in the middle of a sentence
+      int value;
+    }
+  - |-
+    @Deprecated
+    class Marked {
+      int value;
+    }
+invalid:
+  - |-
+    @SuppressWarnings("unchecked")
+    class WithSuppression {
+      int value;
+    }
+  - |-
+    class WithFbSuppression {
+      @SuppressFBWarnings("NP_NULL_ON_SOME_PATH")
+      int value;
+    }
+  - |-
+    class WithCheckstyleSwitch {
+      // CHECKSTYLE:OFF
+      int value;
+      // CHECKSTYLE:ON
+    }
+  - |-
+    class WithNopmd {
+      /* NOPMD */
+      int value;
+    }
+  - |-
+    class WithQualifiedSuppression {
+      @java.lang.SuppressWarnings("rawtypes")
+      java.util.List data;
+    }

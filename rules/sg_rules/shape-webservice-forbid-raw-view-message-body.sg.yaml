@@ -1,0 +1,59 @@
+id: shape-webservice-forbid-raw-view-message-body
+language: java
+severity: error
+message: |
+  Raw View message body in a WebService signature.
+
+  EDP/WebService methods must not accept or return a raw *View type as the message body. Use an explicit
+  Request/Response DTO at the boundary, and nest an unshared View inside its owning DTO.
+
+  @PathParam/@QueryParam enum views are excluded: they are path/query bindings, not message bodies.
+
+  Coverage limit: only a direct parameter or return type whose simple name ends with View is flagged.
+  Generic-wrapped, array and varargs bodies are not flagged by this predicate.
+
+note: "Shape constraint: *WebService signatures carry explicit Request/Response DTOs, not raw View message bodies"
+
+rule:
+  any:
+    - all:
+        - kind: formal_parameter
+          regex: '[A-Za-z0-9_.]*View\s+[A-Za-z_][A-Za-z0-9_]*\s*$'
+        - not:
+            has:
+              stopBy: end
+              any:
+                - kind: annotation
+                  pattern: "@PathParam($$$)"
+                - kind: annotation
+                  pattern: "@QueryParam($$$)"
+        - inside:
+            kind: interface_declaration
+            stopBy: end
+            has:
+              stopBy: neighbor
+              field: name
+              kind: identifier
+              regex: '.*WebService$'
+    - all:
+        - kind: "method_declaration > type_identifier"
+          regex: '.*View$'
+        - inside:
+            kind: interface_declaration
+            stopBy: end
+            has:
+              stopBy: neighbor
+              field: name
+              kind: identifier
+              regex: '.*WebService$'
+    - all:
+        - kind: "method_declaration > scoped_type_identifier"
+          regex: '.*View$'
+        - inside:
+            kind: interface_declaration
+            stopBy: end
+            has:
+              stopBy: neighbor
+              field: name
+              kind: identifier
+              regex: '.*WebService$'

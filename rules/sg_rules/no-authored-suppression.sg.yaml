@@ -1,0 +1,30 @@
+id: no-authored-suppression
+language: java
+severity: error
+message: |
+  Authored lint suppression detected. Suppression annotations and suppression comments are forbidden; fix the underlying code instead.
+
+  Banned authored suppression mechanisms:
+  - @SuppressWarnings(...)
+  - @SuppressFBWarnings(...)
+  - CHECKSTYLE:OFF / CHECKSTYLE:ON comments
+  - NOPMD comments
+
+  Specific owner-approved exceptions only. Baseline, exclusion, allowlist and configuration edits are not substitutes for fixing the code.
+
+note: "No authored suppression: fix the underlying code; owner-approved exceptions only"
+
+rule:
+  any:
+    - kind: annotation
+      pattern: "@SuppressWarnings($$$)"
+    - kind: annotation
+      pattern: "@SuppressFBWarnings($$$)"
+    - kind: annotation
+      pattern: "@java.lang.SuppressWarnings($$$)"
+    - kind: annotation
+      pattern: "@edu.umd.cs.findbugs.annotations.SuppressFBWarnings($$$)"
+    - kind: line_comment
+      regex: '^\s*//+\s*(CHECKSTYLE\s*:\s*(OFF|ON)\b|NOPMD\b)'
+    - kind: block_comment
+      regex: '^\s*/\*+\s*(CHECKSTYLE\s*:\s*(OFF|ON)\b|NOPMD\b)'
