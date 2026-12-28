@@ -133,16 +133,16 @@ webservice-single-request-bean,java-lint,error,live,issue:005,imported word-for-
 no-authored-suppression,ast-grep,error,live,java-coreng,N1: authored @SuppressWarnings/@SuppressFBWarnings annotations and CHECKSTYLE:OFF|ON / NOPMD comments forbidden; fix underlying code; owner-approved exceptions only
 shape-webservice-forbid-raw-view-message-body,ast-grep,error,live,java-coreng,F-N7: raw *View direct parameter/return type in *WebService signatures forbidden; @PathParam/@QueryParam enum views excluded; generic-wrapped/array/varargs bodies out of predicate scope
 bo-mutation-operator-required,java-lint,error,live,issue:056,PRD-12 #056 WAPI-L04: BO mutation DTO operator requires @NotNull and @NotBlank
-builder-converter-shape-mismatch,java-lint,warning,live,issue:056,PRD-12 #056 WAPI-L09: Builder instance construction vs stateless Converter class shape (placement-independent)
+builder-converter-shape-mismatch,java-lint,error,live,issue:056,PRD-12 #056 WAPI-L09: Builder instance construction vs stateless Converter class shape (placement-independent)
 dto-boolean-wrapper-required,java-lint,error,live,issue:056,PRD-12 #056 WDOM-L08: Boolean wrapper required on contract DTO fields
 dto-nested-type-must-be-static,java-lint,error,live,issue:056,PRD-12 #056 WAPI-L10: nested DTO types must be static
 enum-valueof-name-totality,java-lint,error,live,issue:056,PRD-12 #056 WAPI-S2-10: valueOf(name()) totality requires source enum names subset of target names
-inject-field-name-from-type,java-lint,warning,live,issue:056,PRD-12 #056 WDOM-L10: injected field name derives from full type name
-no-default-on-exhaustive-switch,java-lint,warning,live,issue:056,PRD-12 #056 WDOM-L16: no default branch on exhaustively coverable closed switches
+inject-field-name-from-type,java-lint,error,live,issue:056,PRD-12 #056 WDOM-L10: injected field name derives from full type name
+no-default-on-exhaustive-switch,java-lint,error,live,issue:056,PRD-12 #056 WDOM-L16: no default branch on exhaustively coverable closed switches
 no-enum-dual-contract-annotations,java-lint,error,live,issue:056,PRD-12 #056 WAPI-L12 alias WDOM-L04: one enum class one contract
 no-optional-field-or-parameter,java-lint,error,live,issue:056,PRD-12 #056 WDOM-L14: Optional return-only with suppression escape hatch
-no-redundant-enum-name-accessor,java-lint,warning,live,issue:056,PRD-12 #056 WDOM-L03: no value()/code() accessor returning only name()
-webservice-impl-naming,java-lint,warning,live,issue:056,PRD-12 #056 WAPI-L16: Impl class named after its interface
+no-redundant-enum-name-accessor,java-lint,error,live,issue:056,PRD-12 #056 WDOM-L03: no value()/code() accessor returning only name()
+webservice-impl-naming,java-lint,error,live,issue:056,PRD-12 #056 WAPI-L16: Impl class named after its interface
 webservice-verb-http-method-match,java-lint,error,live,issue:056,PRD-12 #056 WAPI-L01: explicit CRUD verb determines HTTP method
 wire-enum-view-suffix-required,java-lint,error,live,issue:056,PRD-12 #056 WAPI-L11: wire enum carries View suffix
 no-max-value-batch-limit,java-lint,error,live,issue:057,PRD-12 #057 DB-LINT-12: no Integer.MAX_VALUE batch/page limit
