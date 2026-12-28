@@ -81,19 +81,19 @@ repeated-decode-in-method,java-lint,warning,live,issue:035,"FP primitive reuse: 
 private-helper-locality,java-lint,warning,live,issue:005,imported word-for-word from fbr-project pinned revision
 service-capability-cohesion,java-lint,warning,live,issue:005,imported word-for-word from fbr-project pinned revision
 service-owner-naming-grammar,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
-shape-builder-must-be-under-service-builder,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
+shape-builder-must-be-under-service-builder,ast-grep,warning,retired,issue:056,"retired PRD-12 #056 (owner ruling 6): Builder/Converter placement is capability-first; class shape owned by java-lint builder-converter-shape-mismatch"
 shape-client-must-be-under-client-package,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
 shape-column-projection-class-name-must-end-with-view,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
 shape-column-projection-must-be-in-domain-view,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
 shape-controller-outside-controller-package,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
-shape-converter-must-be-under-service-package,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
+shape-converter-must-be-under-service-package,ast-grep,warning,retired,issue:056,"retired PRD-12 #056 (owner ruling 6): Builder/Converter placement is capability-first; class shape owned by java-lint builder-converter-shape-mismatch"
 shape-enum-constant-list-format,ast-grep,warning,retired,issue:004,"retired ast-grep duplicate; live owner java-lint no-blank-line-between-enum-constants; issue 037 retire-and-replace at ERROR severity"
 shape-exception-must-be-under-exception-package,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
 shape-forbid-computation-in-persisted-document,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
 shape-forbid-kakfa-package-typo,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
 shape-kafka-handler-outside-kafka-package,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
 shape-kafka-impl-forbid-message-contract-definitions,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
-shape-mongo-collection-outside-domain-collection-package,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
+shape-mongo-collection-outside-domain-collection-package,ast-grep,warning,retired,issue:057,"retired PRD-12 #057 (owner ruling 3): @Collection entities allowed at domain root or owning business subpackage; no-collection-in-inner-package remains live"
 shape-mysql-table-outside-domain-folder,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
 shape-mysql-table-under-domain-subpackage,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
 shape-property-annotation-forbidden-in-domain,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
@@ -132,3 +132,30 @@ webservice-query-param-bean-shape,java-lint,error,live,issue:005,imported word-f
 webservice-single-request-bean,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
 no-authored-suppression,ast-grep,error,live,java-coreng,N1: authored @SuppressWarnings/@SuppressFBWarnings annotations and CHECKSTYLE:OFF|ON / NOPMD comments forbidden; fix underlying code; owner-approved exceptions only
 shape-webservice-forbid-raw-view-message-body,ast-grep,error,live,java-coreng,F-N7: raw *View direct parameter/return type in *WebService signatures forbidden; @PathParam/@QueryParam enum views excluded; generic-wrapped/array/varargs bodies out of predicate scope
+bo-mutation-operator-required,java-lint,error,live,issue:056,PRD-12 #056 WAPI-L04: BO mutation DTO operator requires @NotNull and @NotBlank
+builder-converter-shape-mismatch,java-lint,warning,live,issue:056,PRD-12 #056 WAPI-L09: Builder instance construction vs stateless Converter class shape (placement-independent)
+dto-boolean-wrapper-required,java-lint,error,live,issue:056,PRD-12 #056 WDOM-L08: Boolean wrapper required on contract DTO fields
+dto-nested-type-must-be-static,java-lint,error,live,issue:056,PRD-12 #056 WAPI-L10: nested DTO types must be static
+enum-valueof-name-totality,java-lint,error,live,issue:056,PRD-12 #056 WAPI-S2-10: valueOf(name()) totality requires source enum names subset of target names
+inject-field-name-from-type,java-lint,warning,live,issue:056,PRD-12 #056 WDOM-L10: injected field name derives from full type name
+no-default-on-exhaustive-switch,java-lint,warning,live,issue:056,PRD-12 #056 WDOM-L16: no default branch on exhaustively coverable closed switches
+no-enum-dual-contract-annotations,java-lint,error,live,issue:056,PRD-12 #056 WAPI-L12 alias WDOM-L04: one enum class one contract
+no-optional-field-or-parameter,java-lint,error,live,issue:056,PRD-12 #056 WDOM-L14: Optional return-only with suppression escape hatch
+no-redundant-enum-name-accessor,java-lint,warning,live,issue:056,PRD-12 #056 WDOM-L03: no value()/code() accessor returning only name()
+webservice-impl-naming,java-lint,warning,live,issue:056,PRD-12 #056 WAPI-L16: Impl class named after its interface
+webservice-verb-http-method-match,java-lint,error,live,issue:056,PRD-12 #056 WAPI-L01: explicit CRUD verb determines HTTP method
+wire-enum-view-suffix-required,java-lint,error,live,issue:056,PRD-12 #056 WAPI-L11: wire enum carries View suffix
+no-max-value-batch-limit,java-lint,error,live,issue:057,PRD-12 #057 DB-LINT-12: no Integer.MAX_VALUE batch/page limit
+no-null-skip-limit,java-lint,error,live,issue:057,PRD-12 #057 DB-LINT-09: no literal skip(null)/limit(null)
+no-service-repository-reach-through,java-lint,error,live,issue:057,PRD-12 #057 DB-LINT-14: no service reach-through to repository/collection incl getter form
+projection-view-not-registered,java-lint,error,live,issue:057,PRD-12 #057 DB-S2-01: projection view must be registered via db().view()
+sql-multi-table-via-repository,java-lint,error,live,issue:057,PRD-12 #057 DB-LINT-15: multi-table SQL via Database not Repository
+transaction-begin-requires-try-with-resources,java-lint,error,live,issue:057,PRD-12 #057 DB-LINT-11: beginTransaction must be a try-with-resources resource
+upsert-on-auto-increment-entity,java-lint,error,live,issue:057,PRD-12 #057 DB-S2-07: no upsert on auto-increment PK entities
+boundary-exception-explicit-errorcode,java-lint,error,live,issue:059,PRD-12 #059: boundary exception constructors require explicit error code
+no-catch-log-rethrow,java-lint,warning,live,issue:059,PRD-12 #059 WS-L03: catch that only logs then rethrows identical exception
+no-thread-sleep-in-tests,java-lint,warning,live,issue:059,PRD-12 #059: no Thread.sleep synchronization in tests (race-window exception)
+no-trivial-private-forwarding-helper,java-lint,warning,live,issue:059,PRD-12 #059 WS-L02: trivial private forwarding helpers inlined
+prefer-strings-isblank,java-lint,error,live,issue:059,PRD-12 #059 L-MANUAL-BLANK-CHECK: null-or-isBlank replacement only (never isEmpty)
+scheduler-job-must-be-named-class,java-lint,warning,live,issue:059,PRD-12 #059 L-SCHEDULER-LAMBDA-JOB: scheduler Job must be a named class
+test-module-schema-initialization,java-lint,warning,live,issue:059,PRD-12 #059 S2-TESTMODULE-SCHEMA: DB-backed test modules initialize schema
