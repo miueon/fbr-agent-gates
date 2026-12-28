@@ -1,6 +1,13 @@
 package com.mylocal.linter
 import com.github.javaparser.ast.Node
-import com.github.javaparser.ast.body.{ClassOrInterfaceDeclaration, FieldDeclaration, MethodDeclaration}
+import com.github.javaparser.ast.body.{
+  ClassOrInterfaceDeclaration,
+  EnumDeclaration,
+  FieldDeclaration,
+  MethodDeclaration,
+  Parameter,
+  TypeDeclaration
+}
 import com.github.javaparser.ast.expr.{
   AssignExpr,
   BinaryExpr,
@@ -15,7 +22,11 @@ import com.github.javaparser.ast.expr.{
   MethodReferenceExpr,
   NameExpr,
   NullLiteralExpr,
+  PatternExpr,
+  RecordPatternExpr,
   SwitchExpr,
+  ThisExpr,
+  TypePatternExpr,
   UnaryExpr
 }
 import com.github.javaparser.ast.stmt.{
@@ -298,6 +309,99 @@ object NullabilityRules:
       .sortBy(finding => (finding.line, finding.message))
 
   val preferSameNameEnumConversionApplicable: JavaLintContext => Boolean = context =>
+    isProductionJavaNonTestOrFixturePath(context.displayPath)
+
+  val scanNoOptionalFieldOrParameter: RuleScan = (context, fileIndex, _) =>
+    val fieldFindings = fileIndex.fieldDeclarations.flatMap { fieldDeclaration =>
+      Maybe
+        .when(isOptionalType(fieldDeclaration.getElementType.asString) && !hasSuppressionEscape(fieldDeclaration)) {
+          fieldDeclaration.getVariables.asScala.toSeq.map { variable =>
+            LintFinding(
+              file = context.displayPath,
+              line = lineOf(fieldDeclaration),
+              rule = "no-optional-field-or-parameter",
+              message =
+                s"field '${variable.getNameAsString}' has type 'Optional'; Optional<T> is a return type only — fields and parameters use the domain type directly (a @SuppressWarnings escape hatch on the declaration is the only allowance)"
+            )
+          }
+        }
+        .getOrElse(Nil)
+    }
+    val parameterFindings = fileIndex.compilationUnit.findAll(classOf[Parameter]).asScala.toSeq.flatMap { parameter =>
+      Maybe
+        .when(isOptionalType(parameter.getType.asString) && !hasSuppressionEscape(parameter)) {
+          Seq(
+            LintFinding(
+              file = context.displayPath,
+              line = lineOf(parameter),
+              rule = "no-optional-field-or-parameter",
+              message =
+                s"parameter '${parameter.getNameAsString}' has type 'Optional'; Optional<T> is a return type only — parameters use the domain type directly (a @SuppressWarnings escape hatch on the declaration is the only allowance)"
+            )
+          )
+        }
+        .getOrElse(Nil)
+    }
+    fieldFindings ++ parameterFindings
+
+  val noOptionalFieldOrParameterApplicable: JavaLintContext => Boolean = context =>
+    isProductionJavaNonTestOrFixturePath(context.displayPath)
+
+  val scanNoDefaultOnExhaustiveSwitch: RuleScan = (context, fileIndex, _) =>
+    val switchExprs = fileIndex.compilationUnit.findAll(classOf[SwitchExpr]).asScala.toSeq.map { switchExpr =>
+      (switchExpr.getSelector, switchExpr.getEntries.asScala.toSeq)
+    }
+    val switchStmts = fileIndex.compilationUnit.findAll(classOf[SwitchStmt]).asScala.toSeq.map { switchStmt =>
+      (switchStmt.getSelector, switchStmt.getEntries.asScala.toSeq)
+    }
+    (switchExprs ++ switchStmts).flatMap { case (selector, entries) =>
+      entries.filter(_.isDefault).flatMap { defaultEntry =>
+        closedSwitchConstants(selector, fileIndex).toChunk.flatMap { closedConstants =>
+          val covered = coveredSwitchLabels(entries)
+          Maybe
+            .when(closedConstants.nonEmpty && closedConstants.subsetOf(covered)) {
+              LintFinding(
+                file = context.displayPath,
+                line = lineOf(defaultEntry),
+                rule = "no-default-on-exhaustive-switch",
+                message =
+                  "switch covers every case of a closed enum/sealed type exhaustively; the 'default' branch discards compiler exhaustiveness — delete it so a new variant breaks the build (a default on a genuinely open or partially covered switch is allowed)"
+              )
+            }
+            .toChunk
+        }
+      }
+    }
+
+  val noDefaultOnExhaustiveSwitchApplicable: JavaLintContext => Boolean = context =>
+    isProductionJavaNonTestOrFixturePath(context.displayPath)
+
+  val scanEnumValueOfNameTotality: RuleScan = (context, fileIndex, _) =>
+    fileIndex.compilationUnit.findAll(classOf[MethodCallExpr]).asScala.toSeq.flatMap { call =>
+      Maybe
+        .when(call.getNameAsString == "valueOf" && call.getArguments.size() == 1) {
+          unwrapExpression(call.getArgument(0)) match
+            case nameCall: MethodCallExpr if nameCall.getNameAsString == "name" && nameCall.getArguments.isEmpty =>
+              nameCall.getScope.toMaybe.toChunk.flatMap { sourceExpression =>
+                for
+                  (sourceName, sourceConstants) <- sourceEnumConstants(sourceExpression, fileIndex).toChunk
+                  (targetName, targetConstants) <- valueOfTargetEnumConstants(call, fileIndex).toChunk
+                  missingConstants = sourceConstants.diff(targetConstants)
+                  if missingConstants.nonEmpty
+                yield LintFinding(
+                  file = context.displayPath,
+                  line = lineOf(call),
+                  rule = "enum-valueof-name-totality",
+                  message =
+                    s"'$targetName.valueOf($sourceName.name())' is not total: source constants ${missingConstants.toSeq.sorted.mkString(", ")} have no same-name constant in '$targetName'; replace the name bridge with an explicit per-constant mapping (identical-name vocabularies remain allowed)"
+                )
+              }
+            case _ => Nil
+        }
+        .getOrElse(Nil)
+    }
+
+  val enumValueOfNameTotalityApplicable: JavaLintContext => Boolean = context =>
     isProductionJavaNonTestOrFixturePath(context.displayPath)
 
   val scanNoRedundantNullabilityOnProvenNotNull: RuleScan = (context, fileIndex, semanticMemoOpt) =>
@@ -918,6 +1022,244 @@ object NullabilityRules:
       declaration <- resolvedType.asReferenceType().getTypeDeclaration.toMaybe
       if declaration.isEnum
     yield (declaration.getQualifiedName, declaration.asEnum().getEnumConstants.asScala.map(_.getName).toSet)
+
+  private def isOptionalType(typeText: String): Boolean =
+    rawTypeText(typeText) == "Optional"
+
+  private def hasSuppressionEscape(node: com.github.javaparser.ast.Node): Boolean =
+    def carriesSuppression(annotations: Seq[com.github.javaparser.ast.expr.AnnotationExpr]): Boolean =
+      annotations.exists(annotation =>
+        Set("SuppressWarnings", "SuppressFBWarnings").contains(annotation.getNameAsString)
+      )
+    val ownAnnotations = node match
+      case fieldDeclaration: FieldDeclaration =>
+        fieldDeclaration.getAnnotations.asScala.toSeq
+      case parameter: Parameter => parameter.getAnnotations.asScala.toSeq
+      case classDeclaration: ClassOrInterfaceDeclaration =>
+        classDeclaration.getAnnotations.asScala.toSeq
+      case enumDeclaration: EnumDeclaration => enumDeclaration.getAnnotations.asScala.toSeq
+      case methodDeclaration: MethodDeclaration =>
+        methodDeclaration.getAnnotations.asScala.toSeq
+      case _ => Nil
+    carriesSuppression(ownAnnotations) ||
+    node
+      .findAncestor(classOf[MethodDeclaration])
+      .toMaybe
+      .exists(method => carriesSuppression(method.getAnnotations.asScala.toSeq)) ||
+    node.findAncestor(classOf[TypeDeclaration[?]]).toMaybe.exists {
+      case classDeclaration: ClassOrInterfaceDeclaration =>
+        carriesSuppression(classDeclaration.getAnnotations.asScala.toSeq)
+      case enumDeclaration: EnumDeclaration =>
+        carriesSuppression(enumDeclaration.getAnnotations.asScala.toSeq)
+      case _ => false
+    }
+  end hasSuppressionEscape
+
+  private def coveredSwitchLabels(entries: Seq[SwitchEntry]): Set[String] =
+    entries.flatMap { entry =>
+      Maybe.when(!entry.isDefault && entry.getGuard.isEmpty)(entry).toChunk.flatMap { unguardedEntry =>
+        unguardedEntry.getLabels.asScala.toSeq.flatMap(switchLabelName)
+      }
+    }.toSet
+
+  private def switchLabelName(label: Expression): Maybe[String] =
+    unwrapExpression(label) match
+      case nameExpr: NameExpr           => Present(nameExpr.getNameAsString)
+      case fieldAccess: FieldAccessExpr => Present(fieldAccess.getNameAsString)
+      case recordPattern: RecordPatternExpr =>
+        Present(rawTypeText(recordPattern.getType.asString))
+      case typePattern: TypePatternExpr => Present(rawTypeText(typePattern.getType.asString))
+      case pattern: PatternExpr =>
+        Maybe.fromOption(pattern.toString.split('(').headOption.map(rawTypeText).filter(_.nonEmpty))
+      case _ => Absent
+
+  private def closedSwitchConstants(
+      selector: Expression,
+      fileIndex: JavaLintFileIndex
+  ): Maybe[Set[String]] =
+    resolvedEnumDeclaration(selector).map(_._2).orElse(syntacticClosedConstants(selector, fileIndex))
+
+  private def syntacticClosedConstants(
+      selector: Expression,
+      fileIndex: JavaLintFileIndex
+  ): Maybe[Set[String]] =
+    val enclosingEnum = selector.findAncestor(classOf[EnumDeclaration]).toMaybe.filter { _ =>
+      unwrapExpression(selector) match
+        case _: ThisExpr => true
+        case fieldAccess: FieldAccessExpr =>
+          Maybe(fieldAccess.getScope).exists(_.isInstanceOf[ThisExpr])
+        case _ => false
+    }
+    enclosingEnum
+      .map(_.getEntries.asScala.toSeq.map(_.getNameAsString).toSet)
+      .orElse {
+        syntacticSelectorTypeSimpleName(selector, fileIndex).flatMap { typeSimpleName =>
+          enumConstantsBySimpleName(fileIndex, typeSimpleName).orElse {
+            sealedPermittedNames(fileIndex, typeSimpleName)
+          }
+        }
+      }
+  end syntacticClosedConstants
+
+  private def enumConstantsBySimpleName(
+      fileIndex: JavaLintFileIndex,
+      simpleName: String
+  ): Maybe[Set[String]] =
+    Maybe.fromOption(
+      fileIndex.compilationUnit
+        .findAll(classOf[EnumDeclaration])
+        .asScala
+        .toSeq
+        .find(_.getNameAsString == simpleName)
+        .map(_.getEntries.asScala.toSeq.map(_.getNameAsString).toSet)
+    )
+
+  private def sealedPermittedNames(
+      fileIndex: JavaLintFileIndex,
+      simpleName: String
+  ): Maybe[Set[String]] =
+    Maybe
+      .fromOption(
+        fileIndex.compilationUnit
+          .findAll(classOf[ClassOrInterfaceDeclaration])
+          .asScala
+          .toSeq
+          .find(_.getNameAsString == simpleName)
+      )
+      .flatMap { declaration =>
+        val permitted = declaration.getPermittedTypes.asScala.toSeq.map(t => rawTypeText(t.asString))
+        Maybe.when(permitted.nonEmpty)(permitted.toSet)
+      }
+
+  private def syntacticSelectorTypeSimpleName(
+      selector: Expression,
+      fileIndex: JavaLintFileIndex
+  ): Maybe[String] =
+    unwrapExpression(selector) match
+      case _: ThisExpr =>
+        selector
+          .findAncestor(classOf[ClassOrInterfaceDeclaration])
+          .toMaybe
+          .map(_.getNameAsString)
+      case nameExpr: NameExpr =>
+        declaredTypeSimpleNameOfVariable(selector, fileIndex, nameExpr.getNameAsString)
+      case fieldAccess: FieldAccessExpr =>
+        declaredTypeSimpleNameOfVariable(selector, fileIndex, fieldAccess.getNameAsString)
+      case call: MethodCallExpr =>
+        val enclosingClassNames = selector
+          .findAncestor(classOf[ClassOrInterfaceDeclaration])
+          .toMaybe
+          .map(_.getNameAsString)
+          .toChunk
+        val candidates = fileIndex.compilationUnit
+          .findAll(classOf[MethodDeclaration])
+          .asScala
+          .toSeq
+          .filter(_.getNameAsString == call.getNameAsString)
+        val preferred = enclosingClassNames.flatMap { ownerName =>
+          candidates.find { candidate =>
+            candidate
+              .findAncestor(classOf[ClassOrInterfaceDeclaration])
+              .toMaybe
+              .exists(
+                _.getNameAsString == ownerName
+              )
+          }
+        }
+        Maybe
+          .fromOption(preferred.headOption.orElse(candidates.headOption))
+          .map(candidate => rawTypeText(candidate.getType.asString))
+      case _ => Absent
+
+  private def declaredTypeSimpleNameOfVariable(
+      selector: Expression,
+      fileIndex: JavaLintFileIndex,
+      variableName: String
+  ): Maybe[String] =
+    val enclosingMethodParameters = selector
+      .findAncestor(classOf[MethodDeclaration])
+      .toMaybe
+      .toChunk
+      .flatMap { method =>
+        method.getParameters.asScala.toSeq.collectFirst {
+          case parameter if parameter.getNameAsString == variableName =>
+            rawTypeText(parameter.getType.asString)
+        }
+      }
+    val enclosingFields = selector
+      .findAncestor(classOf[ClassOrInterfaceDeclaration])
+      .toMaybe
+      .toChunk
+      .flatMap { owner =>
+        owner.getFields.asScala.toSeq.flatMap { field =>
+          Maybe.when(field.getVariables.asScala.toSeq.exists(_.getNameAsString == variableName)) {
+            rawTypeText(field.getElementType.asString)
+          }
+        }
+      }
+    val anyField = fileIndex.compilationUnit
+      .findAll(classOf[FieldDeclaration])
+      .asScala
+      .toSeq
+      .collectFirst {
+        case field if field.getVariables.asScala.toSeq.exists(_.getNameAsString == variableName) =>
+          rawTypeText(field.getElementType.asString)
+      }
+    Maybe.fromOption(
+      enclosingMethodParameters.headOption.orElse(enclosingFields.headOption).orElse(anyField)
+    )
+  end declaredTypeSimpleNameOfVariable
+
+  private def sourceEnumConstants(
+      sourceExpression: Expression,
+      fileIndex: JavaLintFileIndex
+  ): Maybe[(String, Set[String])] =
+    resolvedEnumDeclaration(sourceExpression)
+      .map { case (qualifiedName, constants) =>
+        (qualifiedName.split('.').last, constants)
+      }
+      .orElse {
+        syntacticSelectorTypeSimpleName(sourceExpression, fileIndex).flatMap { typeSimpleName =>
+          enumConstantsBySimpleName(fileIndex, typeSimpleName).map(constants => (typeSimpleName, constants))
+        }
+      }
+      .orElse {
+        unwrapExpression(sourceExpression) match
+          case fieldAccess: FieldAccessExpr =>
+            Maybe.fromOption(
+              fileIndex.compilationUnit
+                .findAll(classOf[EnumDeclaration])
+                .asScala
+                .toSeq
+                .find(_.getEntries.asScala.toSeq.exists(_.getNameAsString == fieldAccess.getNameAsString))
+                .map(enumDeclaration =>
+                  (
+                    enumDeclaration.getNameAsString,
+                    enumDeclaration.getEntries.asScala.toSeq.map(_.getNameAsString).toSet
+                  )
+                )
+            )
+          case _ => Absent
+      }
+
+  private def valueOfTargetEnumConstants(
+      call: MethodCallExpr,
+      fileIndex: JavaLintFileIndex
+  ): Maybe[(String, Set[String])] =
+    val resolved = for
+      resolvedMethod <- Result.catching[Throwable](call.resolve()).toMaybe
+      declaringType  <- Maybe(resolvedMethod.declaringType())
+      if declaringType.isEnum
+    yield (
+      declaringType.getQualifiedName.split('.').last,
+      declaringType.asEnum().getEnumConstants.asScala.toSeq.map(_.getName).toSet
+    )
+    resolved.orElse {
+      call.getScope.toMaybe.flatMap { scope =>
+        val targetSimpleName = rawTypeText(scope.toString)
+        enumConstantsBySimpleName(fileIndex, targetSimpleName).map(constants => (targetSimpleName, constants))
+      }
+    }
 
   private final case class EnumConstantAccess(
       constantName: String,

@@ -43,6 +43,62 @@ object WebServiceContractRules:
   val webserviceExactlyOneHttpMethodApplicable: JavaLintContext => Boolean = context =>
     isApiContractPath(context.displayPath)
 
+  val scanWebserviceVerbHttpMethodMatch: RuleScan = (context, fileIndex, _) =>
+    fileIndex.methodDeclarations.flatMap { methodDeclaration =>
+      val httpMethods = httpMethodAnnotations(methodDeclaration)
+      Maybe
+        .when(isWebServiceMethod(methodDeclaration) && httpMethods.sizeIs == 1) {
+          val verb = camelWords(methodDeclaration.getNameAsString).headOption.map(_.toLowerCase).getOrElse("")
+          val expectedMethods: Set[String] = verb match
+            case "create" => Set("POST")
+            case "get" | "list" | "search" =>
+              if hasBodyBeanParameter(methodDeclaration) then Set.empty else Set("GET")
+            case "update" => Set("PUT", "PATCH")
+            case "upsert" => Set("PUT")
+            case "delete" => Set("DELETE")
+            case _        => Set.empty
+          Maybe.when(expectedMethods.nonEmpty && !expectedMethods.contains(httpMethods.head)) {
+            LintFinding(
+              file = context.displayPath,
+              line = lineOf(methodDeclaration),
+              rule = "webservice-verb-http-method-match",
+              message =
+                s"WebService method '${methodDeclaration.getNameAsString}' verb '$verb' requires HTTP ${expectedMethods.toSeq.sorted.mkString("or ")} but is annotated @${httpMethods.head}; align the verb and HTTP annotation"
+            )
+          }
+        }
+        .flatten
+        .toChunk
+    }
+
+  val webserviceVerbHttpMethodMatchApplicable: JavaLintContext => Boolean = context =>
+    isApiContractPath(context.displayPath)
+
+  val scanWebserviceImplNaming: RuleScan = (context, fileIndex, _) =>
+    fileIndex.compilationUnit.findAll(classOf[ClassOrInterfaceDeclaration]).asScala.toSeq.flatMap { classDeclaration =>
+      val implementedTypes = classDeclaration.getImplementedTypes.asScala.toSeq
+      Maybe
+        .when(!classDeclaration.isInterface && !classDeclaration.isAbstract && implementedTypes.sizeIs == 1) {
+          val implementedName = rawTypeText(implementedTypes.head.asString)
+          Maybe.when(
+            implementedName.endsWith("WebService") && classDeclaration.getNameAsString != s"${implementedName}Impl"
+          ) {
+            LintFinding(
+              file = context.displayPath,
+              line = lineOf(classDeclaration),
+              rule = "webservice-impl-naming",
+              message =
+                s"class '${classDeclaration.getNameAsString}' implements '$implementedName'; implementation classes are named '${implementedName}Impl' exactly"
+            )
+          }
+        }
+        .flatten
+        .toChunk
+    }
+
+  val webserviceImplNamingApplicable: JavaLintContext => Boolean = context =>
+    isProductionJavaNonTestOrFixturePath(context.displayPath)
+
   val scanWebserviceMethodRequiresPath: RuleScan = (context, fileIndex, _) =>
     fileIndex.methodDeclarations.collect {
       case methodDeclaration
@@ -278,6 +334,9 @@ object WebServiceContractRules:
     methodDeclaration.getParameters.asScala.toSeq.filterNot(parameter =>
       isPathParam(parameter) || isQueryParam(parameter)
     )
+
+  private def hasBodyBeanParameter(methodDeclaration: MethodDeclaration): Boolean =
+    requestBeanParameters(methodDeclaration).exists(parameter => isRequestParameterType(parameter.getTypeAsString))
 
   private def classDeclarationBySimpleName(
       fileIndex: JavaLintFileIndex,

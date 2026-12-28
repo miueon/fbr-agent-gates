@@ -57,8 +57,6 @@ rules:
   no-early-return-control-flow:
     severity: warning
   # Shape constraint rules - these will show as warnings
-  shape-builder-must-be-under-service-builder:
-    severity: warning
   shape-client-must-be-under-client-package:
     severity: warning
   shape-column-projection-class-name-must-end-with-view:
@@ -66,8 +64,6 @@ rules:
   shape-column-projection-must-be-in-domain-view:
     severity: warning
   shape-controller-outside-controller-package:
-    severity: warning
-  shape-converter-must-be-under-service-package:
     severity: warning
   shape-exception-must-be-under-exception-package:
     severity: warning
