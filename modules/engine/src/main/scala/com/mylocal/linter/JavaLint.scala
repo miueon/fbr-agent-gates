@@ -83,6 +83,13 @@ object JavaLint:
     containerTypePostfixNamingRule,
     dtoPluralListOperationDriftRule,
     transactionCommitRequiredRule,
+    transactionBeginTryWithResourcesRule,
+    sqlMultiTableViaRepositoryRule,
+    noNullSkipLimitRule,
+    noMaxValueBatchLimitRule,
+    noServiceRepositoryReachThroughRule,
+    projectionViewNotRegisteredRule,
+    upsertOnAutoIncrementEntityRule,
     sqlNoWildcardSelectRule,
     sqlNoSingleQuoteSqlRule,
     sqlPreferRepositoryPartialUpdateRule,
@@ -724,6 +731,69 @@ object JavaLint:
     scan = TransactionContractRules.scanTransactionCommitRequired
   )
 
+  private val transactionBeginTryWithResourcesRule = JavaLintRule(
+    id = "transaction-begin-requires-try-with-resources",
+    description = "Flags beginTransaction() calls that are not try-with-resources resources",
+    phase = JavaLintPhase.SyntaxOnly,
+    needs = Set.empty,
+    applicable = TransactionContractRules.beginTransactionTryWithResourcesApplicable,
+    scan = TransactionContractRules.scanBeginTransactionTryWithResources
+  )
+
+  private val sqlMultiTableViaRepositoryRule = JavaLintRule(
+    id = "sql-multi-table-via-repository",
+    description = "Flags multi-table/JOIN SQL passed to a Repository instead of Database",
+    phase = JavaLintPhase.SyntaxOnly,
+    needs = Set(JavaLintAstNeed.MethodDeclarations),
+    applicable = SqlPersistenceRules.sqlMultiTableViaRepositoryApplicable,
+    scan = SqlPersistenceRules.scanSqlMultiTableViaRepository
+  )
+
+  private val noNullSkipLimitRule = JavaLintRule(
+    id = "no-null-skip-limit",
+    description = "Flags literal skip(null) and limit(null) pagination resets",
+    phase = JavaLintPhase.SyntaxOnly,
+    needs = Set(JavaLintAstNeed.MethodDeclarations),
+    applicable = SqlPersistenceRules.noNullSkipLimitApplicable,
+    scan = SqlPersistenceRules.scanNoNullSkipLimit
+  )
+
+  private val noMaxValueBatchLimitRule = JavaLintRule(
+    id = "no-max-value-batch-limit",
+    description = "Flags Integer.MAX_VALUE used as a batch/page limit argument or limit constant",
+    phase = JavaLintPhase.SyntaxOnly,
+    needs = Set(JavaLintAstNeed.MethodDeclarations, JavaLintAstNeed.FieldDeclarations),
+    applicable = SqlPersistenceRules.noMaxValueBatchLimitApplicable,
+    scan = SqlPersistenceRules.scanNoMaxValueBatchLimit
+  )
+
+  private val noServiceRepositoryReachThroughRule = JavaLintRule(
+    id = "no-service-repository-reach-through",
+    description = "Flags chained access through a service to its repository/collection storage member",
+    phase = JavaLintPhase.SyntaxOnly,
+    needs = Set(JavaLintAstNeed.MethodDeclarations),
+    applicable = SqlPersistenceRules.noServiceRepositoryReachThroughApplicable,
+    scan = SqlPersistenceRules.scanNoServiceRepositoryReachThrough
+  )
+
+  private val projectionViewNotRegisteredRule = JavaLintRule(
+    id = "projection-view-not-registered",
+    description = "Flags Database.select projection result classes with no db().view registration in the module App",
+    phase = JavaLintPhase.SyntaxOnly,
+    needs = Set(JavaLintAstNeed.MethodDeclarations),
+    applicable = SqlPersistenceRules.projectionViewNotRegisteredApplicable,
+    scan = SqlPersistenceRules.scanProjectionViewNotRegistered
+  )
+
+  private val upsertOnAutoIncrementEntityRule = JavaLintRule(
+    id = "upsert-on-auto-increment-entity",
+    description = "Flags Repository.upsert on entities whose @PrimaryKey has autoIncrement = true",
+    phase = JavaLintPhase.SyntaxOnly,
+    needs = Set(JavaLintAstNeed.MethodDeclarations),
+    applicable = SqlPersistenceRules.upsertOnAutoIncrementEntityApplicable,
+    scan = SqlPersistenceRules.scanUpsertOnAutoIncrementEntity
+  )
+
   private val sqlNoWildcardSelectRule = JavaLintRule(
     id = "sql-no-wildcard-select",
     description = "Flags SELECT * inside SQL passed to Database/Repository call sites",
@@ -744,7 +814,8 @@ object JavaLint:
 
   private val sqlPreferDbStringUtilPlaceholderTextRule = JavaLintRule(
     id = "sql-prefer-dbstringutil-placeholder-text",
-    description = "Flags hand-built IN-clause placeholder or quoted-literal text in SQL assembly",
+    description =
+      "Flags SQL that embeds bind values (quoted-value placeholder text or concatenated values) instead of ? placeholders; manual parameterized IN text is allowed",
     phase = JavaLintPhase.SyntaxOnly,
     needs = Set(JavaLintAstNeed.MethodDeclarations),
     applicable = SqlPersistenceRules.sqlPreferDbStringUtilPlaceholderTextApplicable,

@@ -73,8 +73,6 @@ rules:
     severity: warning
   shape-kafka-impl-forbid-message-contract-definitions:
     severity: warning
-  shape-mongo-collection-outside-domain-collection-package:
-    severity: warning
   shape-mysql-table-outside-domain-folder:
     severity: warning
   shape-mysql-table-under-domain-subpackage:

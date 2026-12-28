@@ -45,42 +45,41 @@ The rule remains: formal parameter reassignment and mutator calls on a parameter
 - `library/map-library/src/main/java/app/map/mapbox/service/MapBoxBaseClient.java:33` - `RuntimeException(e)` checked-exception wrapper
 - `integration/deliverect-crawler-service/src/main/java/app/deliverectcrawler/service/LoginService.java:56` - `UnsupportedOperationException` used for an unsupported business path
 
-### Shape constraint rules (7 ERROR / 26 WARNING)
+### Shape constraint rules (7 ERROR / 25 WARNING)
 
 These rules enforce "where things live" (package/module shape constraints). They started as WARNING to avoid breaking existing modules; the `*-service-interface` contract-only set is now ERROR because zero violations exist across the 2300 interface-module sources and each predicate has a proven legitimate counterexample behind its current scope. Everything else stays WARNING and upgrades only rule by rule.
 
 1. **shape-kafka-handler-outside-kafka-package** - Kafka handler must be under a `.kafka` package
 2. **shape-controller-outside-controller-package** - Controller must be under a `.controller` package
-3. **shape-mongo-collection-outside-domain-collection-package** - `@Collection` must be under `.domain.collection`
-4. **shape-mysql-table-outside-domain-folder** - `@Table` must be under `.domain...`
-5. **shape-mysql-table-under-domain-subpackage** - `@Table` should live directly under `.domain` (not `.domain.view/.domain.inner/...`)
-6. **shape-forbid-kakfa-package-typo** - Forbid `.kakfa` typo in package declarations
-7. **shape-service-interface-forbid-inject** ERROR - Forbid `@Inject` / `Inject` import under `*-service-interface`
-8. **shape-service-interface-forbid-kafka-handler** ERROR - Forbid Kafka handlers under `*-service-interface`
-9. **shape-service-interface-forbid-controller** ERROR - Forbid Controllers under `*-service-interface`
-10. **shape-service-interface-forbid-storage-imports** ERROR - Forbid storage-access imports (`db`/`mongo` beyond the enum-value annotations, `redis`, `cache`) under `*-service-interface`; `core.framework.db.DBEnumValue` and `core.framework.mongo.MongoEnumValue` stay legal because contract enums legitimately carry serialization metadata
-11. **shape-service-interface-forbid-domain-entity-annotations** ERROR - Forbid `@Table/@Collection` under `*-service-interface`. Residual: a same-simple-name custom annotation would also match, because ast-grep compares the annotation name syntactically
-12. **shape-service-interface-forbid-controller-import** ERROR - Forbid the `core.framework.web.Controller` import under `*-service-interface`; the broader `core.framework.web.*` form is deliberately not matched because interface modules legitimately import `core.framework.web.service.*`
-13. **shape-service-interface-forbid-kafka-handler-import** ERROR - Forbid the `core.framework.kafka.MessageHandler` import under `*-service-interface`
-14. **shape-webserviceimpl-forbid-db-imports** - Forbid MySQL DB imports under `*WebServiceImpl`
-15. **shape-webserviceimpl-forbid-contract-annotation-imports** - Forbid HTTP contract annotation imports under `*WebServiceImpl`
-16. **shape-webserviceimpl-forbid-storage-imports** - Forbid DB/Mongo/Redis/Cache imports under `*WebServiceImpl`
-17. **shape-webserviceimpl-forbid-inject-storage-types** - Forbid `@Inject` Repository/Database/MongoCollection/Redis/Cache under `*WebServiceImpl`
-18. **shape-web-package-forbid-database-import** - Forbid `Database` import under `...web...` (excluding `...web.controller...`)
-19. **shape-web-package-forbid-storage-imports** - Forbid Repository/Database/MongoCollection/Redis/Cache imports under `...web...` (excluding `...web.controller...`)
-20. **shape-property-annotation-forbidden-in-domain** - Forbid `@Property` usage under `...domain...`
-21. **shape-column-projection-must-be-in-domain-view** - Projection (`@Column` without `@Table`) must be under `...domain.view...`
-22. **shape-column-projection-class-name-must-end-with-view** - Projection (`@Column` without `@Table`) class name must end with `View`
-23. **shape-builder-must-be-under-service-builder** - `*Builder` must be under `...service.builder...`
-24. **shape-client-must-be-under-client-package** - `*Client` must be under `...client...`
-25. **shape-converter-must-be-under-service-package** - `*Converter` should be under `...service...`
-26. **shape-exception-must-be-under-exception-package** - `*Exception` must be under `...exception...`
-27. **shape-service-forbid-thin-service-relay** - Advisory smell rule for one-line relays that only rename parameters into an injected dependency (service, repository, collection, client) with no visible owned semantics. Live enforcement of this id is the JavaLint rule of the same id, which now covers any injected dependency; this ast-grep twin currently reports 0 hits across 1149 production `*Service.java` files, so the duplicate id is pre-existing drift pending a hygiene decision
-28. **shape-service-forbid-trivial-converter-wrapper** - Advisory smell rule for private one-line converter forwarding helpers inside `*Service` classes
-29. **shape-kafka-impl-forbid-message-contract-definitions** - Forbid `*Message/*RequestMessage/*Topics` definitions under implementation `...kafka...`
-30. **shape-service-interface-kafka-contracts-forbid-methods** WARNING - Forbid methods/constructors under `*-service-interface/**/kafka/**`. Deferred from promotion: a private constants constructor and a static factory are legitimate contract shapes, so the predicate needs narrowing first
-31. **shape-forbid-package-typos** - Forbid typo packages like `.contoller` / `.serivce`
-32. **shape-webservice-must-be-under-api-package** - A `*WebService` interface must live directly in its `api` package (`app.<module>.api`), not in a domain sub-package (`api.<domain>`); DTOs stay in `api/<domain>`
+3. **shape-mysql-table-outside-domain-folder** - `@Table` must be under `.domain...`
+4. **shape-mysql-table-under-domain-subpackage** - `@Table` should live directly under `.domain` (not `.domain.view/.domain.inner/...`)
+5. **shape-forbid-kakfa-package-typo** - Forbid `.kakfa` typo in package declarations
+6. **shape-service-interface-forbid-inject** ERROR - Forbid `@Inject` / `Inject` import under `*-service-interface`
+7. **shape-service-interface-forbid-kafka-handler** ERROR - Forbid Kafka handlers under `*-service-interface`
+8. **shape-service-interface-forbid-controller** ERROR - Forbid Controllers under `*-service-interface`
+9. **shape-service-interface-forbid-storage-imports** ERROR - Forbid storage-access imports (`db`/`mongo` beyond the enum-value annotations, `redis`, `cache`) under `*-service-interface`; `core.framework.db.DBEnumValue` and `core.framework.mongo.MongoEnumValue` stay legal because contract enums legitimately carry serialization metadata
+10. **shape-service-interface-forbid-domain-entity-annotations** ERROR - Forbid `@Table/@Collection` under `*-service-interface`. Residual: a same-simple-name custom annotation would also match, because ast-grep compares the annotation name syntactically
+11. **shape-service-interface-forbid-controller-import** ERROR - Forbid the `core.framework.web.Controller` import under `*-service-interface`; the broader `core.framework.web.*` form is deliberately not matched because interface modules legitimately import `core.framework.web.service.*`
+12. **shape-service-interface-forbid-kafka-handler-import** ERROR - Forbid the `core.framework.kafka.MessageHandler` import under `*-service-interface`
+13. **shape-webserviceimpl-forbid-db-imports** - Forbid MySQL DB imports under `*WebServiceImpl`
+14. **shape-webserviceimpl-forbid-contract-annotation-imports** - Forbid HTTP contract annotation imports under `*WebServiceImpl`
+15. **shape-webserviceimpl-forbid-storage-imports** - Forbid DB/Mongo/Redis/Cache imports under `*WebServiceImpl`
+16. **shape-webserviceimpl-forbid-inject-storage-types** - Forbid `@Inject` Repository/Database/MongoCollection/Redis/Cache under `*WebServiceImpl`
+17. **shape-web-package-forbid-database-import** - Forbid `Database` import under `...web...` (excluding `...web.controller...`)
+18. **shape-web-package-forbid-storage-imports** - Forbid Repository/Database/MongoCollection/Redis/Cache imports under `...web...` (excluding `...web.controller...`)
+19. **shape-property-annotation-forbidden-in-domain** - Forbid `@Property` usage under `...domain...`
+20. **shape-column-projection-must-be-in-domain-view** - Projection (`@Column` without `@Table`) must be under `...domain.view...`
+21. **shape-column-projection-class-name-must-end-with-view** - Projection (`@Column` without `@Table`) class name must end with `View`
+22. **shape-builder-must-be-under-service-builder** - `*Builder` must be under `...service.builder...`
+23. **shape-client-must-be-under-client-package** - `*Client` must be under `...client...`
+24. **shape-converter-must-be-under-service-package** - `*Converter` should be under `...service...`
+25. **shape-exception-must-be-under-exception-package** - `*Exception` must be under `...exception...`
+26. **shape-service-forbid-thin-service-relay** - Advisory smell rule for one-line relays that only rename parameters into an injected dependency (service, repository, collection, client) with no visible owned semantics. Live enforcement of this id is the JavaLint rule of the same id, which now covers any injected dependency; this ast-grep twin currently reports 0 hits across 1149 production `*Service.java` files, so the duplicate id is pre-existing drift pending a hygiene decision
+27. **shape-service-forbid-trivial-converter-wrapper** - Advisory smell rule for private one-line converter forwarding helpers inside `*Service` classes
+28. **shape-kafka-impl-forbid-message-contract-definitions** - Forbid `*Message/*RequestMessage/*Topics` definitions under implementation `...kafka...`
+29. **shape-service-interface-kafka-contracts-forbid-methods** WARNING - Forbid methods/constructors under `*-service-interface/**/kafka/**`. Deferred from promotion: a private constants constructor and a static factory are legitimate contract shapes, so the predicate needs narrowing first
+30. **shape-forbid-package-typos** - Forbid typo packages like `.contoller` / `.serivce`
+31. **shape-webservice-must-be-under-api-package** - A `*WebService` interface must live directly in its `api` package (`app.<module>.api`), not in a domain sub-package (`api.<domain>`); DTOs stay in `api/<domain>`
 
 ### Advisory taste rules (1 WARNING / 1 HINT)
 

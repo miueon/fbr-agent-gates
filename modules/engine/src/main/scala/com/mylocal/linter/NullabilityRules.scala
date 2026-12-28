@@ -189,18 +189,21 @@ object NullabilityRules:
     isProductionJavaNonTestOrFixturePath(context.displayPath)
 
   val scanDbPrimaryKeyNoNotNull: RuleScan = (context, fileIndex, _) =>
-    fileIndex.fieldDeclarations.collect {
-      case fieldDeclaration
-          if hasAnnotation(fieldDeclaration, "PrimaryKey") &&
-            hasAnnotation(fieldDeclaration, "NotNull") =>
-        val fieldNames = fieldDeclaration.getVariables.asScala.toSeq.map(_.getNameAsString).mkString(", ")
-        LintFinding(
-          file = context.displayPath,
-          line = lineOf(fieldDeclaration),
-          rule = "db-primary-key-no-not-null",
-          message =
-            s"database primary key field '$fieldNames' must not declare @NotNull; core-ng treats primary keys separately"
+    val resolution = annotationNameResolution(fileIndex.compilationUnit)
+    fileIndex.fieldDeclarations.flatMap { fieldDeclaration =>
+      val resolvedNames   = resolution.resolveAll(fieldDeclaration.getAnnotations.asScala.toSeq)
+      val validationNames = resolvedNames.filter(ownedValidationAnnotations.contains)
+      Maybe
+        .when(resolvedNames.contains("core.framework.db.PrimaryKey") && validationNames.nonEmpty)(
+          LintFinding(
+            file = context.displayPath,
+            line = lineOf(fieldDeclaration),
+            rule = "db-primary-key-no-not-null",
+            message =
+              s"database primary key field '${fieldDeclaration.getVariable(0).getNameAsString}' must not carry validation annotation(s) ${validationNames.map(_.split('.').last).toSeq.sorted.mkString(", ")}; core-ng treats primary keys separately"
+          )
         )
+        .toChunk
     }
 
   val dbPrimaryKeyNoNotNullApplicable: JavaLintContext => Boolean = context =>
