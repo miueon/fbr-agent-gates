@@ -153,9 +153,10 @@ sql-multi-table-via-repository,java-lint,error,live,issue:057,PRD-12 #057 DB-LIN
 transaction-begin-requires-try-with-resources,java-lint,error,live,issue:057,PRD-12 #057 DB-LINT-11: beginTransaction must be a try-with-resources resource
 upsert-on-auto-increment-entity,java-lint,error,live,issue:057,PRD-12 #057 DB-S2-07: no upsert on auto-increment PK entities
 boundary-exception-explicit-errorcode,java-lint,error,live,issue:059,PRD-12 #059: boundary exception constructors require explicit error code
-no-catch-log-rethrow,java-lint,warning,live,issue:059,PRD-12 #059 WS-L03: catch that only logs then rethrows identical exception
+no-catch-log-rethrow,java-lint,warning,retired,issue:059,"retired Agenda 10: narrowed to catch bodies that only rethrow the caught exception; logging plus rethrow no longer flagged (contextual logging value is semantic judgment); live successor no-catch-sole-rethrow"
 no-thread-sleep-in-tests,java-lint,warning,live,issue:059,PRD-12 #059: no Thread.sleep synchronization in tests (race-window exception)
 no-trivial-private-forwarding-helper,java-lint,warning,live,issue:059,PRD-12 #059 WS-L02: trivial private forwarding helpers inlined
 prefer-strings-isblank,java-lint,error,live,issue:059,PRD-12 #059 L-MANUAL-BLANK-CHECK: null-or-isBlank replacement only (never isEmpty)
 scheduler-job-must-be-named-class,java-lint,warning,live,issue:059,PRD-12 #059 L-SCHEDULER-LAMBDA-JOB: scheduler Job must be a named class
 test-module-schema-initialization,java-lint,warning,live,issue:059,PRD-12 #059 S2-TESTMODULE-SCHEMA: DB-backed test modules initialize schema
+no-catch-sole-rethrow,java-lint,warning,live,issue:059,"Agenda 10 narrows PRD-12 #059 WS-L03: catch body whose only statement rethrows the caught exception; no other behavior"

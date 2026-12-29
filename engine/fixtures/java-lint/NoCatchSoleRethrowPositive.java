@@ -1,13 +1,12 @@
-public class CatchLogRethrowPositive {
+public class NoCatchSoleRethrowPositive {
     public String label(String id) {
-        return failing(id) + failingWithThrowable(id);
+        return failing(id) + failingWithThrowable(id) + failingMultiCatch(id);
     }
 
     private String failing(String id) {
         try {
             return Lookup.describe(id);
         } catch (IllegalArgumentException e) {
-            LOGGER.warn("lookup failed");
             throw e;
         }
     }
@@ -16,7 +15,14 @@ public class CatchLogRethrowPositive {
         try {
             return Lookup.describe(id);
         } catch (IllegalStateException e) {
-            LOGGER.warn(e);
+            throw e;
+        }
+    }
+
+    private String failingMultiCatch(String id) {
+        try {
+            return Lookup.describe(id);
+        } catch (IllegalArgumentException | IllegalStateException e) {
             throw e;
         }
     }

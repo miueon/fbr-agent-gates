@@ -373,8 +373,8 @@ java-lint,ContainerParameterPostfixPositive.java,positive,container-type-postfix
 java-lint,ContainerParameterPostfixNegative.java,negative,container-type-postfix-naming,-,PRD-12 #056 bound webservice parameters excluded
 java-lint,TrivialPrivateForwardingHelperPositiveService.java,positive,no-trivial-private-forwarding-helper,6,PRD-12 #059 WS-L02: private forward-only helper with pass-through args
 java-lint,TrivialPrivateForwardingHelperNegativeService.java,negative,no-trivial-private-forwarding-helper,-,PRD-12 #059 WS-L02: meaningful predicate helper; receiver expression; transformed argument
-java-lint,CatchLogRethrowPositive.java,positive,no-catch-log-rethrow,11;20,PRD-12 #059 WS-L03: log-only catch with identical rethrow
-java-lint,CatchLogRethrowNegative.java,negative,no-catch-log-rethrow,-,PRD-12 #059 WS-L03: error-code marker; caught-throwable context; translated exception; actual handling
+java-lint,NoCatchSoleRethrowPositive.java,positive,no-catch-sole-rethrow,10;18;26,Agenda 10 narrows PRD-12 #059 WS-L03: catch body whose only statement rethrows the caught exception (incl multi-catch)
+java-lint,NoCatchSoleRethrowNegative.java,negative,no-catch-sole-rethrow,-,Agenda 10: log plus identical rethrow allowed (incl throwable and context args); error-code marker log; translated exception; handling or assignment before rethrow; empty catch; throw of another variable; nested throw
 java-lint,BoundaryExceptionExplicitErrorCodePositive.java,positive,boundary-exception-explicit-errorcode,4;7;9,PRD-12 #059: 1-arg boundary constructors silently default the error code
 java-lint,BoundaryExceptionExplicitErrorCodeNegative.java,negative,boundary-exception-explicit-errorcode,-,PRD-12 #059: explicit-code constructors; no-explicit-code type stays silent
 java-lint,ManualBlankCheckPositive.java,positive,prefer-strings-isblank,3;10,PRD-12 #059 L-MANUAL-BLANK-CHECK: inline null-or-isBlank on String/CharSequence

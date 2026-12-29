@@ -135,7 +135,7 @@ object JavaLint:
     preferCorengCollectionConstructorsRule,
     preferStringsFormatRule,
     trivialPrivateForwardingHelperRule,
-    catchLogRethrowRule,
+    catchSoleRethrowRule,
     boundaryExceptionExplicitErrorCodeRule,
     manualBlankCheckRule,
     noThreadSleepInTestsRule,
@@ -1266,15 +1266,14 @@ object JavaLint:
     scan = ServiceTopologyRules.scanTrivialPrivateForwardingHelper
   )
 
-  private val catchLogRethrowRule = JavaLintRule(
-    id = "no-catch-log-rethrow",
-    description =
-      "Advisory: flags catch blocks that only log (without an error-code marker or per-call context) and rethrow the identical exception",
+  private val catchSoleRethrowRule = JavaLintRule(
+    id = "no-catch-sole-rethrow",
+    description = "Advisory: flags catch blocks whose body only rethrows the caught exception (no other behavior)",
     phase = JavaLintPhase.SyntaxOnly,
     needs = Set(JavaLintAstNeed.MethodDeclarations),
-    aliases = Set("NO_CATCH_LOG_RETHROW", "catch_log_rethrow"),
-    applicable = NullabilityRules.catchLogRethrowApplicable,
-    scan = NullabilityRules.scanCatchLogRethrow
+    aliases = Set("NO_CATCH_SOLE_RETHROW", "catch_sole_rethrow", "no-catch-log-rethrow"),
+    applicable = NullabilityRules.catchSoleRethrowApplicable,
+    scan = NullabilityRules.scanCatchSoleRethrow
   )
 
   private val boundaryExceptionExplicitErrorCodeRule = JavaLintRule(
