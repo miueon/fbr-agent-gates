@@ -931,8 +931,6 @@ object JavaLint:
     scan = NamingPlacementRules.scanNoRedundantEnumNameAccessor
   )
 
-  )
-
   private val noDefaultOnExhaustiveSwitchRule = JavaLintRule(
     id = "no-default-on-exhaustive-switch",
     description = "Flags default branches on switches exhaustively covering a closed enum/sealed type",
@@ -1202,7 +1200,6 @@ object JavaLint:
     applicable = NamingPlacementRules.serviceOwnerNamingGrammarApplicable,
     scan = NamingPlacementRules.scanServiceOwnerNamingGrammar
   )
-
 
   private val catchSoleRethrowRule = JavaLintRule(
     id = "no-catch-sole-rethrow",

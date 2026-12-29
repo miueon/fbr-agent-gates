@@ -58,16 +58,16 @@ class AllCommandSuite extends munit.FunSuite:
         assertEquals(RuleLedger.duplicateLiveDefects(rows), Nil)
       case Result.Failure(message) => fail(s"synthetic ledger must parse: $message")
 
-  test("the packaged ledger has 162 rows with per-engine live counts summing to the live total"):
+  test("the packaged ledger has 161 rows with per-engine live counts summing to the live total"):
     RuleLedger.packagedRows() match
       case Present(rows) =>
         val (total, live, retired) = RuleLedger.counts(rows)
-        assertEquals(total, 162)
-        assertEquals(live, 145)
+        assertEquals(total, 161)
+        assertEquals(live, 144)
         assertEquals(retired, 17)
         val perEngine = EngineId.values.toList.map(engine => RuleLedger.engineCounts(rows, engine))
-        assertEquals(perEngine.map(_._1).sum, 162)
-        assertEquals(perEngine.map(_._2).sum, 145)
+        assertEquals(perEngine.map(_._1).sum, 161)
+        assertEquals(perEngine.map(_._2).sum, 144)
         assertEquals(perEngine.map(_._3).sum, 17)
         assert(
           rows.exists(row =>
