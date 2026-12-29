@@ -168,28 +168,6 @@ object DtoContractRules:
   val dtoNestedTypeMustBeStaticApplicable: JavaLintContext => Boolean = context =>
     isApiContractPath(context.displayPath)
 
-  val scanWireEnumViewSuffixRequired: RuleScan = (context, fileIndex, _) =>
-    fileIndex.compilationUnit.findAll(classOf[EnumDeclaration]).asScala.toSeq.flatMap { enumDeclaration =>
-      Maybe
-        .when(
-          enumDeclaration.findAncestor(classOf[TypeDeclaration[?]]).isEmpty &&
-            !enumDeclaration.getNameAsString.endsWith("View") &&
-            enumDeclaration.getEntries.asScala.exists(entry => hasAnnotation(entry, "Property"))
-        ) {
-          LintFinding(
-            file = context.displayPath,
-            line = lineOf(enumDeclaration),
-            rule = "wire-enum-view-suffix-required",
-            message =
-              s"top-level wire enum '${enumDeclaration.getNameAsString}' carries @Property constants; wire enums are named '*View' (inner DTO enums and persisted enums are out of scope)"
-          )
-        }
-        .toChunk
-    }
-
-  val wireEnumViewSuffixRequiredApplicable: JavaLintContext => Boolean = context =>
-    isApiContractPath(context.displayPath)
-
   val scanNoEnumDualContractAnnotations: RuleScan = (context, fileIndex, _) =>
     fileIndex.compilationUnit.findAll(classOf[EnumDeclaration]).asScala.toSeq.flatMap { enumDeclaration =>
       val annotationNames = enumDeclaration.getEntries.asScala.toSeq.flatMap { entry =>

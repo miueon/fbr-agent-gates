@@ -343,8 +343,6 @@ java-lint,BuilderConverterClassShapePositive.java,positive,builder-converter-sha
 java-lint,BuilderConverterClassShapeNegative.java,negative,builder-converter-shape-mismatch,-,PRD-12 #056 WAPI-L09 static factory entry with instance state allowed
 java-lint,DtoNestedTypeMustBeStaticPositive.java,positive,dto-nested-type-must-be-static,2,PRD-12 #056 WAPI-L10
 java-lint,DtoNestedTypeMustBeStaticNegative.java,negative,dto-nested-type-must-be-static,-,PRD-12 #056 WAPI-L10 static nested and enum and interface nested allowed
-java-lint,WireEnumViewSuffixRequiredPositive.java,positive,wire-enum-view-suffix-required,4,PRD-12 #056 WAPI-L11
-java-lint,WireEnumViewSuffixRequiredNegative.java,negative,wire-enum-view-suffix-required,-,PRD-12 #056 WAPI-L11 inner enum and persisted enum allowed
 java-lint,EnumDualContractAnnotationsPositive.java,positive,no-enum-dual-contract-annotations,4,PRD-12 #056 WAPI-L12 alias WDOM-L04 one implementation
 java-lint,EnumDualContractAnnotationsNegative.java,negative,no-enum-dual-contract-annotations,-,PRD-12 #056 per-enum predicate allows distinct nested enums in one file
 java-lint,WebserviceImplNamingPositive.java,positive,webservice-impl-naming,2;5,PRD-12 #056 WAPI-L16

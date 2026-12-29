@@ -51,7 +51,6 @@ object JavaLint:
     dtoNoInlineDefaultForOptionalObjectRule,
     boBoundaryDtoSeparationRule,
     dtoNestedTypeMustBeStaticRule,
-    wireEnumViewSuffixRequiredRule,
     noEnumDualContractAnnotationsRule,
     dtoBooleanWrapperRequiredRule,
     webserviceVerbHttpMethodMatchRule,
@@ -888,15 +887,6 @@ object JavaLint:
     needs = Set.empty,
     applicable = DtoContractRules.dtoNestedTypeMustBeStaticApplicable,
     scan = DtoContractRules.scanDtoNestedTypeMustBeStatic
-  )
-
-  private val wireEnumViewSuffixRequiredRule = JavaLintRule(
-    id = "wire-enum-view-suffix-required",
-    description = "Flags top-level wire enums carrying @Property constants whose name does not end with View",
-    phase = JavaLintPhase.SyntaxOnly,
-    needs = Set.empty,
-    applicable = DtoContractRules.wireEnumViewSuffixRequiredApplicable,
-    scan = DtoContractRules.scanWireEnumViewSuffixRequired
   )
 
   private val noEnumDualContractAnnotationsRule = JavaLintRule(
