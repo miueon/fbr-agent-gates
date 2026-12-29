@@ -17,7 +17,7 @@ class RulesCommandSuite extends munit.FunSuite:
     assert(astGrep.stdout.dropRight(1).forall(_.contains(" ast-grep ")))
     val javaLint = TestRuntime.runAsync(RulesCommand.run(List("list", "--engine", "java-lint")))
     assertEquals(javaLint.exitCode, ExitCodes.Clean)
-    assertEquals(javaLint.stdout.last, "105 rows, 95 live, 10 retired")
+    assertEquals(javaLint.stdout.last, "104 rows, 95 live, 9 retired")
     val errorProne = TestRuntime.runAsync(RulesCommand.run(List("list", "--engine=error-prone")))
     assertEquals(errorProne.exitCode, ExitCodes.Clean)
     assertEquals(errorProne.stdout.last, "10 rows, 10 live, 0 retired")
