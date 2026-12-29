@@ -60,7 +60,6 @@ object JavaLint:
     builderConverterClassShapeRule,
     noRedundantEnumNameAccessorRule,
     injectFieldNameFromTypeRule,
-    noOptionalFieldOrParameterRule,
     noDefaultOnExhaustiveSwitchRule,
     enumValueOfNameTotalityRule,
     webserviceExactlyOneHttpMethodRule,
@@ -974,15 +973,6 @@ object JavaLint:
     needs = Set(JavaLintAstNeed.FieldDeclarations),
     applicable = NamingPlacementRules.injectFieldNameFromTypeApplicable,
     scan = NamingPlacementRules.scanInjectFieldNameFromType
-  )
-
-  private val noOptionalFieldOrParameterRule = JavaLintRule(
-    id = "no-optional-field-or-parameter",
-    description = "Flags Optional fields and parameters; Optional is return-only (suppression escape hatch)",
-    phase = JavaLintPhase.SyntaxOnly,
-    needs = Set(JavaLintAstNeed.FieldDeclarations),
-    applicable = NullabilityRules.noOptionalFieldOrParameterApplicable,
-    scan = NullabilityRules.scanNoOptionalFieldOrParameter
   )
 
   private val noDefaultOnExhaustiveSwitchRule = JavaLintRule(

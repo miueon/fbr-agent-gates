@@ -359,8 +359,6 @@ java-lint,DtoBooleanWrapperRequiredPositive.java,positive,dto-boolean-wrapper-re
 java-lint,DtoBooleanWrapperRequiredNegative.java,negative,dto-boolean-wrapper-required,-,PRD-12 #056 locals and non-contract fields allowed
 java-lint,InjectFieldNameFromTypePositive.java,positive,inject-field-name-from-type,2,PRD-12 #056 WDOM-L10 abbreviated injected name
 java-lint,InjectFieldNameFromTypeNegative.java,negative,inject-field-name-from-type,-,PRD-12 #056 acronym fold and meaningful distinct-instance names allowed
-java-lint,NoOptionalFieldOrParameterPositive.java,positive,no-optional-field-or-parameter,4;6,PRD-12 #056 WDOM-L14 Optional return-only
-java-lint,NoOptionalFieldOrParameterNegative.java,negative,no-optional-field-or-parameter,-,PRD-12 #056 suppression escape hatch and Optional return and local allowed
 java-lint,NoDefaultOnExhaustiveSwitchPositive.java,positive,no-default-on-exhaustive-switch,7;19;28,PRD-12 #056 WDOM-L16 exhaustively coverable closed switches
 java-lint,NoDefaultOnExhaustiveSwitchNegative.java,negative,no-default-on-exhaustive-switch,-,PRD-12 #056 default on open or partial switch allowed
 java-lint,ListDtoSingularNounPositive.java,positive,no-dto-plural-list-operation-drift,1;4;7,PRD-12 #056 WAPI-L05 generalized List DTO noun

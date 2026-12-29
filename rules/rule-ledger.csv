@@ -140,7 +140,7 @@ enum-valueof-name-totality,java-lint,error,live,issue:056,PRD-12 #056 WAPI-S2-10
 inject-field-name-from-type,java-lint,error,live,issue:056,PRD-12 #056 WDOM-L10: injected field name derives from full type name
 no-default-on-exhaustive-switch,java-lint,error,live,issue:056,PRD-12 #056 WDOM-L16: no default branch on exhaustively coverable closed switches
 no-enum-dual-contract-annotations,java-lint,error,live,issue:056,PRD-12 #056 WAPI-L12 alias WDOM-L04: one enum class one contract
-no-optional-field-or-parameter,java-lint,error,live,issue:056,PRD-12 #056 WDOM-L14: Optional return-only with suppression escape hatch
+no-optional-field-or-parameter,java-lint,error,retired,issue:056,PRD-12 #056 WDOM-L14: Optional return-only with suppression escape hatch; Agenda 06 retired (owner ruling): retired entirely with no replacement rule
 no-redundant-enum-name-accessor,java-lint,error,live,issue:056,PRD-12 #056 WDOM-L03: no value()/code() accessor returning only name()
 webservice-impl-naming,java-lint,error,live,issue:056,PRD-12 #056 WAPI-L16: Impl class named after its interface
 webservice-verb-http-method-match,java-lint,error,live,issue:056,PRD-12 #056 WAPI-L01: explicit CRUD verb determines HTTP method
