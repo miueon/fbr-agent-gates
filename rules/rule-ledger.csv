@@ -137,7 +137,7 @@ builder-converter-shape-mismatch,java-lint,error,live,issue:056,PRD-12 #056 WAPI
 dto-boolean-wrapper-required,java-lint,error,live,issue:056,PRD-12 #056 WDOM-L08: Boolean wrapper required on contract DTO fields
 dto-nested-type-must-be-static,java-lint,error,live,issue:056,PRD-12 #056 WAPI-L10: nested DTO types must be static
 enum-valueof-name-totality,java-lint,error,live,issue:056,PRD-12 #056 WAPI-S2-10: valueOf(name()) totality requires source enum names subset of target names
-inject-field-name-from-type,java-lint,error,live,issue:056,PRD-12 #056 WDOM-L10: injected field name derives from full type name
+inject-field-name-from-type,java-lint,error,retired,issue:056,PRD-12 #056 WDOM-L10: injected field name derives from full type name; retired Agenda 03 owner ruling 2026-12-29: Lint removed entirely (1034 findings / 534 distinct name pairs); supersedes WDOM-L10 Lint promotion; Skill naming guidance unchanged
 no-default-on-exhaustive-switch,java-lint,error,live,issue:056,PRD-12 #056 WDOM-L16: no default branch on exhaustively coverable closed switches
 no-enum-dual-contract-annotations,java-lint,error,live,issue:056,PRD-12 #056 WAPI-L12 alias WDOM-L04: one enum class one contract
 no-optional-field-or-parameter,java-lint,error,live,issue:056,PRD-12 #056 WDOM-L14: Optional return-only with suppression escape hatch

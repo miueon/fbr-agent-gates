@@ -1,5 +1,5 @@
 package com.mylocal.linter
-import com.github.javaparser.ast.`type`.{ClassOrInterfaceType, Type}
+import com.github.javaparser.ast.`type`.ClassOrInterfaceType
 import com.github.javaparser.ast.body.{
   ClassOrInterfaceDeclaration,
   ConstructorDeclaration,
@@ -515,38 +515,6 @@ object NamingPlacementRules:
   val noRedundantEnumNameAccessorApplicable: JavaLintContext => Boolean = context =>
     isProductionJavaNonTestOrFixturePath(context.displayPath)
 
-  val scanInjectFieldNameFromType: RuleScan = (context, fileIndex, _) =>
-    fileIndex.compilationUnit.findAll(classOf[ClassOrInterfaceDeclaration]).asScala.toSeq.flatMap { owner =>
-      val entries = owner.getFields.asScala.toSeq
-        .filter(field => !field.isStatic && hasAnnotation(field, "Inject"))
-        .flatMap { field =>
-          field.getVariables.asScala.toSeq
-            .map(variable => (field, variable.getNameAsString, expectedInjectFieldName(field.getElementType)))
-        }
-      val countsByExpected = entries.groupMap(_._3)(_._2).view.mapValues(_.size).toMap
-      entries.flatMap { case (field, variableName, expectedName) =>
-        val capitalizedExpected =
-          expectedName.headOption.map(head => s"${head.toUpper}${expectedName.tail}").getOrElse(expectedName)
-        val isDistinctInstanceName = countsByExpected.getOrElse(expectedName, 0) >= 2 &&
-          (variableName.endsWith(capitalizedExpected) ||
-            (variableName.startsWith(expectedName) && variableName.length > expectedName.length))
-        Maybe
-          .when(variableName != expectedName && !isDistinctInstanceName) {
-            LintFinding(
-              file = context.displayPath,
-              line = lineOf(field),
-              rule = "inject-field-name-from-type",
-              message =
-                s"@Inject field '$variableName' in '${owner.getNameAsString}' does not derive from its full type name; expected '$expectedName' (meaningful qualified names are allowed only to distinguish distinct instances of the same type)"
-            )
-          }
-          .toChunk
-      }
-    }
-
-  val injectFieldNameFromTypeApplicable: JavaLintContext => Boolean = context =>
-    isProductionJavaNonTestOrFixturePath(context.displayPath)
-
   val scanPreferCorengCollectionConstructors: RuleScan = (context, fileIndex, _) =>
     fileIndex.compilationUnit.findAll(classOf[ObjectCreationExpr]).asScala.toSeq.flatMap { creation =>
       val classType = creation.getType
@@ -921,30 +889,6 @@ object NamingPlacementRules:
           }
         case _ => false
     }
-
-  private def lowerCamelAcronymFold(name: String): String =
-    if name.isEmpty then name
-    else
-      val firstLowerIndex = name.indexWhere(_.isLower)
-      if firstLowerIndex < 0 then name.toLowerCase
-      else if firstLowerIndex <= 1 then s"${name.head.toLower}${name.tail}"
-      else
-        val acronymRun = name.take(firstLowerIndex)
-        s"${acronymRun.dropRight(1).toLowerCase}${name.drop(firstLowerIndex - 1)}"
-
-  private def expectedInjectFieldName(fieldType: Type): String =
-    fieldType match
-      case classType: ClassOrInterfaceType =>
-        val rawName  = rawTypeText(classType.asString)
-        val typeArgs = classType.getTypeArguments.toMaybe.map(_.asScala.toSeq).getOrElse(Nil)
-        val isIndexedCollection =
-          (rawName == "MongoCollection" || rawName == "Repository" || rawName.endsWith("Collection")) &&
-            typeArgs.sizeIs == 1
-        if isIndexedCollection then
-          val suffix = if rawName == "MongoCollection" then "Collection" else rawName
-          s"${lowerCamelAcronymFold(rawTypeText(typeArgs.head.asString))}$suffix"
-        else lowerCamelAcronymFold(rawName)
-      case other => lowerCamelAcronymFold(rawTypeText(other.asString))
 
   private def containerNamingFinding(context: JavaLintContext, matchResult: ContainerNamingMatch): LintFinding =
     LintFinding(

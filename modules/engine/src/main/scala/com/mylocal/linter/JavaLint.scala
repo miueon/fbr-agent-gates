@@ -59,7 +59,6 @@ object JavaLint:
     webserviceImplNamingRule,
     builderConverterClassShapeRule,
     noRedundantEnumNameAccessorRule,
-    injectFieldNameFromTypeRule,
     noOptionalFieldOrParameterRule,
     noDefaultOnExhaustiveSwitchRule,
     enumValueOfNameTotalityRule,
@@ -965,15 +964,6 @@ object JavaLint:
     needs = Set.empty,
     applicable = NamingPlacementRules.noRedundantEnumNameAccessorApplicable,
     scan = NamingPlacementRules.scanNoRedundantEnumNameAccessor
-  )
-
-  private val injectFieldNameFromTypeRule = JavaLintRule(
-    id = "inject-field-name-from-type",
-    description = "Flags @Inject fields whose name does not derive from the full type name",
-    phase = JavaLintPhase.SyntaxOnly,
-    needs = Set(JavaLintAstNeed.FieldDeclarations),
-    applicable = NamingPlacementRules.injectFieldNameFromTypeApplicable,
-    scan = NamingPlacementRules.scanInjectFieldNameFromType
   )
 
   private val noOptionalFieldOrParameterRule = JavaLintRule(
