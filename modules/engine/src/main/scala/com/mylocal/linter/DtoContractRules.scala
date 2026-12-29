@@ -141,47 +141,6 @@ object DtoContractRules:
 
   val boBoundaryDtoSeparationApplicable: JavaLintContext => Boolean = context => isApiContractPath(context.displayPath)
 
-  val scanBoMutationOperatorRequired: RuleScan = (context, fileIndex, _) =>
-    fileIndex.compilationUnit.findAll(classOf[ClassOrInterfaceDeclaration]).asScala.toSeq.flatMap { classDeclaration =>
-      Maybe
-        .when(!classDeclaration.isInterface && isBoMutationRequestName(classDeclaration.getNameAsString)) {
-          val operatorFields = classDeclaration.getFields.asScala.toSeq.flatMap { fieldDeclaration =>
-            fieldDeclaration.getVariables.asScala.toSeq.collect {
-              case variable if variable.getNameAsString == "operator" => fieldDeclaration
-            }
-          }
-          Maybe.fromOption(operatorFields.headOption) match
-            case Absent =>
-              Seq(
-                LintFinding(
-                  file = context.displayPath,
-                  line = lineOf(classDeclaration),
-                  rule = "bo-mutation-operator-required",
-                  message =
-                    s"BO mutation request '${classDeclaration.getNameAsString}' has no 'operator' audit field; declare '@NotNull @NotBlank @Property(name = \"operator\") public String operator;'. An optional field that merely forbids blanks when present is a different contract and does not satisfy this"
-                )
-              )
-            case Present(operatorField) =>
-              val missing = Seq("NotNull", "NotBlank").filterNot(name => hasAnnotation(operatorField, name))
-              Maybe
-                .when(missing.nonEmpty) {
-                  LintFinding(
-                    file = context.displayPath,
-                    line = lineOf(operatorField),
-                    rule = "bo-mutation-operator-required",
-                    message =
-                      s"BO mutation request '${classDeclaration.getNameAsString}' operator field must carry both @NotNull and @NotBlank; missing ${missing.map(name => s"@$name").mkString(", ")}"
-                  )
-                }
-                .toChunk
-          end match
-        }
-        .getOrElse(Nil)
-    }
-
-  val boMutationOperatorRequiredApplicable: JavaLintContext => Boolean = context =>
-    isApiContractPath(context.displayPath)
-
   val scanDtoNestedTypeMustBeStatic: RuleScan = (context, fileIndex, _) =>
     fileIndex.compilationUnit.findAll(classOf[ClassOrInterfaceDeclaration]).asScala.toSeq.flatMap { classDeclaration =>
       val immediateOwner = classDeclaration.findAncestor(classOf[TypeDeclaration[?]]).toMaybe
@@ -618,15 +577,6 @@ object DtoContractRules:
   private val surfacePathPrefixes = Set("ajax", "bo", "mobile-app", "mobile", "api")
 
   private val persistedEnumAnnotationNames = Set("DBEnumValue", "MongoEnumValue")
-
-  private def isBoMutationRequestName(className: String): Boolean =
-    val afterBo = className.stripPrefix("BO")
-    val verb    = Seq("Create", "Update", "Upsert").find(afterBo.startsWith)
-    verb.exists(verbName =>
-      afterBo.length > verbName.length &&
-        afterBo.charAt(verbName.length).isUpper &&
-        className.endsWith("Request")
-    )
 
   private def boundaryDtoTypeFinding(context: JavaLintContext, matchResult: BoundaryDtoTypeMatch): LintFinding =
     LintFinding(
