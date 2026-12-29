@@ -144,7 +144,7 @@ no-optional-field-or-parameter,java-lint,error,live,issue:056,PRD-12 #056 WDOM-L
 no-redundant-enum-name-accessor,java-lint,error,live,issue:056,PRD-12 #056 WDOM-L03: no value()/code() accessor returning only name()
 webservice-impl-naming,java-lint,error,live,issue:056,PRD-12 #056 WAPI-L16: Impl class named after its interface
 webservice-verb-http-method-match,java-lint,error,live,issue:056,PRD-12 #056 WAPI-L01: explicit CRUD verb determines HTTP method
-wire-enum-view-suffix-required,java-lint,error,live,issue:056,PRD-12 #056 WAPI-L11: wire enum carries View suffix
+wire-enum-view-suffix-required,java-lint,error,retired,issue:056,PRD-12 #056 WAPI-L11: wire enum carries View suffix; retired Agenda 09: demoted to Skill Only - naming guidance preserved in java-coreng references/naming-dto-names.md View suffix
 no-max-value-batch-limit,java-lint,error,live,issue:057,PRD-12 #057 DB-LINT-12: no Integer.MAX_VALUE batch/page limit
 no-null-skip-limit,java-lint,error,live,issue:057,PRD-12 #057 DB-LINT-09: no literal skip(null)/limit(null)
 no-service-repository-reach-through,java-lint,error,live,issue:057,PRD-12 #057 DB-LINT-14: no service reach-through to repository/collection incl getter form
