@@ -4,9 +4,7 @@ import com.github.javaparser.ast.body.{
   ClassOrInterfaceDeclaration,
   EnumDeclaration,
   FieldDeclaration,
-  MethodDeclaration,
-  Parameter,
-  TypeDeclaration
+  MethodDeclaration
 }
 import com.github.javaparser.ast.expr.{
   AssignExpr,
@@ -375,42 +373,6 @@ object NullabilityRules:
       .sortBy(finding => (finding.line, finding.message))
 
   val preferSameNameEnumConversionApplicable: JavaLintContext => Boolean = context =>
-    isProductionJavaNonTestOrFixturePath(context.displayPath)
-
-  val scanNoOptionalFieldOrParameter: RuleScan = (context, fileIndex, _) =>
-    val fieldFindings = fileIndex.fieldDeclarations.flatMap { fieldDeclaration =>
-      Maybe
-        .when(isOptionalType(fieldDeclaration.getElementType.asString) && !hasSuppressionEscape(fieldDeclaration)) {
-          fieldDeclaration.getVariables.asScala.toSeq.map { variable =>
-            LintFinding(
-              file = context.displayPath,
-              line = lineOf(fieldDeclaration),
-              rule = "no-optional-field-or-parameter",
-              message =
-                s"field '${variable.getNameAsString}' has type 'Optional'; Optional<T> is a return type only — fields and parameters use the domain type directly (a @SuppressWarnings escape hatch on the declaration is the only allowance)"
-            )
-          }
-        }
-        .getOrElse(Nil)
-    }
-    val parameterFindings = fileIndex.compilationUnit.findAll(classOf[Parameter]).asScala.toSeq.flatMap { parameter =>
-      Maybe
-        .when(isOptionalType(parameter.getType.asString) && !hasSuppressionEscape(parameter)) {
-          Seq(
-            LintFinding(
-              file = context.displayPath,
-              line = lineOf(parameter),
-              rule = "no-optional-field-or-parameter",
-              message =
-                s"parameter '${parameter.getNameAsString}' has type 'Optional'; Optional<T> is a return type only — parameters use the domain type directly (a @SuppressWarnings escape hatch on the declaration is the only allowance)"
-            )
-          )
-        }
-        .getOrElse(Nil)
-    }
-    fieldFindings ++ parameterFindings
-
-  val noOptionalFieldOrParameterApplicable: JavaLintContext => Boolean = context =>
     isProductionJavaNonTestOrFixturePath(context.displayPath)
 
   val scanNoDefaultOnExhaustiveSwitch: RuleScan = (context, fileIndex, _) =>
@@ -1224,38 +1186,6 @@ object NullabilityRules:
       declaration <- resolvedType.asReferenceType().getTypeDeclaration.toMaybe
       if declaration.isEnum
     yield (declaration.getQualifiedName, declaration.asEnum().getEnumConstants.asScala.map(_.getName).toSet)
-
-  private def isOptionalType(typeText: String): Boolean =
-    rawTypeText(typeText) == "Optional"
-
-  private def hasSuppressionEscape(node: com.github.javaparser.ast.Node): Boolean =
-    def carriesSuppression(annotations: Seq[com.github.javaparser.ast.expr.AnnotationExpr]): Boolean =
-      annotations.exists(annotation =>
-        Set("SuppressWarnings", "SuppressFBWarnings").contains(annotation.getNameAsString)
-      )
-    val ownAnnotations = node match
-      case fieldDeclaration: FieldDeclaration =>
-        fieldDeclaration.getAnnotations.asScala.toSeq
-      case parameter: Parameter => parameter.getAnnotations.asScala.toSeq
-      case classDeclaration: ClassOrInterfaceDeclaration =>
-        classDeclaration.getAnnotations.asScala.toSeq
-      case enumDeclaration: EnumDeclaration => enumDeclaration.getAnnotations.asScala.toSeq
-      case methodDeclaration: MethodDeclaration =>
-        methodDeclaration.getAnnotations.asScala.toSeq
-      case _ => Nil
-    carriesSuppression(ownAnnotations) ||
-    node
-      .findAncestor(classOf[MethodDeclaration])
-      .toMaybe
-      .exists(method => carriesSuppression(method.getAnnotations.asScala.toSeq)) ||
-    node.findAncestor(classOf[TypeDeclaration[?]]).toMaybe.exists {
-      case classDeclaration: ClassOrInterfaceDeclaration =>
-        carriesSuppression(classDeclaration.getAnnotations.asScala.toSeq)
-      case enumDeclaration: EnumDeclaration =>
-        carriesSuppression(enumDeclaration.getAnnotations.asScala.toSeq)
-      case _ => false
-    }
-  end hasSuppressionEscape
 
   private def coveredSwitchLabels(entries: Seq[SwitchEntry]): Set[String] =
     entries.flatMap { entry =>
