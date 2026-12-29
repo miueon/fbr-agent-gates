@@ -339,8 +339,6 @@ java-lint,PreferEntityOwnedEnumTaintedEntity.java,support,prefer-entity-owned-en
 java-lint,PreferEntityOwnedEnumServiceOnlyField.java,support,prefer-entity-owned-enum,-,
 java-lint,WebserviceVerbHttpMethodMatchPositive.java,positive,webservice-verb-http-method-match,8;12;16;20;24,PRD-12 #056 WAPI-L01 explicit CRUD verbs
 java-lint,WebserviceVerbHttpMethodMatchNegative.java,negative,webservice-verb-http-method-match,-,PRD-12 #056 WAPI-L01 body-bean POST get/search and non-CRUD verbs allowed
-java-lint,BoMutationOperatorRequiredPositive.java,positive,bo-mutation-operator-required,2;9,PRD-12 #056 WAPI-L04 operator must carry both annotations
-java-lint,BoMutationOperatorRequiredNegative.java,negative,bo-mutation-operator-required,-,PRD-12 #056 WAPI-L04 optional nonblank field allowed and read DTO allowed
 java-lint,BuilderConverterClassShapePositive.java,positive,builder-converter-shape-mismatch,2;8;16,PRD-12 #056 WAPI-L09 class shape only
 java-lint,BuilderConverterClassShapeNegative.java,negative,builder-converter-shape-mismatch,-,PRD-12 #056 WAPI-L09 static factory entry with instance state allowed
 java-lint,DtoNestedTypeMustBeStaticPositive.java,positive,dto-nested-type-must-be-static,2,PRD-12 #056 WAPI-L10

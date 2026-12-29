@@ -50,7 +50,6 @@ object JavaLint:
     dtoRequestResponsePublicFieldsOnlyRule,
     dtoNoInlineDefaultForOptionalObjectRule,
     boBoundaryDtoSeparationRule,
-    boMutationOperatorRequiredRule,
     dtoNestedTypeMustBeStaticRule,
     wireEnumViewSuffixRequiredRule,
     noEnumDualContractAnnotationsRule,
@@ -880,16 +879,6 @@ object JavaLint:
     needs = Set(JavaLintAstNeed.MethodDeclarations),
     applicable = NullabilityRules.preferSameNameEnumConversionApplicable,
     scan = NullabilityRules.scanPreferSameNameEnumConversion
-  )
-
-  private val boMutationOperatorRequiredRule = JavaLintRule(
-    id = "bo-mutation-operator-required",
-    description =
-      "Flags BO create/update/upsert request DTOs whose operator audit field is missing or lacks @NotNull/@NotBlank",
-    phase = JavaLintPhase.SyntaxOnly,
-    needs = Set.empty,
-    applicable = DtoContractRules.boMutationOperatorRequiredApplicable,
-    scan = DtoContractRules.scanBoMutationOperatorRequired
   )
 
   private val dtoNestedTypeMustBeStaticRule = JavaLintRule(
