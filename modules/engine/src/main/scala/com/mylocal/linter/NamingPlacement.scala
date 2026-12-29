@@ -442,50 +442,6 @@ object NamingPlacementRules:
   val serviceOwnerNamingGrammarApplicable: JavaLintContext => Boolean = context =>
     isPlacementGatePath(context.displayPath)
 
-  val scanBuilderConverterClassShape: RuleScan = (context, fileIndex, _) =>
-    fileIndex.compilationUnit.findAll(classOf[ClassOrInterfaceDeclaration]).asScala.toSeq.flatMap { classDeclaration =>
-      val className   = classDeclaration.getNameAsString
-      val isBuilder   = className.endsWith("Builder")
-      val isConverter = className.endsWith("Converter")
-      Maybe
-        .when(
-          !classDeclaration.isInterface && !classDeclaration.isAbstract && (isBuilder || isConverter)
-        ) {
-          val instanceFields = classDeclaration.getFields.asScala.toSeq.filterNot(_.isStatic)
-          val instanceMethods =
-            classDeclaration.getMethods.asScala.toSeq.filterNot(_.isStatic)
-          val hasInjectedField =
-            classDeclaration.getFields.asScala.toSeq.exists(field => hasAnnotation(field, "Inject"))
-          if isBuilder && instanceFields.isEmpty && instanceMethods.isEmpty then
-            Present(
-              LintFinding(
-                file = context.displayPath,
-                line = lineOf(classDeclaration),
-                rule = "builder-converter-shape-mismatch",
-                message =
-                  s"'*Builder' class '$className' holds no instance state and declares no instance methods; a Builder is stateful instance construction (a static factory entry point such as 'static builder()' is allowed only alongside instance state). Rename stateless static work to '*Converter'"
-              )
-            )
-          else if isConverter && (instanceFields.nonEmpty || instanceMethods.nonEmpty || hasInjectedField) then
-            Present(
-              LintFinding(
-                file = context.displayPath,
-                line = lineOf(classDeclaration),
-                rule = "builder-converter-shape-mismatch",
-                message =
-                  s"'*Converter' class '$className' carries instance state, instance methods or injected state; a Converter is stateless static pure transformation without DI. Rename stateful instance work to '*Builder'"
-              )
-            )
-          else Absent
-          end if
-        }
-        .flatten
-        .toChunk
-    }
-
-  val builderConverterClassShapeApplicable: JavaLintContext => Boolean = context =>
-    isProductionJavaNonTestOrFixturePath(context.displayPath)
-
   val scanNoRedundantEnumNameAccessor: RuleScan = (context, fileIndex, _) =>
     fileIndex.compilationUnit.findAll(classOf[EnumDeclaration]).asScala.toSeq.flatMap { enumDeclaration =>
       Maybe
