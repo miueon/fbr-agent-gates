@@ -361,8 +361,6 @@ java-lint,ServiceListMethodSingularPositive.java,positive,no-dto-plural-list-ope
 java-lint,ServiceListMethodSingularNegative.java,negative,no-dto-plural-list-operation-drift,-,PRD-12 #056 singular service list methods allowed
 java-lint,ContainerParameterPostfixPositive.java,positive,container-type-postfix-naming,6;9;12,PRD-12 #056 WDOM-L18 container postfix on parameters
 java-lint,ContainerParameterPostfixNegative.java,negative,container-type-postfix-naming,-,PRD-12 #056 bound webservice parameters excluded
-java-lint,CatchLogRethrowPositive.java,positive,no-catch-log-rethrow,11;20,PRD-12 #059 WS-L03: log-only catch with identical rethrow
-java-lint,CatchLogRethrowNegative.java,negative,no-catch-log-rethrow,-,PRD-12 #059 WS-L03: error-code marker; caught-throwable context; translated exception; actual handling
 java-lint,BoundaryExceptionExplicitErrorCodePositive.java,positive,boundary-exception-explicit-errorcode,4;7;9,PRD-12 #059: fully-qualified CoreNG 1-arg boundary constructors silently default the error code; Agenda 04: FQCN match only
 java-lint,BoundaryExceptionExplicitErrorCodePositiveImports.java,positive,boundary-exception-explicit-errorcode,7;10,Agenda 04: explicit single-type imports of CoreNG 1-arg boundary constructors silently default the error code
 java-lint,BoundaryExceptionExplicitErrorCodeNegative.java,negative,boundary-exception-explicit-errorcode,-,PRD-12 #059: explicit-code constructors; no-explicit-code type stays silent; Agenda 04: same-name foreign types (same-package and nested) stay silent
@@ -370,3 +368,5 @@ java-lint,ManualBlankCheckPositive.java,positive,prefer-strings-isblank,3;10,PRD
 java-lint,ManualBlankCheckNegative.java,negative,prefer-strings-isblank,-,PRD-12 #059 L-MANUAL-BLANK-CHECK: null-or-isEmpty never flagged (different predicate); collection receiver; single isBlank; mixed receiver; reversed order isBlank before null (NPE on null; not equivalent); unstable method-call receiver evaluated twice (not equivalent); helper stays no-redundant-blank-helper
 java-lint,SchedulerLambdaJobPositive.java,positive,scheduler-job-must-be-named-class,5;6,PRD-12 #059 L-SCHEDULER-LAMBDA-JOB: lambda and method-reference Job arguments
 java-lint,SchedulerLambdaJobNegative.java,negative,scheduler-job-must-be-named-class,-,PRD-12 #059 L-SCHEDULER-LAMBDA-JOB: bind(...) named class; factory-bound variable
+java-lint,NoCatchSoleRethrowPositive.java,positive,no-catch-sole-rethrow,10;18;26,Agenda 10 narrows PRD-12 #059 WS-L03: catch body whose only statement rethrows the caught exception (incl multi-catch)
+java-lint,NoCatchSoleRethrowNegative.java,negative,no-catch-sole-rethrow,-,Agenda 10: log plus identical rethrow allowed (incl throwable and context args); error-code marker log; translated exception; handling or assignment before rethrow; empty catch; throw of another variable; nested throw
