@@ -51,11 +51,6 @@ final case class ContainerNamingMatch(
     expectation: String
 )
 
-final case class TestSchemaMatch(
-    lineNode: Node,
-    testModuleName: String
-)
-
 final case class MapKeyDimension(words: Seq[String]):
   private def capitalize(word: String): String =
     if word.isEmpty then word
@@ -1277,47 +1272,6 @@ object NamingPlacementRules:
     val scopeText = call.getScope.toMaybe.map(_.toString).getOrElse("")
     scopeText == "schedule()" || scopeText.endsWith("schedule()") || scopeText.contains("Scheduler") ||
     scopeText.endsWith("Scheduler") || scopeText.contains("schedule")
-
-  val scanTestModuleSchemaInitialization: RuleScan = (context, fileIndex, _) =>
-    fileIndex.compilationUnit
-      .findAll(classOf[ClassOrInterfaceDeclaration])
-      .asScala
-      .toSeq
-      .flatMap { typeDecl =>
-        if !typeDecl.getNameAsString.endsWith("TestModule") then Nil
-        else
-          typeDecl.getMethods.asScala.toSeq.flatMap { method =>
-            testModuleSchemaMatch(typeDecl, method).map { matchResult =>
-              LintFinding(
-                file = context.displayPath,
-                line = lineOf(matchResult.lineNode),
-                rule = "test-module-schema-initialization",
-                message =
-                  s"DB-backed test module '${matchResult.testModuleName}' uses initDB() without initDB().createSchema(); add initDB().createSchema() after load(...) so Flyway/HSQLDB creates tables - non-DB test modules do not need it",
-                severity = Severity.Warning
-              )
-            }.toChunk
-          }
-      }
-
-  val testModuleSchemaApplicable: JavaLintContext => Boolean = context => isTestJavaPath(context.displayPath)
-
-  private def testModuleSchemaMatch(
-      typeDecl: ClassOrInterfaceDeclaration,
-      method: com.github.javaparser.ast.body.MethodDeclaration
-  ): Maybe[TestSchemaMatch] =
-    if method.getNameAsString != "initialize" then Absent
-    else
-      methodBody(method) match
-        case Present(body) =>
-          val calls     = body.findAll(classOf[MethodCallExpr]).asScala.toSeq
-          val hasInitDb = calls.exists(_.getNameAsString == "initDB")
-          val hasSchema = calls.exists(call => call.getNameAsString == "createSchema")
-          val hasLoad   = calls.exists(_.getNameAsString == "load")
-          val dbBacked  = hasLoad && hasInitDb
-          val dbEvident = hasInitDb && !hasSchema && dbBacked
-          Maybe.when(dbEvident)(TestSchemaMatch(method, typeDecl.getNameAsString))
-        case Absent => Absent
 
   val scanNoBlankLineBetweenEnumConstants: RuleScan = (context, fileIndex, _) =>
     fileIndex.compilationUnit.findAll(classOf[EnumDeclaration]).asScala.toSeq.flatMap { enumDeclaration =>

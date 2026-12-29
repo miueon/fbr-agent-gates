@@ -139,8 +139,7 @@ object JavaLint:
     boundaryExceptionExplicitErrorCodeRule,
     manualBlankCheckRule,
     noThreadSleepInTestsRule,
-    schedulerLambdaJobRule,
-    testModuleSchemaRule
+    schedulerLambdaJobRule
   )
 
   def invoke(args: Array[String]): JavaLintResult < Async =
@@ -1319,17 +1318,6 @@ object JavaLint:
     aliases = Set("SCHEDULER_JOB_MUST_BE_NAMED_CLASS", "scheduler_lambda_job"),
     applicable = NamingPlacementRules.schedulerLambdaJobApplicable,
     scan = NamingPlacementRules.scanSchedulerLambdaJob
-  )
-
-  private val testModuleSchemaRule = JavaLintRule(
-    id = "test-module-schema-initialization",
-    description =
-      "Advisory: flags DB-backed TestModule.initialize() implementations that use initDB() without initDB().createSchema(); non-DB test modules are allowed",
-    phase = JavaLintPhase.SyntaxOnly,
-    needs = Set(JavaLintAstNeed.MethodDeclarations),
-    aliases = Set("TEST_MODULE_SCHEMA_INITIALIZATION", "testmodule_schema"),
-    applicable = NamingPlacementRules.testModuleSchemaApplicable,
-    scan = NamingPlacementRules.scanTestModuleSchemaInitialization
   )
 
   private val privateHelperLocalityRule = JavaLintRule(

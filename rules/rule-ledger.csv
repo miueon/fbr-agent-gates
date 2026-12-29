@@ -158,4 +158,4 @@ no-thread-sleep-in-tests,java-lint,warning,live,issue:059,PRD-12 #059: no Thread
 no-trivial-private-forwarding-helper,java-lint,warning,live,issue:059,PRD-12 #059 WS-L02: trivial private forwarding helpers inlined
 prefer-strings-isblank,java-lint,error,live,issue:059,PRD-12 #059 L-MANUAL-BLANK-CHECK: null-or-isBlank replacement only (never isEmpty)
 scheduler-job-must-be-named-class,java-lint,warning,live,issue:059,PRD-12 #059 L-SCHEDULER-LAMBDA-JOB: scheduler Job must be a named class
-test-module-schema-initialization,java-lint,warning,live,issue:059,PRD-12 #059 S2-TESTMODULE-SCHEMA: DB-backed test modules initialize schema
+test-module-schema-initialization,java-lint,warning,retired,issue:059,PRD-12 #059 S2-TESTMODULE-SCHEMA: DB-backed test modules initialize schema; retired Agenda 17 owner ruling 2026-12-29: demoted to Skill Only (no replacement Taste/Lint); schema-before-use guidance unchanged

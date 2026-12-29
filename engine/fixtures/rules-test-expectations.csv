@@ -383,6 +383,3 @@ java-lint,SchedulerLambdaJobPositive.java,positive,scheduler-job-must-be-named-c
 java-lint,SchedulerLambdaJobNegative.java,negative,scheduler-job-must-be-named-class,-,PRD-12 #059 L-SCHEDULER-LAMBDA-JOB: bind(...) named class; factory-bound variable
 java-lint,src/test/java/app/ThreadSleepInTestsPositive.java,positive,no-thread-sleep-in-tests,13,PRD-12 #059 L-THREAD-SLEEP-IN-TESTS: Thread.sleep synchronizing an assertion
 java-lint,src/test/java/app/ThreadSleepInTestsNegative.java,negative,no-thread-sleep-in-tests,-,PRD-12 #059 L-THREAD-SLEEP-IN-TESTS: deliberate race-window reproduction sleeps
-java-lint,src/test/java/app/ExampleDbTestModule.java,positive,test-module-schema-initialization,6,PRD-12 #059 S2-TESTMODULE-SCHEMA: initDB repository use without createSchema
-java-lint,src/test/java/app/ExampleDbWithSchemaTestModule.java,negative,test-module-schema-initialization,-,PRD-12 #059 S2-TESTMODULE-SCHEMA: createSchema present
-java-lint,src/test/java/app/ExampleSiteTestModule.java,negative,test-module-schema-initialization,-,PRD-12 #059 S2-TESTMODULE-SCHEMA: non-DB test module without initDB stays silent
