@@ -130,7 +130,6 @@ object JavaLint:
     serviceCapabilityCohesionRule,
     preferCorengCollectionConstructorsRule,
     preferStringsFormatRule,
-    trivialPrivateForwardingHelperRule,
     catchLogRethrowRule,
     boundaryExceptionExplicitErrorCodeRule,
     manualBlankCheckRule,
@@ -1212,17 +1211,6 @@ object JavaLint:
     aliases = Set("SERVICE_OWNER_NAMING_GRAMMAR", "service_owner_naming_grammar"),
     applicable = NamingPlacementRules.serviceOwnerNamingGrammarApplicable,
     scan = NamingPlacementRules.scanServiceOwnerNamingGrammar
-  )
-
-  private val trivialPrivateForwardingHelperRule = JavaLintRule(
-    id = "no-trivial-private-forwarding-helper",
-    description =
-      "Advisory: flags private helpers in *Service.java that only forward parameters to a non-injected, non-Converter receiver; helpers naming a semantic predicate, constraint or policy are allowed",
-    phase = JavaLintPhase.SyntaxOnly,
-    needs = Set(JavaLintAstNeed.MethodDeclarations),
-    aliases = Set("NO_TRIVIAL_PRIVATE_FORWARDING_HELPER", "trivial_private_forwarding_helper"),
-    applicable = ServiceTopologyRules.trivialPrivateForwardingHelperApplicable,
-    scan = ServiceTopologyRules.scanTrivialPrivateForwardingHelper
   )
 
   private val catchLogRethrowRule = JavaLintRule(
