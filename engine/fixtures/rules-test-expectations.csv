@@ -378,7 +378,7 @@ java-lint,CatchLogRethrowNegative.java,negative,no-catch-log-rethrow,-,PRD-12 #0
 java-lint,BoundaryExceptionExplicitErrorCodePositive.java,positive,boundary-exception-explicit-errorcode,4;7;9,PRD-12 #059: 1-arg boundary constructors silently default the error code
 java-lint,BoundaryExceptionExplicitErrorCodeNegative.java,negative,boundary-exception-explicit-errorcode,-,PRD-12 #059: explicit-code constructors; no-explicit-code type stays silent
 java-lint,ManualBlankCheckPositive.java,positive,prefer-strings-isblank,3;10,PRD-12 #059 L-MANUAL-BLANK-CHECK: inline null-or-isBlank on String/CharSequence
-java-lint,ManualBlankCheckNegative.java,negative,prefer-strings-isblank,-,PRD-12 #059 L-MANUAL-BLANK-CHECK: null-or-isEmpty never flagged (different predicate); collection receiver; single isBlank; mixed receiver; helper stays no-redundant-blank-helper
+java-lint,ManualBlankCheckNegative.java,negative,prefer-strings-isblank,-,PRD-12 #059 L-MANUAL-BLANK-CHECK: null-or-isEmpty never flagged (different predicate); collection receiver; single isBlank; mixed receiver; reversed order isBlank before null (NPE on null; not equivalent); unstable method-call receiver evaluated twice (not equivalent); helper stays no-redundant-blank-helper
 java-lint,SchedulerLambdaJobPositive.java,positive,scheduler-job-must-be-named-class,5;6,PRD-12 #059 L-SCHEDULER-LAMBDA-JOB: lambda and method-reference Job arguments
 java-lint,SchedulerLambdaJobNegative.java,negative,scheduler-job-must-be-named-class,-,PRD-12 #059 L-SCHEDULER-LAMBDA-JOB: bind(...) named class; factory-bound variable
 java-lint,src/test/java/app/ThreadSleepInTestsPositive.java,positive,no-thread-sleep-in-tests,13,PRD-12 #059 L-THREAD-SLEEP-IN-TESTS: Thread.sleep synchronizing an assertion

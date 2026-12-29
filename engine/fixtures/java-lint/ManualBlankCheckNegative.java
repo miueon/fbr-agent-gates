@@ -18,6 +18,18 @@ public class ManualBlankCheckNegative {
         return left == null || right.isBlank();
     }
 
+    public boolean reversedOrder(String text) {
+        return text.isBlank() || text == null;
+    }
+
+    private String lookupText() {
+        return "x";
+    }
+
+    public boolean unstableReceiver() {
+        return lookupText() == null || lookupText().isBlank();
+    }
+
     private boolean helperIsBlank(String value) {
         return value == null || value.isBlank();
     }
