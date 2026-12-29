@@ -152,7 +152,7 @@ projection-view-not-registered,java-lint,error,live,issue:057,PRD-12 #057 DB-S2-
 sql-multi-table-via-repository,java-lint,error,live,issue:057,PRD-12 #057 DB-LINT-15: multi-table SQL via Database not Repository
 transaction-begin-requires-try-with-resources,java-lint,error,live,issue:057,PRD-12 #057 DB-LINT-11: beginTransaction must be a try-with-resources resource
 upsert-on-auto-increment-entity,java-lint,error,live,issue:057,PRD-12 #057 DB-S2-07: no upsert on auto-increment PK entities
-boundary-exception-explicit-errorcode,java-lint,error,live,issue:059,PRD-12 #059: boundary exception constructors require explicit error code
+boundary-exception-explicit-errorcode,java-lint,error,live,issue:059,PRD-12 #059: boundary exception constructors require explicit error code; Agenda 04: restricted to CoreNG core.framework.web.exception FQCNs resolved by qualification or import (foreign same-name types silent)
 no-catch-log-rethrow,java-lint,warning,live,issue:059,PRD-12 #059 WS-L03: catch that only logs then rethrows identical exception
 no-thread-sleep-in-tests,java-lint,warning,live,issue:059,PRD-12 #059: no Thread.sleep synchronization in tests (race-window exception)
 no-trivial-private-forwarding-helper,java-lint,warning,live,issue:059,PRD-12 #059 WS-L02: trivial private forwarding helpers inlined

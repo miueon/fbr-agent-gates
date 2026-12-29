@@ -1259,7 +1259,7 @@ object JavaLint:
   private val boundaryExceptionExplicitErrorCodeRule = JavaLintRule(
     id = "boundary-exception-explicit-errorcode",
     description =
-      "Flags 1-arg constructions of BadRequestException/NotFoundException/ConflictException/ForbiddenException, whose constructors silently default the error code",
+      "Flags 1-arg constructions of the CoreNG core.framework.web.exception types BadRequestException/NotFoundException/ConflictException/ForbiddenException (matched by fully-qualified name or import resolution), whose constructors silently default the error code",
     phase = JavaLintPhase.SyntaxOnly,
     needs = Set(JavaLintAstNeed.MethodDeclarations),
     aliases = Set("BOUNDARY_EXCEPTION_EXPLICIT_ERRORCODE", "boundary_exception_explicit_errorcode"),

@@ -134,10 +134,10 @@ final case class RepeatedDecodeMatch(
 
 object NullabilityRules:
   val boundaryExceptionTypesWithExplicitCode = Set(
-    "BadRequestException",
-    "NotFoundException",
-    "ConflictException",
-    "ForbiddenException"
+    "core.framework.web.exception.BadRequestException",
+    "core.framework.web.exception.NotFoundException",
+    "core.framework.web.exception.ConflictException",
+    "core.framework.web.exception.ForbiddenException"
   )
   val scanPublicOrDomainNullReturn: RuleScan = (context, fileIndex, _) =>
     fileIndex.returnStatements.collect {
@@ -227,12 +227,13 @@ object NullabilityRules:
     isProductionJavaNonTestOrFixturePath(context.displayPath)
 
   val scanBoundaryExceptionExplicitErrorCode: RuleScan = (context, fileIndex, _) =>
+    val resolution = annotationNameResolution(fileIndex.compilationUnit)
     fileIndex.compilationUnit
       .findAll(classOf[ObjectCreationExpr])
       .asScala
       .toSeq
       .flatMap(objectCreation =>
-        boundaryExceptionCodeMatch(objectCreation).map(boundaryExceptionCodeFinding(context, _)).toChunk
+        boundaryExceptionCodeMatch(objectCreation, resolution).map(boundaryExceptionCodeFinding(context, _)).toChunk
       )
 
   val boundaryExceptionExplicitErrorCodeApplicable: JavaLintContext => Boolean = context =>
@@ -769,13 +770,14 @@ object NullabilityRules:
       )
 
   private def boundaryExceptionCodeMatch(
-      creation: ObjectCreationExpr
+      creation: ObjectCreationExpr,
+      resolution: AnnotationNameResolution
   ): Maybe[BoundaryExceptionCodeMatch] =
-    val exceptionType = creation.getType.getNameAsString
     for
-      _ <- Maybe.when(boundaryExceptionTypesWithExplicitCode.contains(exceptionType))(())
-      _ <- Maybe.when(creation.getArguments.size() == 1)(())
-    yield BoundaryExceptionCodeMatch(creation, exceptionType)
+      resolvedType <- resolution.resolve(creation.getType.getNameWithScope)
+      _            <- Maybe.when(boundaryExceptionTypesWithExplicitCode.contains(resolvedType))(())
+      _            <- Maybe.when(creation.getArguments.size() == 1)(())
+    yield BoundaryExceptionCodeMatch(creation, resolvedType)
 
   private def catchLogRethrowFinding(
       context: JavaLintContext,
