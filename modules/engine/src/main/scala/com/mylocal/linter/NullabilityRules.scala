@@ -731,11 +731,10 @@ object NullabilityRules:
   private def manualBlankCheckMatch(binaryExpr: BinaryExpr): Maybe[ManualBlankCheckMatch] =
     if binaryExpr.getOperator != BinaryExpr.Operator.OR then Absent
     else
-      val left  = unwrapExpression(binaryExpr.getLeft)
-      val right = unwrapExpression(binaryExpr.getRight)
+      val left        = unwrapExpression(binaryExpr.getLeft)
+      val right       = unwrapExpression(binaryExpr.getRight)
       val nullChecked = nullComparedExpression(left, BinaryExpr.Operator.EQUALS)
-        .orElse(nullComparedExpression(right, BinaryExpr.Operator.EQUALS))
-      val blankCall = List(left, right).collect {
+      val blankCall = List(right).collect {
         case call: MethodCallExpr if isSelfIsBlankCall(call) => call
       }.headOption
       for
@@ -743,6 +742,7 @@ object NullabilityRules:
         call     <- Maybe.fromOption(blankCall)
         receiver <- maybeFromOptional(call.getScope)
         if sameExpression(receiver, checked)
+        if isStableReceiver(receiver) && isStableReceiver(checked)
         if isTextReceiver(checked)
         if !insideRedundantBlankHelper(binaryExpr)
       yield ManualBlankCheckMatch(binaryExpr, checked)
@@ -752,6 +752,19 @@ object NullabilityRules:
       case call: MethodCallExpr =>
         call.getNameAsString == "isBlank" && call.getArguments.isEmpty && call.getScope.isPresent
       case _ => false
+
+  private def isStableReceiver(expression: Expression): Boolean =
+    unwrapExpression(expression) match
+      case _: NameExpr                  => true
+      case fieldAccess: FieldAccessExpr => isStableScope(fieldAccess.getScope)
+      case _                            => false
+
+  private def isStableScope(expression: Expression): Boolean =
+    unwrapExpression(expression) match
+      case _: NameExpr                  => true
+      case _: ThisExpr                  => true
+      case fieldAccess: FieldAccessExpr => isStableScope(fieldAccess.getScope)
+      case _                            => false
 
   private def isTextReceiver(expression: Expression): Boolean =
     resolvedExpressionTypeDescription(expression) match

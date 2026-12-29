@@ -156,6 +156,6 @@ boundary-exception-explicit-errorcode,java-lint,error,live,issue:059,PRD-12 #059
 no-catch-log-rethrow,java-lint,warning,live,issue:059,PRD-12 #059 WS-L03: catch that only logs then rethrows identical exception
 no-thread-sleep-in-tests,java-lint,warning,live,issue:059,PRD-12 #059: no Thread.sleep synchronization in tests (race-window exception)
 no-trivial-private-forwarding-helper,java-lint,warning,live,issue:059,PRD-12 #059 WS-L02: trivial private forwarding helpers inlined
-prefer-strings-isblank,java-lint,error,live,issue:059,PRD-12 #059 L-MANUAL-BLANK-CHECK: null-or-isBlank replacement only (never isEmpty)
+prefer-strings-isblank,java-lint,error,live,issue:059,PRD-12 #059 L-MANUAL-BLANK-CHECK: null-or-isBlank replacement only (never isEmpty); Agenda 07: left-null/stable-receiver only (reversed order and unstable receivers are not equivalent)
 scheduler-job-must-be-named-class,java-lint,warning,live,issue:059,PRD-12 #059 L-SCHEDULER-LAMBDA-JOB: scheduler Job must be a named class
 test-module-schema-initialization,java-lint,warning,live,issue:059,PRD-12 #059 S2-TESTMODULE-SCHEMA: DB-backed test modules initialize schema
