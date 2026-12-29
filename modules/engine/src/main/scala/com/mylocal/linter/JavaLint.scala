@@ -133,7 +133,6 @@ object JavaLint:
     catchLogRethrowRule,
     boundaryExceptionExplicitErrorCodeRule,
     manualBlankCheckRule,
-    noThreadSleepInTestsRule,
     schedulerLambdaJobRule,
     testModuleSchemaRule
   )
@@ -1244,17 +1243,6 @@ object JavaLint:
     aliases = Set("PREFER_STRINGS_ISBLANK", "manual_blank_check"),
     applicable = NullabilityRules.manualBlankCheckApplicable,
     scan = NullabilityRules.scanManualBlankCheck
-  )
-
-  private val noThreadSleepInTestsRule = JavaLintRule(
-    id = "no-thread-sleep-in-tests",
-    description =
-      "Advisory: flags Thread.sleep in test paths used to synchronize assertions; deliberate race-window reproduction sleeps are allowed",
-    phase = JavaLintPhase.SyntaxOnly,
-    needs = Set(JavaLintAstNeed.MethodCalls),
-    aliases = Set("NO_THREAD_SLEEP_IN_TESTS", "thread_sleep_in_tests"),
-    applicable = NamingPlacementRules.noThreadSleepInTestsApplicable,
-    scan = NamingPlacementRules.scanNoThreadSleepInTests
   )
 
   private val schedulerLambdaJobRule = JavaLintRule(

@@ -1114,33 +1114,6 @@ object NamingPlacementRules:
   val noBlankLineBetweenEnumConstantsApplicable: JavaLintContext => Boolean = context =>
     isProductionJavaNonTestOrFixturePath(context.displayPath)
 
-  val scanNoThreadSleepInTests: RuleScan = (context, fileIndex, _) =>
-    fileIndex.compilationUnit.findAll(classOf[MethodCallExpr]).asScala.toSeq.flatMap { call =>
-      val isThreadSleep =
-        call.getNameAsString == "sleep" &&
-          call.getScope.toMaybe.exists(_.toString == "Thread")
-      Maybe
-        .when(isThreadSleep && !isRaceWindowSleep(call))(
-          LintFinding(
-            file = context.displayPath,
-            line = lineOf(call),
-            rule = "no-thread-sleep-in-tests",
-            message =
-              "Thread.sleep in a test synchronizes on wall-clock time and flakes; await a latch/condition with a timeout, or drive time via an injected clock. A deliberate race-window reproduction keeps the sleep off the assertion precondition path",
-            severity = Severity.Warning
-          )
-        )
-        .toChunk
-    }
-
-  val noThreadSleepInTestsApplicable: JavaLintContext => Boolean = context => isTestJavaPath(context.displayPath)
-
-  private def isRaceWindowSleep(call: MethodCallExpr): Boolean =
-    call
-      .findAncestor(classOf[com.github.javaparser.ast.body.MethodDeclaration])
-      .toMaybe
-      .exists(_.getNameAsString.toLowerCase.contains("race"))
-
   val scanSchedulerLambdaJob: RuleScan = (context, fileIndex, _) =>
     fileIndex.compilationUnit.findAll(classOf[MethodCallExpr]).asScala.toSeq.flatMap { call =>
       val isSchedulerRegistration =
