@@ -57,7 +57,6 @@ object JavaLint:
     dtoBooleanWrapperRequiredRule,
     webserviceVerbHttpMethodMatchRule,
     webserviceImplNamingRule,
-    builderConverterClassShapeRule,
     noRedundantEnumNameAccessorRule,
     injectFieldNameFromTypeRule,
     noOptionalFieldOrParameterRule,
@@ -945,16 +944,6 @@ object JavaLint:
     needs = Set.empty,
     applicable = WebServiceContractRules.webserviceImplNamingApplicable,
     scan = WebServiceContractRules.scanWebserviceImplNaming
-  )
-
-  private val builderConverterClassShapeRule = JavaLintRule(
-    id = "builder-converter-shape-mismatch",
-    description =
-      "Flags *Builder classes with no instance state/methods and *Converter classes with instance state, instance methods or DI",
-    phase = JavaLintPhase.SyntaxOnly,
-    needs = Set.empty,
-    applicable = NamingPlacementRules.builderConverterClassShapeApplicable,
-    scan = NamingPlacementRules.scanBuilderConverterClassShape
   )
 
   private val noRedundantEnumNameAccessorRule = JavaLintRule(

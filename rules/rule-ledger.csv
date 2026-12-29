@@ -133,7 +133,7 @@ webservice-single-request-bean,java-lint,error,live,issue:005,imported word-for-
 no-authored-suppression,ast-grep,error,live,java-coreng,N1: authored @SuppressWarnings/@SuppressFBWarnings annotations and CHECKSTYLE:OFF|ON / NOPMD comments forbidden; fix underlying code; owner-approved exceptions only
 shape-webservice-forbid-raw-view-message-body,ast-grep,error,live,java-coreng,F-N7: raw *View direct parameter/return type in *WebService signatures forbidden; @PathParam/@QueryParam enum views excluded; generic-wrapped/array/varargs bodies out of predicate scope
 bo-mutation-operator-required,java-lint,error,live,issue:056,PRD-12 #056 WAPI-L04: BO mutation DTO operator requires @NotNull and @NotBlank
-builder-converter-shape-mismatch,java-lint,error,live,issue:056,PRD-12 #056 WAPI-L09: Builder instance construction vs stateless Converter class shape (placement-independent)
+builder-converter-shape-mismatch,java-lint,error,retired,issue:056,PRD-12 #056 WAPI-L09: Builder instance construction vs stateless Converter class shape (placement-independent); retired Agenda 11: Skill guidance preserved in java-coreng references/naming-classes-and-packages.md Builder vs Converter; retired ast-grep shape rows ledger 84/89 stay retired (not restored)
 dto-boolean-wrapper-required,java-lint,error,live,issue:056,PRD-12 #056 WDOM-L08: Boolean wrapper required on contract DTO fields
 dto-nested-type-must-be-static,java-lint,error,live,issue:056,PRD-12 #056 WAPI-L10: nested DTO types must be static
 enum-valueof-name-totality,java-lint,error,live,issue:056,PRD-12 #056 WAPI-S2-10: valueOf(name()) totality requires source enum names subset of target names
