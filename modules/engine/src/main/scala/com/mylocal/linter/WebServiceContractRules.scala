@@ -50,12 +50,13 @@ object WebServiceContractRules:
         .when(isWebServiceMethod(methodDeclaration) && httpMethods.sizeIs == 1) {
           val verb = camelWords(methodDeclaration.getNameAsString).headOption.map(_.toLowerCase).getOrElse("")
           val expectedMethods: Set[String] = verb match
+            case "get"    => Set("GET")
+            case "list"   => Set("GET", "PUT")
             case "create" => Set("POST")
-            case "get" | "list" | "search" =>
-              if hasBodyBeanParameter(methodDeclaration) then Set.empty else Set("GET")
-            case "update" => Set("PUT", "PATCH")
+            case "update" => Set("PUT")
+            case "delete" => Set("POST", "DELETE", "PUT")
+            case "search" => Set("PUT")
             case "upsert" => Set("PUT")
-            case "delete" => Set("DELETE")
             case _        => Set.empty
           Maybe.when(expectedMethods.nonEmpty && !expectedMethods.contains(httpMethods.head)) {
             LintFinding(
@@ -63,7 +64,7 @@ object WebServiceContractRules:
               line = lineOf(methodDeclaration),
               rule = "webservice-verb-http-method-match",
               message =
-                s"WebService method '${methodDeclaration.getNameAsString}' verb '$verb' requires HTTP ${expectedMethods.toSeq.sorted.mkString("or ")} but is annotated @${httpMethods.head}; align the verb and HTTP annotation"
+                s"WebService method '${methodDeclaration.getNameAsString}' verb '$verb' requires HTTP ${expectedMethods.toSeq.sorted.mkString(" or ")} but is annotated @${httpMethods.head}; align the verb and HTTP annotation"
             )
           }
         }
@@ -334,9 +335,6 @@ object WebServiceContractRules:
     methodDeclaration.getParameters.asScala.toSeq.filterNot(parameter =>
       isPathParam(parameter) || isQueryParam(parameter)
     )
-
-  private def hasBodyBeanParameter(methodDeclaration: MethodDeclaration): Boolean =
-    requestBeanParameters(methodDeclaration).exists(parameter => isRequestParameterType(parameter.getTypeAsString))
 
   private def classDeclarationBySimpleName(
       fileIndex: JavaLintFileIndex,
