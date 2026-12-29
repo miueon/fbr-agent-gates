@@ -375,8 +375,9 @@ java-lint,TrivialPrivateForwardingHelperPositiveService.java,positive,no-trivial
 java-lint,TrivialPrivateForwardingHelperNegativeService.java,negative,no-trivial-private-forwarding-helper,-,PRD-12 #059 WS-L02: meaningful predicate helper; receiver expression; transformed argument
 java-lint,CatchLogRethrowPositive.java,positive,no-catch-log-rethrow,11;20,PRD-12 #059 WS-L03: log-only catch with identical rethrow
 java-lint,CatchLogRethrowNegative.java,negative,no-catch-log-rethrow,-,PRD-12 #059 WS-L03: error-code marker; caught-throwable context; translated exception; actual handling
-java-lint,BoundaryExceptionExplicitErrorCodePositive.java,positive,boundary-exception-explicit-errorcode,4;7;9,PRD-12 #059: 1-arg boundary constructors silently default the error code
-java-lint,BoundaryExceptionExplicitErrorCodeNegative.java,negative,boundary-exception-explicit-errorcode,-,PRD-12 #059: explicit-code constructors; no-explicit-code type stays silent
+java-lint,BoundaryExceptionExplicitErrorCodePositive.java,positive,boundary-exception-explicit-errorcode,4;7;9,PRD-12 #059: fully-qualified CoreNG 1-arg boundary constructors silently default the error code; Agenda 04: FQCN match only
+java-lint,BoundaryExceptionExplicitErrorCodePositiveImports.java,positive,boundary-exception-explicit-errorcode,7;10,Agenda 04: explicit single-type imports of CoreNG 1-arg boundary constructors silently default the error code
+java-lint,BoundaryExceptionExplicitErrorCodeNegative.java,negative,boundary-exception-explicit-errorcode,-,PRD-12 #059: explicit-code constructors; no-explicit-code type stays silent; Agenda 04: same-name foreign types (same-package and nested) stay silent
 java-lint,ManualBlankCheckPositive.java,positive,prefer-strings-isblank,3;10,PRD-12 #059 L-MANUAL-BLANK-CHECK: inline null-or-isBlank on String/CharSequence
 java-lint,ManualBlankCheckNegative.java,negative,prefer-strings-isblank,-,PRD-12 #059 L-MANUAL-BLANK-CHECK: null-or-isEmpty never flagged (different predicate); collection receiver; single isBlank; mixed receiver; helper stays no-redundant-blank-helper
 java-lint,SchedulerLambdaJobPositive.java,positive,scheduler-job-must-be-named-class,5;6,PRD-12 #059 L-SCHEDULER-LAMBDA-JOB: lambda and method-reference Job arguments
