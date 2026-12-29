@@ -143,7 +143,7 @@ no-enum-dual-contract-annotations,java-lint,error,live,issue:056,PRD-12 #056 WAP
 no-optional-field-or-parameter,java-lint,error,live,issue:056,PRD-12 #056 WDOM-L14: Optional return-only with suppression escape hatch
 no-redundant-enum-name-accessor,java-lint,error,live,issue:056,PRD-12 #056 WDOM-L03: no value()/code() accessor returning only name()
 webservice-impl-naming,java-lint,error,live,issue:056,PRD-12 #056 WAPI-L16: Impl class named after its interface
-webservice-verb-http-method-match,java-lint,error,live,issue:056,PRD-12 #056 WAPI-L01: explicit CRUD verb determines HTTP method
+webservice-verb-http-method-match,java-lint,error,live,issue:056,PRD-12 #056 WAPI-L01: explicit CRUD verb determines HTTP method; Agenda 08 closed CoreNG sets get={GET} list={GET/PUT} create={POST} update={PUT} delete={POST/DELETE/PUT} search={PUT} upsert={PUT} and body-bean exceptions removed
 wire-enum-view-suffix-required,java-lint,error,live,issue:056,PRD-12 #056 WAPI-L11: wire enum carries View suffix
 no-max-value-batch-limit,java-lint,error,live,issue:057,PRD-12 #057 DB-LINT-12: no Integer.MAX_VALUE batch/page limit
 no-null-skip-limit,java-lint,error,live,issue:057,PRD-12 #057 DB-LINT-09: no literal skip(null)/limit(null)

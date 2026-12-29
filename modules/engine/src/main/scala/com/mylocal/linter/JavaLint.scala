@@ -919,7 +919,8 @@ object JavaLint:
 
   private val webserviceVerbHttpMethodMatchRule = JavaLintRule(
     id = "webservice-verb-http-method-match",
-    description = "Flags WebService methods whose explicit CRUD verb does not match the HTTP method annotation",
+    description =
+      "Flags WebService methods whose verb (first camel word) is not annotated with an allowed CoreNG HTTP method: get GET, list GET/PUT, create POST, update PUT, delete POST/DELETE/PUT, search PUT, upsert PUT; other verbs unchecked",
     phase = JavaLintPhase.SyntaxOnly,
     needs = Set(JavaLintAstNeed.MethodDeclarations),
     applicable = WebServiceContractRules.webserviceVerbHttpMethodMatchApplicable,

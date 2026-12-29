@@ -1,74 +1,84 @@
 import core.framework.api.web.service.DELETE;
 import core.framework.api.web.service.GET;
-import core.framework.api.web.service.PATCH;
 import core.framework.api.web.service.POST;
 import core.framework.api.web.service.PUT;
 import core.framework.api.web.service.Path;
 import core.framework.api.web.service.PathParam;
 
 public interface WebserviceVerbHttpMethodMatchNegativeWebService {
-    @POST
-    @Path("/bo/role")
-    void create(BOCreateRoleRequest request);
-
     @GET
     @Path("/ajax/order/:id")
     GetOrderAJAXResponse get(@PathParam("id") String orderId);
+
+    @GET
+    @Path("/ajax/order")
+    ListOrderAJAXResponse list();
+
+    @PUT
+    @Path("/ajax/order/list")
+    ListOrderAJAXResponse list(ListOrderAJAXRequest request);
+
+    @POST
+    @Path("/bo/role")
+    void create(BOCreateRoleRequest request);
 
     @PUT
     @Path("/ajax/order/:id")
     void update(@PathParam("id") String orderId, UpdateOrderAJAXRequest request);
 
-    @PATCH
-    @Path("/ajax/order/:id/billing")
-    void updateBilling(@PathParam("id") String orderId, UpdateBillingRequest request);
+    @POST
+    @Path("/ajax/order/:id")
+    void delete(@PathParam("id") String orderId);
+
+    @DELETE
+    @Path("/ajax/order/:id")
+    void delete(@PathParam("id") String orderId, DeleteOrderRequest request);
+
+    @PUT
+    @Path("/ajax/order")
+    void delete(DeleteOrdersRequest request);
+
+    @PUT
+    @Path("/ajax/order/search")
+    SearchOrderAJAXResponse search(SearchOrderAJAXRequest request);
 
     @PUT
     @Path("/ajax/order")
     void upsert(UpsertOrderRequest request);
-
-    @DELETE
-    @Path("/ajax/order/:id")
-    void delete(@PathParam("id") String orderId);
-
-    @POST
-    @Path("/ajax/token")
-    ConnectionTokenResponse getConnectionToken(GetConnectionTokenRequest request);
-
-    @POST
-    @Path("/ajax/order/search")
-    SearchOrderAJAXResponse search(SearchOrderAJAXRequest request);
 
     @POST
     @Path("/ajax/order/check")
     void check(CheckOrderRequest request);
 }
 
-class BOCreateRoleRequest {
+class GetOrderAJAXResponse {
 }
 
-class GetOrderAJAXResponse {
+class ListOrderAJAXResponse {
+}
+
+class ListOrderAJAXRequest {
+}
+
+class BOCreateRoleRequest {
 }
 
 class UpdateOrderAJAXRequest {
 }
 
-class UpdateBillingRequest {
+class DeleteOrderRequest {
 }
 
-class UpsertOrderRequest {
-}
-
-class ConnectionTokenResponse {
-}
-
-class GetConnectionTokenRequest {
+class DeleteOrdersRequest {
 }
 
 class SearchOrderAJAXResponse {
 }
 
 class SearchOrderAJAXRequest {
+}
+
+class UpsertOrderRequest {
 }
 
 class CheckOrderRequest {
