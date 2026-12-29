@@ -155,7 +155,7 @@ upsert-on-auto-increment-entity,java-lint,error,live,issue:057,PRD-12 #057 DB-S2
 boundary-exception-explicit-errorcode,java-lint,error,live,issue:059,PRD-12 #059: boundary exception constructors require explicit error code
 no-catch-log-rethrow,java-lint,warning,live,issue:059,PRD-12 #059 WS-L03: catch that only logs then rethrows identical exception
 no-thread-sleep-in-tests,java-lint,warning,live,issue:059,PRD-12 #059: no Thread.sleep synchronization in tests (race-window exception)
-no-trivial-private-forwarding-helper,java-lint,warning,live,issue:059,PRD-12 #059 WS-L02: trivial private forwarding helpers inlined
+no-trivial-private-forwarding-helper,java-lint,warning,retired,issue:059,PRD-12 #059 WS-L02: trivial private forwarding helpers inlined; retired Agenda 12 owner ruling 2026-12-29: Lint removed entirely; Skill helper-inlining guidance unchanged
 prefer-strings-isblank,java-lint,error,live,issue:059,PRD-12 #059 L-MANUAL-BLANK-CHECK: null-or-isBlank replacement only (never isEmpty)
 scheduler-job-must-be-named-class,java-lint,warning,live,issue:059,PRD-12 #059 L-SCHEDULER-LAMBDA-JOB: scheduler Job must be a named class
 test-module-schema-initialization,java-lint,warning,live,issue:059,PRD-12 #059 S2-TESTMODULE-SCHEMA: DB-backed test modules initialize schema

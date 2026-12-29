@@ -371,8 +371,6 @@ java-lint,ServiceListMethodSingularPositive.java,positive,no-dto-plural-list-ope
 java-lint,ServiceListMethodSingularNegative.java,negative,no-dto-plural-list-operation-drift,-,PRD-12 #056 singular service list methods allowed
 java-lint,ContainerParameterPostfixPositive.java,positive,container-type-postfix-naming,6;9;12,PRD-12 #056 WDOM-L18 container postfix on parameters
 java-lint,ContainerParameterPostfixNegative.java,negative,container-type-postfix-naming,-,PRD-12 #056 bound webservice parameters excluded
-java-lint,TrivialPrivateForwardingHelperPositiveService.java,positive,no-trivial-private-forwarding-helper,6,PRD-12 #059 WS-L02: private forward-only helper with pass-through args
-java-lint,TrivialPrivateForwardingHelperNegativeService.java,negative,no-trivial-private-forwarding-helper,-,PRD-12 #059 WS-L02: meaningful predicate helper; receiver expression; transformed argument
 java-lint,CatchLogRethrowPositive.java,positive,no-catch-log-rethrow,11;20,PRD-12 #059 WS-L03: log-only catch with identical rethrow
 java-lint,CatchLogRethrowNegative.java,negative,no-catch-log-rethrow,-,PRD-12 #059 WS-L03: error-code marker; caught-throwable context; translated exception; actual handling
 java-lint,BoundaryExceptionExplicitErrorCodePositive.java,positive,boundary-exception-explicit-errorcode,4;7;9,PRD-12 #059: 1-arg boundary constructors silently default the error code
