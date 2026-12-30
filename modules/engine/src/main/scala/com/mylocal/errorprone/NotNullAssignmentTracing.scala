@@ -40,6 +40,27 @@ object NotNullAssignmentTracing:
       case _ =>
         Absent
 
+  // The sink call itself is not an escape of the tracked value: it is the boundary this checker
+  // evaluates, so it must be excluded from unresolved-escape collection. Every other callee still
+  // counts, because an unresolved earlier helper may or may not assign the remaining fields.
+  def escapeCandidates(
+      state: VisitorState,
+      invocationTree: MethodInvocationTree,
+      trackedSymbols: Set[VarSymbol]
+  ): Seq[(MethodSymbol, Int)] =
+    if state.getPath.getLeaf eq invocationTree then Nil
+    else
+      Maybe(ASTHelpers.getSymbol(invocationTree))
+        .collect { case methodSymbol: MethodSymbol => methodSymbol }
+        .map(methodSymbol =>
+          invocationTree.getArguments.asScala.zipWithIndex.collect {
+            case (argument, index)
+                if trackedSymbols.exists(symbol => ErrorProneSupport.symbolOf(argument).contains(symbol)) =>
+              methodSymbol -> index
+          }.toSeq
+        )
+        .getOrElse(Nil)
+
   def resolveLocalScope(
       state: VisitorState,
       identifier: IdentifierTree,
@@ -129,14 +150,7 @@ object NotNullAssignmentTracing:
               case _ => ()
             super.visitAssignment(assignmentTree, unused)
           override def visitMethodInvocation(invocationTree: MethodInvocationTree, unused: Unit): Unit =
-            Maybe(ASTHelpers.getSymbol(invocationTree))
-              .collect { case methodSymbol: MethodSymbol => methodSymbol }
-              .foreach { methodSymbol =>
-                invocationTree.getArguments.asScala.zipWithIndex.foreach { (argument, index) =>
-                  if trackedSymbols.exists(symbol => ErrorProneSupport.symbolOf(argument).contains(symbol)) then
-                    escapes += (methodSymbol -> index)
-                }
-              }
+            escapes ++= escapeCandidates(state, invocationTree, trackedSymbols)
             super.visitMethodInvocation(invocationTree, unused)
         .scan(scopePath, ())
 

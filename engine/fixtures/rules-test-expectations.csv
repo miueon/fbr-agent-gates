@@ -11,13 +11,16 @@ error-prone,MutableAccumulatorNegative.java,negative,no-mutable-accumulator,-,
 error-prone,MutableAccumulatorPositive.java,positive,no-mutable-accumulator,6,
 error-prone,MutationOnlyLocalNegative.java,negative,no-mutation-only-local,-,
 error-prone,MutationOnlyLocalPositive.java,positive,no-mutation-only-local,6;13;20,
+error-prone,NotNullFieldUnassignedAfterSinkRepositoryNegative.java,negative,no-notnull-field-unassigned-before-validation,-,
+error-prone,NotNullFieldUnassignedAfterSinkWebServiceNegative.java,positive,no-notnull-field-unassigned-before-validation,27,inline local new returned from the response sink fires (C3 control); the earlier-unresolved-helper sink at line 36 stays silent (C5)
+error-prone,NotNullFieldUnassignedConditionalUpdateNegative.java,negative,no-notnull-field-unassigned-before-validation,-,
 error-prone,NotNullFieldUnassignedBeforePublishConditionalNegative.java,negative,no-notnull-field-unassigned-before-validation,-,
 error-prone,NotNullFieldUnassignedBeforePublishNegative.java,negative,no-notnull-field-unassigned-before-validation,-,
-error-prone,NotNullFieldUnassignedBeforePublishPositive.java,positive,no-notnull-field-unassigned-before-validation,25,builder sink fires; local-var sink at line 21 silent in both environments
+error-prone,NotNullFieldUnassignedBeforePublishPositive.java,positive,no-notnull-field-unassigned-before-validation,21;25,local-var sink at line 21 and private-builder sink at line 25 both fire
 error-prone,NotNullFieldUnassignedBeforeValidationRepositoryNegative.java,negative,no-notnull-field-unassigned-before-validation,-,
-error-prone,NotNullFieldUnassignedBeforeValidationRepositoryPositive.java,defect,no-notnull-field-unassigned-before-validation,-,fixture comment claims repository/mongo sinks fire; neither upstream (006 fx) nor synthetic stubs fire
+error-prone,NotNullFieldUnassignedBeforeValidationRepositoryPositive.java,positive,no-notnull-field-unassigned-before-validation,22;28;34,repository insert 22 / upsert 28 / mongo insert 34 fire; partialUpdate 40 is an intentional partial-validation skip
 error-prone,NotNullFieldUnassignedBeforeValidationWebServiceHelperNegative.java,negative,no-notnull-field-unassigned-before-validation,-,
-error-prone,NotNullFieldUnassignedBeforeValidationWebServicePositive.java,positive,no-notnull-field-unassigned-before-validation,41,return sink fires; client-request sink at line 47 silent in both environments
+error-prone,NotNullFieldUnassignedBeforeValidationWebServicePositive.java,positive,no-notnull-field-unassigned-before-validation,41;47,response return sink at line 41 and outbound client-request sink at line 47 both fire
 error-prone,ParameterMutationNegative.java,negative,no-parameter-mutation,-,
 error-prone,ParameterMutationPositive.java,positive,no-parameter-mutation,6;7;8,
 error-prone,ProductionRecursionIntStreamNegative.java,negative,no-production-recursion,-,
