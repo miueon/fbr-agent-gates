@@ -11,8 +11,6 @@ error-prone,MutableAccumulatorNegative.java,negative,no-mutable-accumulator,-,
 error-prone,MutableAccumulatorPositive.java,positive,no-mutable-accumulator,6,
 error-prone,MutationOnlyLocalNegative.java,negative,no-mutation-only-local,-,
 error-prone,MutationOnlyLocalPositive.java,positive,no-mutation-only-local,6;13;20,
-error-prone,NotNullFieldUnassignedAfterSinkRepositoryNegative.java,negative,no-notnull-field-unassigned-before-validation,-,
-error-prone,NotNullFieldUnassignedAfterSinkWebServiceNegative.java,positive,no-notnull-field-unassigned-before-validation,27,inline local new returned from the response sink fires (C3 control); the earlier-unresolved-helper sink at line 36 stays silent (C5)
 error-prone,NotNullFieldUnassignedConditionalUpdateNegative.java,negative,no-notnull-field-unassigned-before-validation,-,
 error-prone,NotNullFieldUnassignedBeforePublishConditionalNegative.java,negative,no-notnull-field-unassigned-before-validation,-,
 error-prone,NotNullFieldUnassignedBeforePublishNegative.java,negative,no-notnull-field-unassigned-before-validation,-,
@@ -20,6 +18,10 @@ error-prone,NotNullFieldUnassignedBeforePublishPositive.java,positive,no-notnull
 error-prone,NotNullFieldUnassignedBeforeValidationRepositoryNegative.java,negative,no-notnull-field-unassigned-before-validation,-,
 error-prone,NotNullFieldUnassignedBeforeValidationRepositoryPositive.java,positive,no-notnull-field-unassigned-before-validation,22;28;34,repository insert 22 / upsert 28 / mongo insert 34 fire; partialUpdate 40 is an intentional partial-validation skip
 error-prone,NotNullFieldUnassignedBeforeValidationWebServiceHelperNegative.java,negative,no-notnull-field-unassigned-before-validation,-,
+error-prone,NotNullFieldUnassignedBeforeSinkPositive.java,positive,no-notnull-field-unassigned-before-validation,19,R2 assignment only after sink reports at sink line 19
+error-prone,NotNullFieldUnassignedTwoSinksPositive.java,positive,no-notnull-field-unassigned-before-validation,19,R6 sink1 line 19 reports; sink2 line 21 silent after interim assignment
+error-prone,NotNullFieldUnassignedHelperAfterSinkPositive.java,positive,no-notnull-field-unassigned-before-validation,19,R4 unresolved helper only after sink line 19 still reports
+error-prone,NotNullFieldUnassignedUnresolvedBeforeSinkNegative.java,positive,no-notnull-field-unassigned-before-validation,25,C3 inline local fires line 25; R5 earlier unresolved helper sink line 34 silent
 error-prone,NotNullFieldUnassignedBeforeValidationWebServicePositive.java,positive,no-notnull-field-unassigned-before-validation,41;47,response return sink at line 41 and outbound client-request sink at line 47 both fire
 error-prone,ParameterMutationNegative.java,negative,no-parameter-mutation,-,
 error-prone,ParameterMutationPositive.java,positive,no-parameter-mutation,6;7;8,

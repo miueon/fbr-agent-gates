@@ -48,7 +48,7 @@ class NoNotNullFieldUnassignedBeforeValidation
     (for
       returnedExpression <- Maybe(tree.getExpression)
       sink               <- returnSink(state, returnedExpression)
-    yield reportUncovered(state, tree, sink)).getOrElse(())
+    yield reportUncovered(state, tree, sink.copy(sinkTree = tree))).getOrElse(())
     Description.NO_MATCH
 
   private def methodInvocationSinks(tree: MethodInvocationTree, state: VisitorState): Seq[ResolvedSink] =
@@ -84,7 +84,7 @@ class NoNotNullFieldUnassignedBeforeValidation
   private def wsClientRequestSinks(tree: MethodInvocationTree, state: VisitorState): Seq[ResolvedSink] =
     Maybe
       .when(invokedMethodIsWebServiceClient(tree, state))(
-        tree.getArguments.asScala.toSeq.flatMap(argumentSink(state, _))
+        tree.getArguments.asScala.toSeq.flatMap(argument => argumentSink(state, argument).map(_.copy(sinkTree = tree)))
       )
       .getOrElse(Nil)
 
@@ -96,21 +96,26 @@ class NoNotNullFieldUnassignedBeforeValidation
       if notNullFields(dtoType, state).isEmpty then Absent
       else
         NotNullAssignmentTracing.resolveScope(state, argument, dtoType).map { case (scope, tracked) =>
-          ResolvedSink(dtoType, argument, scope, tracked)
+          ResolvedSink(dtoType, argument, scope, tracked, argument)
         }
     }
 
   private def lastArgumentSink(state: VisitorState, tree: MethodInvocationTree): Maybe[ResolvedSink] =
-    Maybe.fromOption(tree.getArguments.asScala.lastOption).flatMap(argumentSink(state, _))
+    Maybe.fromOption(tree.getArguments.asScala.lastOption).flatMap(argumentSink(state, _)).map(_.copy(sinkTree = tree))
 
   private def firstArgumentSink(state: VisitorState, tree: MethodInvocationTree): Maybe[ResolvedSink] =
-    Maybe.fromOption(tree.getArguments.asScala.headOption).flatMap(argumentSink(state, _))
+    Maybe.fromOption(tree.getArguments.asScala.headOption).flatMap(argumentSink(state, _)).map(_.copy(sinkTree = tree))
 
   private def reportUncovered(state: VisitorState, highlight: Tree, sink: ResolvedSink): Unit =
     val required = notNullFields(sink.dtoType, state)
     val (covered, hadUnresolvedEscape) = (sink.scope, sink.tracked) match
-      case (Present(scope), Present(tracked)) => NotNullAssignmentTracing.assignedFields(state, scope, tracked)
-      case _                                  => (Set.empty[String], false)
+      case (Present(scope), Present(tracked)) =>
+        // Prefix boundary applies only when the traced scope is the enclosing method body;
+        // a builder scope is a different method whose whole body precedes its sink argument.
+        val boundary =
+          if NotNullAssignmentTracing.enclosingMethodBody(state).contains(scope) then Maybe(sink.sinkTree) else Absent
+        NotNullAssignmentTracing.assignedFields(state, scope, tracked, boundary)
+      case _ => (Set.empty[String], false)
     if !hadUnresolvedEscape then
       val uncovered = required.diff(covered)
       if uncovered.nonEmpty then
@@ -122,6 +127,7 @@ class NoNotNullFieldUnassignedBeforeValidation
             )
             .build()
         )
+  end reportUncovered
 
   private def receiverIsSubtypeOf(tree: MethodInvocationTree, state: VisitorState, qualifiedName: String): Boolean =
     receiverTypeOf(tree).exists { receiverType =>
@@ -157,7 +163,8 @@ class NoNotNullFieldUnassignedBeforeValidation
       dtoType: Type,
       highlight: Tree,
       scope: Maybe[Tree],
-      tracked: Maybe[VarSymbol]
+      tracked: Maybe[VarSymbol],
+      sinkTree: Tree
   )
 
   private def notNullFields(dtoType: Type, state: VisitorState): Set[String] =

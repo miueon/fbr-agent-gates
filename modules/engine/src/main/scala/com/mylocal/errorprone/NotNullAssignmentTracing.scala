@@ -40,26 +40,24 @@ object NotNullAssignmentTracing:
       case _ =>
         Absent
 
-  // The sink call itself is not an escape of the tracked value: it is the boundary this checker
-  // evaluates, so it must be excluded from unresolved-escape collection. Every other callee still
-  // counts, because an unresolved earlier helper may or may not assign the remaining fields.
+  // Every callee that receives a tracked value is an escape candidate. The sink call itself
+  // is excluded only by the prefix scan stopping at the sink boundary, never here, so any
+  // other sink taking the tracked object before this sink still counts as an escape.
   def escapeCandidates(
       state: VisitorState,
       invocationTree: MethodInvocationTree,
       trackedSymbols: Set[VarSymbol]
   ): Seq[(MethodSymbol, Int)] =
-    if state.getPath.getLeaf eq invocationTree then Nil
-    else
-      Maybe(ASTHelpers.getSymbol(invocationTree))
-        .collect { case methodSymbol: MethodSymbol => methodSymbol }
-        .map(methodSymbol =>
-          invocationTree.getArguments.asScala.zipWithIndex.collect {
-            case (argument, index)
-                if trackedSymbols.exists(symbol => ErrorProneSupport.symbolOf(argument).contains(symbol)) =>
-              methodSymbol -> index
-          }.toSeq
-        )
-        .getOrElse(Nil)
+    Maybe(ASTHelpers.getSymbol(invocationTree))
+      .collect { case methodSymbol: MethodSymbol => methodSymbol }
+      .map(methodSymbol =>
+        invocationTree.getArguments.asScala.zipWithIndex.collect {
+          case (argument, index)
+              if trackedSymbols.exists(symbol => ErrorProneSupport.symbolOf(argument).contains(symbol)) =>
+            methodSymbol -> index
+        }.toSeq
+      )
+      .getOrElse(Nil)
 
   def resolveLocalScope(
       state: VisitorState,
@@ -119,38 +117,50 @@ object NotNullAssignmentTracing:
     .scan(scopePath, ())
     hits.toSeq
 
-  def assignedFields(state: VisitorState, scopeTree: Tree, tracked: VarSymbol): (Set[String], Boolean) =
-    traceAssignedFields(state, scopeTree, Set(tracked), depth = 0, Set.empty)
+  // Order-relative evidence for one sink: validation runs synchronously at the call, so only
+  // assignments and unresolved-helper escapes in the scope prefix before this sink count.
+  // Assignments after the sink cannot repair it (R2/R6); only an unresolved helper before the
+  // sink may have assigned the fields (R5). `sinkBoundary` is Present only when the traced
+  // scope is the enclosing method body itself; the scan then keeps only nodes starting before
+  // the sink in source order. Interprocedural traces pass Absent because a helper called
+  // before the sink runs to completion (whole body) before the sink executes.
+  def assignedFields(
+      state: VisitorState,
+      scopeTree: Tree,
+      tracked: VarSymbol,
+      sinkBoundary: Maybe[Tree]
+  ): (Set[String], Boolean) =
+    traceAssignedFields(state, scopeTree, Set(tracked), depth = 0, Set.empty, sinkBoundary)
 
-  // Returns the fields assigned to any tracked symbol within scope plus whether the tracked value
-  // escapes into a callee the checker cannot resolve (non-private or cross-class helper, or depth
-  // exhausted). An unresolved escape means coverage cannot be proven, so the caller must skip
-  // flagging to stay sound instead of reporting a false positive.
   def traceAssignedFields(
       state: VisitorState,
       scopeTree: Tree,
       trackedSymbols: Set[VarSymbol],
       depth: Int,
-      visitedCallees: Set[Symbol]
+      visitedCallees: Set[Symbol],
+      prefixBoundary: Maybe[Tree]
   ): (Set[String], Boolean) =
     Maybe(TreePath.getPath(state.getPath.getCompilationUnit, scopeTree)) match
       case Absent =>
         (Set.empty, false)
       case Present(scopePath) =>
-        val directFields = mutable.Set.empty[String]
-        val escapes      = mutable.ListBuffer.empty[(MethodSymbol, Int)]
+        val directFields  = mutable.Set.empty[String]
+        val escapes       = mutable.ListBuffer.empty[(MethodSymbol, Int)]
+        val boundaryStart = prefixBoundary.map(tree => ASTHelpers.getStartPosition(tree)).filter(_ >= 0)
         new TreePathScanner[Unit, Unit]:
           override def visitAssignment(assignmentTree: AssignmentTree, unused: Unit): Unit =
-            assignmentTree.getVariable match
-              case memberSelect: MemberSelectTree =>
-                if trackedSymbols.exists(symbol =>
-                    ErrorProneSupport.symbolOf(memberSelect.getExpression).contains(symbol)
-                  )
-                then directFields += memberSelect.getIdentifier.toString
-              case _ => ()
+            if !boundaryStart.exists(start => ASTHelpers.getStartPosition(assignmentTree) >= start) then
+              assignmentTree.getVariable match
+                case memberSelect: MemberSelectTree =>
+                  if trackedSymbols.exists(symbol =>
+                      ErrorProneSupport.symbolOf(memberSelect.getExpression).contains(symbol)
+                    )
+                  then directFields += memberSelect.getIdentifier.toString
+                case _ => ()
             super.visitAssignment(assignmentTree, unused)
           override def visitMethodInvocation(invocationTree: MethodInvocationTree, unused: Unit): Unit =
-            escapes ++= escapeCandidates(state, invocationTree, trackedSymbols)
+            if !boundaryStart.exists(start => ASTHelpers.getStartPosition(invocationTree) >= start) then
+              escapes ++= escapeCandidates(state, invocationTree, trackedSymbols)
             super.visitMethodInvocation(invocationTree, unused)
         .scan(scopePath, ())
 
@@ -192,7 +202,8 @@ object NotNullAssignmentTracing:
                         calleeTree.getBody,
                         trackedSymbols + parameterSymbol,
                         depth + 1,
-                        visitedCallees + calleeSymbol
+                        visitedCallees + calleeSymbol,
+                        Absent
                       )
                     )
                   case _ => Absent
