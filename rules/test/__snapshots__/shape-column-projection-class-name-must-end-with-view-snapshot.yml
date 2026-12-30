@@ -1,2 +1,38 @@
 id: shape-column-projection-class-name-must-end-with-view
-snapshots: {}
+snapshots:
+  ? |-
+    class OrderRow {
+      @Column("name")
+      String name;
+    }
+  : labels:
+    - source: |-
+        class OrderRow {
+          @Column("name")
+          String name;
+        }
+      style: primary
+      start: 0
+      end: 51
+    - source: OrderRow
+      style: secondary
+      start: 6
+      end: 14
+    - source: '@Column("name")'
+      style: secondary
+      start: 19
+      end: 34
+    - source: |-
+        @Column("name")
+          String name;
+      style: secondary
+      start: 19
+      end: 49
+    - source: |-
+        {
+          @Column("name")
+          String name;
+        }
+      style: secondary
+      start: 15
+      end: 51

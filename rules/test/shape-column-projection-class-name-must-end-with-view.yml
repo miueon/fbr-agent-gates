@@ -5,6 +5,26 @@ valid:
       @Column("name")
       String name;
     }
+  - |-
+    @Table("orders")
+    class Order {
+      @Column("name")
+      String name;
+    }
+    class OrderTableView {
+      @Column("name")
+      String name;
+    }
+  - |-
+    @Table("orders")
+    class Outer {
+      @Column("name")
+      String name;
+      static class InnerView {
+        @Column("x")
+        String x;
+      }
+    }
 invalid:
   - |-
     class OrderRow {

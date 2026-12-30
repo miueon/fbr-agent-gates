@@ -1,2 +1,35 @@
 id: shape-column-projection-must-be-in-domain-view
-snapshots: {}
+snapshots:
+  ? |-
+    package app.foo;
+    class OrderRowView {
+      @Column("name")
+      String name;
+    }
+  : labels:
+    - source: |-
+        class OrderRowView {
+          @Column("name")
+          String name;
+        }
+      style: primary
+      start: 17
+      end: 72
+    - source: '@Column("name")'
+      style: secondary
+      start: 40
+      end: 55
+    - source: |-
+        @Column("name")
+          String name;
+      style: secondary
+      start: 40
+      end: 70
+    - source: |-
+        {
+          @Column("name")
+          String name;
+        }
+      style: secondary
+      start: 36
+      end: 72

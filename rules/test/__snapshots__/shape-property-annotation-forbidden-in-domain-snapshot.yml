@@ -1,2 +1,26 @@
 id: shape-property-annotation-forbidden-in-domain
-snapshots: {}
+snapshots:
+  ? |-
+    package app.foo.domain;
+    class OrderDto {
+      @Property("name")
+      String name;
+    }
+  : labels:
+    - source: '@Property("name")'
+      style: primary
+      start: 43
+      end: 60
+    - source: package app.foo.domain;
+      style: secondary
+      start: 0
+      end: 23
+    - source: |-
+        package app.foo.domain;
+        class OrderDto {
+          @Property("name")
+          String name;
+        }
+      style: secondary
+      start: 0
+      end: 77

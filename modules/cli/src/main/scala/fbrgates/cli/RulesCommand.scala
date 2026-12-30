@@ -131,14 +131,6 @@ object RulesCommand:
     declared.toMap
   end declaredCases
 
-  private def deadAstGrepIds(activeIds: List[String]): List[String] =
-    activeIds.filter { id =>
-      RuleCorpus
-        .readResource(s"test/__snapshots__/$id-snapshot.yml")
-        .map(bytes => new String(bytes, java.nio.charset.StandardCharsets.UTF_8).contains("snapshots: {}"))
-        .getOrElse(false)
-    }
-
   private def runTestSuite()(using Frame): CliOutcome < Async =
     val failures  = ListBuffer.empty[String]
     val activeIds = activeAstGrepIds()
@@ -151,9 +143,7 @@ object RulesCommand:
     declared.keySet.foreach { id =>
       if !activeIds.contains(id) then failures += s"ast-grep: test declaration references unknown or retired rule $id"
     }
-    val deadIds = deadAstGrepIds(activeIds)
-    val liveIds = activeIds.filterNot(deadIds.contains)
-    val cases   = declared.values.sum
+    val cases = declared.values.sum
     RuleLedger.packagedRows() match
       case Absent => failures += s"ast-grep: packaged ledger resource ${RuleLedger.resourcePath} is missing"
       case Present(rows) =>
@@ -170,15 +160,10 @@ object RulesCommand:
         }
     if failures.nonEmpty then
       Sync.defer(CliOutcome(ExitCodes.FindingsAtError, Nil, failures.toList.map(line => s"fbr-gates: $line")))
-    else runEngineTests(activeIds, liveIds, deadIds, cases)
+    else runEngineTests(activeIds, cases)
   end runTestSuite
 
-  private def runEngineTests(
-      activeIds: List[String],
-      liveIds: List[String],
-      deadIds: List[String],
-      cases: Int
-  )(using Frame): CliOutcome < Async =
+  private def runEngineTests(activeIds: List[String], cases: Int)(using Frame): CliOutcome < Async =
     for
       overridePath <-
         System.env[String](ShapeEngine.overrideEnvironmentVariable).map(_.filter(_.trim.nonEmpty).map(_.trim))
@@ -186,7 +171,7 @@ object RulesCommand:
       outcome <- prepared match
         case Result.Failure(outcome) => Sync.defer(outcome)
         case Result.Success((enginePath, configPath, warningLines)) =>
-          executeEngineTests(enginePath, configPath, warningLines, activeIds, liveIds, deadIds, cases)
+          executeEngineTests(enginePath, configPath, warningLines, activeIds, cases)
     yield outcome
 
   private def regularFile(path: kyo.Path)(using Frame): Boolean < Sync =
@@ -270,8 +255,6 @@ object RulesCommand:
       configPath: Path,
       warningLines: List[String],
       activeIds: List[String],
-      liveIds: List[String],
-      deadIds: List[String],
       cases: Int
   )(using Frame): CliOutcome < Async =
     val configDir = configPath.parent.getOrElse(configPath)
@@ -282,41 +265,28 @@ object RulesCommand:
         if !version.stdout.contains(GateVersion.astGrepVersion) then
           failures += s"ast-grep: version output '${version.stdout.trim}' does not contain pinned ${GateVersion.astGrepVersion}"
       liveMaybe <-
-        if failures.isEmpty && liveIds.nonEmpty then
+        if failures.isEmpty && activeIds.nonEmpty then
           runProcess(
-            List(enginePath.toString, "test", "-c", configPath.toString, "--color=never", "-f", liveIds.mkString("|")),
+            List(enginePath.toString, "test", "-c", configPath.toString, "--color=never"),
             configDir
           ).map(Present(_))
         else Sync.defer(Absent)
       _ = liveMaybe.fold(()) { live =>
         val passedPattern = "(\\d+) passed".r
-        val passedOk = passedPattern.findFirstMatchIn(live.stdout).exists(_.group(1).toIntOption.contains(liveIds.size))
+        val passedOk =
+          passedPattern.findFirstMatchIn(live.stdout).exists(_.group(1).toIntOption.contains(activeIds.size))
         if live.exit != 0 || !passedOk then
-          failures += s"ast-grep: live ast-grep test run failed (exit ${live.exit})"
+          failures += s"ast-grep: ast-grep test run failed (exit ${live.exit})"
           (live.stdout + "\n" + live.stderr).linesIterator
             .filter(line => line.contains("FAIL") || line.startsWith("["))
             .foreach(line => failures += s"ast-grep: ${line.trim}")
-      }
-      _ <- deadIds.foldLeft((Sync.defer(()): Unit < Async)) { (acc, id) =>
-        acc.flatMap { _ =>
-          runProcess(
-            List(enginePath.toString, "test", "-c", configPath.toString, "--color=never", "-f", s"^$id$$"),
-            configDir
-          ).map { dead =>
-            val combined = dead.stdout + dead.stderr
-            if dead.exit == 0 then
-              failures += s"ast-grep: dead-classified rule $id now passes; reclassify it as live and generate its snapshot"
-            else if !combined.contains("[Missing]") || !combined.contains(s"FAIL $id") then
-              failures += s"ast-grep: dead-classified rule $id fails in an unexpected way (exit ${dead.exit})"
-          }
-        }
       }
     yield
       if failures.isEmpty then
         CliOutcome(
           ExitCodes.Clean,
           List(
-            s"ast-grep: ${activeIds.size} rules, $cases cases, ok (${liveIds.size} live, ${deadIds.size} dead-classified: ${deadIds.mkString(", ")})",
+            s"ast-grep: ${activeIds.size} rules, $cases cases, ok",
             "rule-ledger: ast-grep subset ok (java-lint/error-prone ledger rows are covered by just rules-test)"
           ),
           warningLines

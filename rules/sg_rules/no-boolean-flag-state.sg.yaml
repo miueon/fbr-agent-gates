@@ -23,3 +23,4 @@ rule:
   pattern: $FLAG = $VALUE
   inside:
     kind: if_statement
+    stopBy: end

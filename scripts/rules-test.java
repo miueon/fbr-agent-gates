@@ -27,19 +27,9 @@ import java.util.stream.Stream;
 // synthetic module source root so symbol resolution needs no application repo.
 class RulesTest {
 
-  // Rules that cannot fire on any input with the pinned ast-grep 0.45.3: their
-  // has/inside clauses cross more than one tree level without stopBy: end, which
-  // the default neighbor search never reaches. All recorded zero findings in the
-  // 004 census. The suite asserts this dead state explicitly per rule; if a rule
-  // starts firing, the harness fails and the rule must be reclassified.
-  // shape-service-forbid-thin-service-relay left this set in issue 008: its rule
-  // file was retired (the ledger records java-lint as the live owner), so it is
-  // neither active nor dead-classified anymore.
-  static final Set<String> DEAD_AST_GREP_RULES = new TreeSet<>(List.of(
-      "no-boolean-flag-state",
-      "shape-column-projection-class-name-must-end-with-view",
-      "shape-column-projection-must-be-in-domain-view",
-      "shape-property-annotation-forbidden-in-domain"));
+  // Every active ast-grep rule runs live: the suite executes the full corpus
+  // unfiltered and fails on any missed invalid case, empty snapshot, or count
+  // mismatch. No rule is classified as expected-dead.
 
   // Catalog ids with no positive fixture anywhere (no upstream fixture exists).
   // The four CoreContractRules ids are regression-tested by CoreContractSuite
@@ -118,36 +108,20 @@ class RulesTest {
     if (!version.contains("0.45.3")) {
       suite.fail("ast-grep version is '" + version + "', expected pinned 0.45.3");
     }
-    List<String> liveIds = activeIds.stream().filter(id -> !DEAD_AST_GREP_RULES.contains(id)).toList();
-    for (String id : DEAD_AST_GREP_RULES) {
-      if (!activeIds.contains(id)) suite.fail("dead-classified rule " + id + " is not an active rule");
-    }
     if (suite.failures.isEmpty()) {
-      Proc live = run(List.of("ast-grep", "test", "-c", "rules/sgconfig.yml", "--color=never",
-          "-f", String.join("|", liveIds)), root, 300);
+      Proc live = run(List.of("ast-grep", "test", "-c", "rules/sgconfig.yml", "--color=never"), root, 300);
       Matcher passed = Pattern.compile("(\\d+) passed").matcher(live.stdout());
-      boolean countOk = passed.find() && Integer.parseInt(passed.group(1)) == liveIds.size();
+      boolean found = passed.find();
+      boolean countOk = found && Integer.parseInt(passed.group(1)) == activeIds.size();
       if (live.exit() != 0 || !countOk) {
-        suite.fail("live ast-grep test run failed (exit " + live.exit() + ")");
+        suite.fail("ast-grep test run failed (exit " + live.exit() + ", executed "
+            + (found ? passed.group(1) : "?") + " of " + activeIds.size() + " rules)");
         live.stdout().lines().filter(l -> l.contains("FAIL") || l.startsWith("["))
             .forEach(l -> suite.fail("ast-grep: " + l.strip()));
       }
     }
-    for (String id : DEAD_AST_GREP_RULES) {
-      if (!declared.containsKey(id)) continue;
-      Proc dead = run(List.of("ast-grep", "test", "-c", "rules/sgconfig.yml", "--color=never",
-          "-f", "^" + id + "$"), root, 120);
-      String combined = dead.stdout() + dead.stderr();
-      if (dead.exit() == 0) {
-        suite.fail("dead-classified rule " + id + " now passes; reclassify it as live and generate its snapshot");
-      } else if (!combined.contains("[Missing]") || !combined.contains("FAIL " + id)) {
-        suite.fail("dead-classified rule " + id + " fails in an unexpected way (exit " + dead.exit() + ")");
-      }
-    }
     if (suite.failures.isEmpty()) {
-      suite.okLine = "ast-grep: " + activeIds.size() + " rules, " + cases + " cases, ok ("
-          + liveIds.size() + " live, " + DEAD_AST_GREP_RULES.size() + " dead-classified: "
-          + String.join(", ", DEAD_AST_GREP_RULES) + ")";
+      suite.okLine = "ast-grep: " + activeIds.size() + " rules, " + cases + " cases, ok";
     }
     return suite;
   }

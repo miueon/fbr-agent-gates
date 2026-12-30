@@ -12,21 +12,31 @@ constraints:
       regex: ".*View$"
 
 rule:
+  kind: class_declaration
   all:
-    - kind: program
+    - has:
+        stopBy: neighbor
+        field: name
+        kind: identifier
+        pattern: $NAME
 
     - has:
-        kind: annotation
-        pattern: "@Column($$$)"
+        stopBy: neighbor
+        field: body
+        kind: class_body
+        has:
+          stopBy: neighbor
+          kind: field_declaration
+          has:
+            stopBy: end
+            kind: annotation
+            pattern: "@Column($$$)"
 
     - not:
         has:
-          kind: annotation
-          pattern: "@Table($$$)"
-
-    - has:
-        kind: class_declaration
-        has:
-          field: name
-          kind: identifier
-          pattern: $NAME
+          stopBy: neighbor
+          kind: modifiers
+          has:
+            stopBy: neighbor
+            kind: annotation
+            pattern: "@Table($$$)"

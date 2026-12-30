@@ -7,22 +7,37 @@ message: |
 note: "Shape constraint: MySQL projections belong in ...domain.view"
 
 rule:
+  kind: class_declaration
   all:
-    - kind: program
-
     - has:
-        kind: annotation
-        pattern: "@Column($$$)"
+        stopBy: neighbor
+        field: body
+        kind: class_body
+        has:
+          stopBy: neighbor
+          kind: field_declaration
+          has:
+            stopBy: end
+            kind: annotation
+            pattern: "@Column($$$)"
 
     - not:
         has:
-          kind: annotation
-          pattern: "@Table($$$)"
+          stopBy: neighbor
+          kind: modifiers
+          has:
+            stopBy: neighbor
+            kind: annotation
+            pattern: "@Table($$$)"
 
     - not:
-        has:
-          kind: package_declaration
-          any:
-            - pattern: package $$$.domain.view;
-            - pattern: package $$$.domain.view.$$$;
+        inside:
+          kind: program
+          stopBy: end
+          has:
+            stopBy: neighbor
+            kind: package_declaration
+            any:
+              - pattern: package $$$.domain.view;
+              - pattern: package $$$.domain.view.$$$;
 

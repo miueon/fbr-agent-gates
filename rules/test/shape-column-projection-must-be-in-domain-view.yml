@@ -6,6 +6,13 @@ valid:
       @Column("name")
       String name;
     }
+  - |-
+    package app.foo;
+    @Table("orders")
+    class Order {
+      @Column("name")
+      String name;
+    }
 invalid:
   - |-
     package app.foo;

@@ -6,6 +6,14 @@ valid:
         return input;
       }
     }
+  - |-
+    class A {
+      boolean check(boolean input) {
+        boolean found = false;
+        found = true;
+        return found;
+      }
+    }
 invalid:
   - |-
     class A {
