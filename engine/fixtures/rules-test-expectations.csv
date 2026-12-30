@@ -142,9 +142,6 @@ java-lint,CoreContractValidationSentinelPositive.java,collateral,no-fully-qualif
 java-lint,CoreContractValidationSentinelNegative.java,collateral,no-fully-qualified-names-in-code,12,collateral 041 blind-spot adjudicated: error (ledger error) java.util.function FQNs in the map2 helper signature; True
 java-lint,taste/NoNarrativeClassJavadocPositive.java,collateral,top-level-type-two-consumers,6;9,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
 java-lint,taste/NoNarrativeClassJavadocNegative.java,collateral,top-level-type-two-consumers,7;10,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
-java-lint,EitherStringForbiddenNearMissNegative.java,negative,-,-,removed 043: orphan imported by ISSUE-005 with no catalog rule owner; recorded rationale replaces orphan-kind row
-java-lint,EitherStringForbiddenNegative.java,negative,-,-,removed 043: orphan imported by ISSUE-005 with no catalog rule owner; recorded rationale replaces orphan-kind row
-java-lint,EitherStringForbiddenPositive.java,negative,-,-,removed 043: orphan imported by ISSUE-005 with no catalog rule owner; recorded rationale replaces orphan-kind row
 java-lint,FixtureBindModule.java,support,managed-owner-no-static-method,-,
 java-lint,FullyQualifiedNamesImportOnlyNegative.java,negative,no-fully-qualified-names-in-code,-,
 java-lint,FullyQualifiedNamesLiteralMentionNegative.java,negative,no-fully-qualified-names-in-code,-,
@@ -523,9 +520,6 @@ java-lint,DuplicateNestedTypePositive.java,collateral,top-level-type-two-consume
 java-lint,DuplicateNestedTypeSmallNegative.java,collateral,top-level-type-two-consumers,1,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
 java-lint,DuplicateNestedTypeSmallTwinNegative.java,collateral,top-level-type-two-consumers,1,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
 java-lint,DuplicateNestedTypeTwin.java,collateral,top-level-type-two-consumers,1,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
-java-lint,EitherStringForbiddenNearMissNegative.java,collateral,top-level-type-two-consumers,3,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
-java-lint,EitherStringForbiddenNegative.java,collateral,top-level-type-two-consumers,1;7;10,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
-java-lint,EitherStringForbiddenPositive.java,collateral,top-level-type-two-consumers,1;7,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
 java-lint,EnumDualContractAnnotationsNegative.java,collateral,top-level-type-two-consumers,1,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
 java-lint,EnumDualContractAnnotationsPositive.java,collateral,top-level-type-two-consumers,1;4,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
 java-lint,EnumRedundantNameAccessorNegative.java,collateral,top-level-type-two-consumers,1;8,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True

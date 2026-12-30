@@ -15,7 +15,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
-// Rule regression harness (issue 007). One command, three suites:
+// Rule regression harness (issue 007). One command, five suites:
+//   attribution-probe 043 permanent counterexample for rule-attribution validation
 //   ast-grep    rules/test declarations + snapshots, completeness over rules/sg_rules
 //   java-lint   engine/fixtures/java-lint batch against rules-test-expectations.csv
 //   error-prone engine/fixtures/error-prone batch against the same expectations file
@@ -32,8 +33,7 @@ class RulesTest {
   // mismatch. No rule is classified as expected-dead.
 
   // Catalog ids with no positive fixture anywhere (no upstream fixture exists).
-  // The four CoreContractRules ids are regression-tested by CoreContractSuite
-  // in cli-test instead of the engine fixture batch.
+  // Empty since 043: every catalog id owns an executing packaged witness.
   static final Set<String> JL_UNCOVERED = new TreeSet<>(List.of());
   static final Set<String> EP_UNCOVERED = new TreeSet<>(List.of());
 
@@ -73,6 +73,7 @@ class RulesTest {
     scratchDir = Files.createTempDirectory("gates-rules-test-");
     List<Suite> suites = new ArrayList<>();
     try {
+      suites.add(attributionProbeSuite(root));
       suites.add(astGrepSuite(root));
       suites.add(javaLintSuite(root));
       suites.add(errorProneSuite(root));
@@ -328,11 +329,18 @@ class RulesTest {
   }
 
   static List<Expectation> expectations(String engine, Path root, Suite suite) throws IOException {
-    Path file = root.resolve("engine/fixtures/rules-test-expectations.csv");
+    List<Expectation> rows = new ArrayList<>();
+    for (Expectation row : readExpectationRows(root.resolve("engine/fixtures/rules-test-expectations.csv"), suite)) {
+      if (row.engine().equals(engine)) rows.add(row);
+    }
+    return rows;
+  }
+
+  static List<Expectation> readExpectationRows(Path file, Suite suite) throws IOException {
     List<Expectation> rows = new ArrayList<>();
     List<String> lines = Files.readString(file).lines().toList();
     if (lines.isEmpty() || !lines.get(0).equals("engine,file,kind,rule,lines,note")) {
-      suite.fail(engine + ": expectations header mismatch in rules-test-expectations.csv");
+      suite.fail("expectations header mismatch in " + file.getFileName());
       return rows;
     }
     for (int i = 1; i < lines.size(); i++) {
@@ -340,10 +348,9 @@ class RulesTest {
       if (line.isBlank()) continue;
       String[] f = line.split(",", -1);
       if (f.length != 6) {
-        suite.fail(engine + ": malformed expectations row " + (i + 1) + " in rules-test-expectations.csv");
+        suite.fail("malformed expectations row " + (i + 1) + " in " + file.getFileName());
         continue;
       }
-      if (!f[0].equals(engine)) continue;
       List<Integer> expected = new ArrayList<>();
       if (!f[4].equals("-")) {
         for (String n : f[4].split(";")) expected.add(Integer.parseInt(n));
@@ -420,6 +427,83 @@ class RulesTest {
     }
   }
 
+  // Attribution law (issue 043 ruling ②): every expectation row, of every kind in
+  // either engine, must name a rule from the same-engine catalog. Empty and "-"
+  // rules are rejected outright: a rule-less row is skipped by found-vs-expected
+  // matching, so it can neither be satisfied nor refuted by engine output.
+  static boolean attributionValid(Expectation row, List<String> catalog) {
+    return !row.rule().isEmpty() && !row.rule().equals("-") && catalog.contains(row.rule());
+  }
+
+  // Permanent counterexample (issue 043 ruling ③): the committed probe rows under
+  // engine/fixtures/probe-attribution/ are driven through the same
+  // compareExpectations validation the engine suites use, on synthetic roots.
+  // The unowned probe row must be rejected and the valid control must pass;
+  // removing or weakening attribution validation therefore fails this suite on
+  // every run, naming the probe fixture. Probe fixtures live outside the staged
+  // fixture roots, so clean runs never scan them.
+  static Suite attributionProbeSuite(Path root) throws Exception {
+    Suite suite = new Suite("attribution-probe");
+    Path probeDir = root.resolve("engine/fixtures/probe-attribution");
+    List<Expectation> rows = readExpectationRows(probeDir.resolve("attribution-probe-expectations.csv"), suite);
+    List<String> catalog = javaLintCatalogIds(root);
+    Expectation probe = null;
+    Expectation control = null;
+    for (Expectation row : rows) {
+      if (row.file().equals("AttributionProbeUnownedNegative.java")) {
+        if (probe != null) suite.fail("attribution-probe: duplicate probe row for " + row.file());
+        probe = row;
+      } else if (row.file().equals("AttributionControlNegative.java")) {
+        if (control != null) suite.fail("attribution-probe: duplicate control row for " + row.file());
+        control = row;
+      } else {
+        suite.fail("attribution-probe: unclassified probe row for " + row.file()
+            + " (rule '" + row.rule() + "', kind " + row.kind() + ")");
+      }
+    }
+    if (probe == null) {
+      suite.fail("attribution-probe: missing probe row for AttributionProbeUnownedNegative.java in attribution-probe-expectations.csv");
+    }
+    if (control == null) {
+      suite.fail("attribution-probe: missing control row for AttributionControlNegative.java in attribution-probe-expectations.csv");
+    }
+    if (probe != null) checkAttributionOutcome(probeDir, probe, catalog, suite, true);
+    if (control != null) checkAttributionOutcome(probeDir, control, catalog, suite, false);
+    if (suite.failures.isEmpty()) {
+      suite.okLine = "attribution-probe: unowned probe rejected, valid control accepted, ok";
+    }
+    return suite;
+  }
+
+  static void checkAttributionOutcome(Path probeDir, Expectation row, List<String> catalog, Suite suite, boolean expectRejection) throws Exception {
+    String label = expectRejection ? "probe" : "control";
+    Path source = probeDir.resolve(row.file());
+    if (!Files.isRegularFile(source)) {
+      suite.fail("attribution-probe: missing committed probe fixture " + row.file());
+      return;
+    }
+    Path synthRoot = scratchDir.resolve("attribution-" + label + "-root");
+    Path fixtureDir = synthRoot.resolve("engine/fixtures/java-lint");
+    Files.createDirectories(fixtureDir);
+    Files.copy(source, fixtureDir.resolve(row.file()));
+    Set<String> uncoveredAllowed = new TreeSet<>(catalog);
+    if ((row.kind().equals("positive") || row.kind().equals("support")) && !row.lines().isEmpty()) {
+      uncoveredAllowed.remove(row.rule());
+    }
+    Suite inner = new Suite("attribution-synthetic");
+    compareExpectations("java-lint", List.of(row), catalog, uncoveredAllowed, List.of(), synthRoot, inner);
+    if (expectRejection) {
+      boolean rejected = inner.failures.stream().anyMatch(f -> f.contains(row.file()) && f.contains("unattributed"));
+      if (!rejected) {
+        suite.fail("attribution-probe: probe fixture " + row.file() + " row (rule '" + row.rule()
+            + "', kind " + row.kind() + ") was not rejected by attribution validation; validation removed or weakened");
+      }
+    } else if (!inner.failures.isEmpty()) {
+      suite.fail("attribution-probe: control fixture " + row.file() + " row (rule '" + row.rule()
+          + "', kind " + row.kind() + ") was rejected by attribution validation: " + String.join(" | ", inner.failures));
+    }
+  }
+
   static int compareExpectations(String engine, List<Expectation> rows, List<String> catalog,
       Set<String> uncoveredAllowed, List<Diagnostic> actual,
       Path root, Suite suite) throws IOException {
@@ -437,8 +521,10 @@ class RulesTest {
       if (!Files.isRegularFile(fixtureRoot.resolve(row.file()))) {
         suite.fail(engine + ": expectation names missing fixture " + row.file());
       }
-      if (!row.rule().equals("-") && !catalog.contains(row.rule())) {
-        suite.fail(engine + ": expectation names unknown rule " + row.rule() + " for " + row.file());
+      if (!attributionValid(row, catalog)) {
+        suite.fail(engine + ": expectation for " + row.file() + " has unattributed rule '"
+            + (row.rule().isEmpty() ? "<empty>" : row.rule()) + "' (kind " + row.kind()
+            + "); every " + engine + " row must name a rule in the " + engine + " catalog");
       }
       if (row.kind().equals("positive") && row.lines().isEmpty()) {
         suite.fail(engine + ": positive expectation without lines for " + row.file() + " rule " + row.rule());

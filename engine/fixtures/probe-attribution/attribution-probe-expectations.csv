@@ -1,0 +1,3 @@
+engine,file,kind,rule,lines,note
+java-lint,AttributionProbeUnownedNegative.java,negative,-,-,043 permanent counterexample: unowned row must be rejected by attribution validation
+java-lint,AttributionControlNegative.java,negative,no-identity-switch,-,043 control: valid attribution must pass attribution validation
