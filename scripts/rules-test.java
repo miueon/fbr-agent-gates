@@ -36,8 +36,7 @@ class RulesTest {
   // in cli-test instead of the engine fixture batch.
   static final Set<String> JL_UNCOVERED = new TreeSet<>(List.of(
       "no-identity-switch", "no-manual-result-unpacking", "no-result-on-wire", "no-validation-present-sentinel"));
-  static final Set<String> EP_UNCOVERED = new TreeSet<>(List.of(
-      "NO_IMPERATIVE_FOR_LOOPS", "NO_SYSTEM_OUT_IN_PRODUCTION"));
+  static final Set<String> EP_UNCOVERED = new TreeSet<>(List.of());
 
   record Proc(int exit, String stdout, String stderr) {}
 

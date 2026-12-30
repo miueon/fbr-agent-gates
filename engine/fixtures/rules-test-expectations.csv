@@ -1,6 +1,8 @@
 engine,file,kind,rule,lines,note
 error-prone,BooleanFlagStateNegative.java,negative,no-boolean-flag-state,-,
 error-prone,BooleanFlagStatePositive.java,positive,no-boolean-flag-state,5,
+error-prone,ImperativeForLoopNegative.java,negative,NO_IMPERATIVE_FOR_LOOPS,-,clean control: stream and IntStream pipelines instead of imperative index loops
+error-prone,ImperativeForLoopPositive.java,positive,NO_IMPERATIVE_FOR_LOOPS,6;14;21;30,classic index for loops fire at each loop line
 error-prone,ExceptionContractInheritedNegative.java,negative,no-misplaced-owned-exception,-,
 error-prone,ExceptionContractInheritedNegative.java,negative,no-owned-exception-without-errorcode,-,
 error-prone,ExceptionContractNegative.java,negative,no-misplaced-owned-exception,-,
@@ -11,6 +13,8 @@ error-prone,MutableAccumulatorNegative.java,negative,no-mutable-accumulator,-,
 error-prone,MutableAccumulatorPositive.java,positive,no-mutable-accumulator,6,
 error-prone,MutationOnlyLocalNegative.java,negative,no-mutation-only-local,-,
 error-prone,MutationOnlyLocalPositive.java,positive,no-mutation-only-local,6;13;20,
+error-prone,SystemOutInProductionNegative.java,negative,NO_SYSTEM_OUT_IN_PRODUCTION,-,clean control without any console printing
+error-prone,SystemOutInProductionPositive.java,positive,NO_SYSTEM_OUT_IN_PRODUCTION,3;7;11;15,System.out/err println and print each fire independently
 error-prone,NotNullFieldUnassignedConditionalUpdateNegative.java,negative,no-notnull-field-unassigned-before-validation,-,
 error-prone,NotNullFieldUnassignedBeforePublishConditionalNegative.java,negative,no-notnull-field-unassigned-before-validation,-,
 error-prone,NotNullFieldUnassignedBeforePublishNegative.java,negative,no-notnull-field-unassigned-before-validation,-,
