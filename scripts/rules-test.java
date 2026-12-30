@@ -41,7 +41,9 @@ class RulesTest {
 
   record Proc(int exit, String stdout, String stderr) {}
 
-  record Expectation(String engine, String file, String kind, String rule, TreeSet<Integer> lines) {}
+  record Expectation(String engine, String file, String kind, String rule, List<Integer> lines, String note) {}
+
+  record Diagnostic(String file, int line, String rule, String severity) {}
 
   static final class Suite {
     final String name;
@@ -187,24 +189,16 @@ class RulesTest {
     Suite suite = new Suite("java-lint");
     List<String> catalog = javaLintCatalogIds(root);
     List<Expectation> expectations = expectations("java-lint", root, suite);
+    Map<String, String> ledgerSeverity = ledgerSeverity(root, suite);
     Path stage = stageFixtureRoot(root, "java-lint", "java-lint");
     List<String> files = fixtureFiles(stage, "java-lint");
-    Map<String, Map<String, TreeSet<Integer>>> actual = new TreeMap<>();
+    List<Diagnostic> actual = new ArrayList<>();
     Path jar = packagedJar(root, suite);
     if (jar == null) return suite;
     List<String> args = new ArrayList<>(files);
     Proc proc = runJavaLint(jar, args, stage, 900);
-    Pattern finding = Pattern.compile("^tools/fixtures/java-lint/([^:]+):(\\d+): (\\S+) \\(([a-z]+), java-lint\\)");
-    for (String line : proc.stdout().split("\\n")) {
-      Matcher m = finding.matcher(line);
-      if (m.find()) {
-        actual.computeIfAbsent(m.group(1), k -> new TreeMap<>())
-            .computeIfAbsent(m.group(3), k -> new TreeSet<>()).add(Integer.parseInt(m.group(2)));
-      }
-    }
-    for (String line : proc.stderr().split("\\n")) {
-      if (line.startsWith("error:")) suite.fail("java-lint engine error: " + line);
-    }
+    Pattern finding = Pattern.compile("^tools/fixtures/java-lint/([^:]+):(\\d+): (\\S+) \\(([a-z]+), java-lint\\) (.*)$");
+    parseDiagnostics("java-lint", proc, finding, catalog, ledgerSeverity, files.size(), actual, suite);
     int cases = compareExpectations("java-lint", expectations, catalog, JL_UNCOVERED, actual, root, suite);
     if (suite.failures.isEmpty()) {
       suite.okLine = "java-lint: " + catalog.size() + " rules, " + files.size() + " files, " + cases
@@ -218,31 +212,18 @@ class RulesTest {
     List<String> catalog = catalogIds(root.resolve("modules/engine/src/main/scala/com/mylocal/errorprone/ErrorProneLocal.scala"),
         Pattern.compile("displayId = \"([^\"]+)\""));
     List<Expectation> expectations = expectations("error-prone", root, suite);
+    Map<String, String> ledgerSeverity = ledgerSeverity(root, suite);
     Path stage = stageFixtureRoot(root, "error-prone", "error-prone");
     stageStubs(stage);
     List<String> files = fixtureFiles(stage, "error-prone");
-    Map<String, Map<String, TreeSet<Integer>>> actual = new TreeMap<>();
+    List<Diagnostic> actual = new ArrayList<>();
     Path jar = packagedJar(root, suite);
     if (jar == null) return suite;
     List<String> args = new ArrayList<>(List.of("--module", ":backend:fixtures"));
     args.addAll(files);
     Proc proc = runErrorProne(jar, args, stage, 900);
-    Pattern finding = Pattern.compile("^tools/fixtures/error-prone/(.+):(\\d+): (\\S+) \\(([a-z]+), error-prone\\)");
-    for (String line : proc.stdout().split("\\n")) {
-      Matcher m = finding.matcher(line);
-      if (m.find()) {
-        String display = m.group(3);
-        if (!catalog.contains(display)) {
-          suite.fail("error-prone unmapped check " + display + " in " + m.group(1) + ":" + m.group(2));
-          continue;
-        }
-        actual.computeIfAbsent(m.group(1), k -> new TreeMap<>())
-            .computeIfAbsent(display, k -> new TreeSet<>()).add(Integer.parseInt(m.group(2)));
-      }
-    }
-    for (String line : proc.stderr().split("\\n")) {
-      if (line.startsWith("error:")) suite.fail("error-prone engine error: " + line.replace(stage.toString(), "<tmp>"));
-    }
+    Pattern finding = Pattern.compile("^tools/fixtures/error-prone/(.+):(\\d+): (\\S+) \\(([a-z]+), error-prone\\) (.*)$");
+    parseDiagnostics("error-prone", proc, finding, catalog, ledgerSeverity, files.size(), actual, suite);
     int cases = compareExpectations("error-prone", expectations, catalog, EP_UNCOVERED, actual, root, suite);
     if (suite.failures.isEmpty()) {
       suite.okLine = "error-prone: " + catalog.size() + " checks, " + files.size() + " files, " + cases
@@ -365,17 +346,84 @@ class RulesTest {
         continue;
       }
       if (!f[0].equals(engine)) continue;
-      TreeSet<Integer> expected = new TreeSet<>();
+      List<Integer> expected = new ArrayList<>();
       if (!f[4].equals("-")) {
         for (String n : f[4].split(";")) expected.add(Integer.parseInt(n));
       }
-      rows.add(new Expectation(f[0], f[1], f[2], f[3], expected));
+      rows.add(new Expectation(f[0], f[1], f[2], f[3], expected, f[5]));
     }
     return rows;
   }
 
+  static Map<String, String> ledgerSeverity(Path root, Suite suite) throws IOException {
+    Map<String, String> severity = new TreeMap<>();
+    List<String> lines = Files.readString(root.resolve("rules/rule-ledger.csv")).lines().toList();
+    for (int i = 1; i < lines.size(); i++) {
+      String line = lines.get(i);
+      if (line.isBlank()) continue;
+      String[] f = line.split(",", 6);
+      if (f.length != 6 || !f[3].equals("live")) continue;
+      String prev = severity.putIfAbsent(f[1] + "|" + f[0], f[2]);
+      if (prev != null && !prev.equals(f[2])) {
+        suite.fail("rule-ledger: conflicting severities for " + f[1] + " rule " + f[0]);
+      }
+    }
+    return severity;
+  }
+
+  static void parseDiagnostics(String engine, Proc proc, Pattern finding, List<String> catalog,
+      Map<String, String> ledgerSeverity, int fixtureCount, List<Diagnostic> actual, Suite suite) {
+    String stdout = proc.stdout();
+    List<String> outLines = stdout.isEmpty() ? List.of() : List.of(stdout.split("\\n", -1));
+    int unparsed = 0;
+    List<String> samples = new ArrayList<>();
+    for (String line : outLines) {
+      if (line.isBlank()) continue;
+      Matcher m = finding.matcher(line);
+      if (m.find()) {
+        String rule = m.group(3);
+        String severity = m.group(4);
+        int lineNo = Integer.parseInt(m.group(2));
+        if (!catalog.contains(rule)) {
+          suite.fail(engine + ": unmapped diagnostic rule " + rule + " in " + m.group(1) + ":" + m.group(2));
+          continue;
+        }
+        String ledger = ledgerSeverity.get(engine + "|" + rule);
+        if (ledger == null) {
+          suite.fail(engine + ": diagnostic rule " + rule + " has no live ledger severity");
+        } else if (!ledger.equals(severity)) {
+          suite.fail(engine + ": severity mismatch for " + rule + " in " + m.group(1) + ":" + m.group(2)
+              + " expected " + ledger + " but found " + severity);
+        }
+        actual.add(new Diagnostic(m.group(1), lineNo, rule, severity));
+      } else {
+        unparsed++;
+        if (samples.size() < 3) samples.add(line.strip());
+      }
+    }
+    if (unparsed > 0) {
+      suite.fail(engine + ": parser completeness: " + unparsed + " unparsed stdout line(s), first: " + samples);
+    }
+    if (!stdout.isEmpty() && !stdout.endsWith("\n")) {
+      suite.fail(engine + ": parser completeness: stdout does not end with newline (possible truncation)");
+    }
+    boolean hasError = actual.stream().anyMatch(d -> d.severity().equals("error"));
+    int expectedExit = hasError ? 1 : 0;
+    if (proc.exit() != expectedExit) {
+      suite.fail(engine + ": exit-semantics mismatch: exit " + proc.exit() + " with "
+          + actual.size() + " diagnostic(s), " + (hasError ? "error present" : "no error")
+          + "; expected exit " + expectedExit);
+    }
+    if (fixtureCount == 0) {
+      suite.fail(engine + ": zero execution: no fixture files staged");
+    }
+    for (String line : proc.stderr().split("\\n")) {
+      if (line.startsWith("error:")) suite.fail(engine + " engine error: " + line);
+    }
+  }
+
   static int compareExpectations(String engine, List<Expectation> rows, List<String> catalog,
-      Set<String> uncoveredAllowed, Map<String, Map<String, TreeSet<Integer>>> actual,
+      Set<String> uncoveredAllowed, List<Diagnostic> actual,
       Path root, Suite suite) throws IOException {
     Path fixtureRoot = root.resolve("engine/fixtures/" + engine);
     Set<String> classified = new TreeSet<>();
@@ -400,8 +448,14 @@ class RulesTest {
       if (row.kind().equals("negative") && !row.lines().isEmpty()) {
         suite.fail(engine + ": negative expectation with lines for " + row.file() + " rule " + row.rule());
       }
+      if (row.kind().equals("collateral") && row.note().isBlank()) {
+        suite.fail(engine + ": collateral expectation without adjudication note for " + row.file() + " rule " + row.rule());
+      }
+      if (row.kind().equals("collateral") && row.lines().isEmpty()) {
+        suite.fail(engine + ": collateral expectation without lines for " + row.file() + " rule " + row.rule());
+      }
       switch (row.kind()) {
-        case "positive", "negative", "support", "defect", "orphan" -> {}
+        case "positive", "negative", "support", "defect", "collateral" -> {}
         default -> suite.fail(engine + ": unknown kind " + row.kind() + " for " + row.file());
       }
     }
@@ -411,12 +465,33 @@ class RulesTest {
         if (!classified.contains(rel)) suite.fail(engine + ": fixture " + rel + " has no expectation row");
       }
     }
+    Map<String, List<Integer>> actualByKey = new TreeMap<>();
+    for (Diagnostic d : actual) {
+      actualByKey.computeIfAbsent(d.file() + "|" + d.rule(), k -> new ArrayList<>()).add(d.line());
+    }
+    for (List<Integer> found : actualByKey.values()) found.sort(null);
     for (Expectation row : byKey.values()) {
       if (row.rule().equals("-")) continue;
-      TreeSet<Integer> found = actual.getOrDefault(row.file(), Map.of()).getOrDefault(row.rule(), new TreeSet<>());
-      if (!found.equals(row.lines())) {
+      List<Integer> found = new ArrayList<>(actualByKey.getOrDefault(row.file() + "|" + row.rule(), List.of()));
+      List<Integer> expected = new ArrayList<>(row.lines());
+      expected.sort(null);
+      if (!found.equals(expected)) {
         suite.fail(engine + ": " + row.file() + ": rule " + row.rule() + " expected lines "
-            + row.lines() + " but found " + found);
+            + expected + " but found " + found);
+      }
+    }
+    for (Map.Entry<String, List<Integer>> entry : actualByKey.entrySet()) {
+      String key = entry.getKey();
+      int sep = key.lastIndexOf('|');
+      String file = key.substring(0, sep);
+      String rule = key.substring(sep + 1);
+      Expectation row = byKey.get(key);
+      if (row == null) {
+        suite.fail(engine + ": unexpected diagnostic (no expectation) " + file + " rule " + rule
+            + " lines " + entry.getValue());
+      } else if (row.kind().equals("negative") && !entry.getValue().isEmpty()) {
+        suite.fail(engine + ": negative fixture " + file + " rule " + rule + " fired at " + entry.getValue()
+            + " but expectation declares silence");
       }
     }
     Set<String> covered = new TreeSet<>();
@@ -452,6 +527,7 @@ class RulesTest {
 
   static List<String> fixtureFiles(Path stage, String engine) throws IOException {
     Path base = stage.resolve("tools/fixtures/" + engine);
+    if (!Files.isDirectory(base)) return List.of();
     try (Stream<Path> stream = Files.walk(base)) {
       return stream.filter(p -> p.getFileName().toString().endsWith(".java"))
           .sorted()
