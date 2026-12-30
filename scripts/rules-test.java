@@ -1,4 +1,7 @@
 import java.io.IOException;
+import java.io.InputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -53,11 +56,36 @@ class RulesTest {
 
   static int procCounter;
   static Path scratchDir;
+  static Path candidateJar;
+  static String candidateJarSha256;
+
+  // Candidate mode (issue 040): --candidate-jar and --candidate-jar-sha256 must
+  // be given together. The oracle then runs against that exact jar, verified by
+  // digest; newest-mtime selection and source-freshness are never consulted.
+  // There is deliberately no flag or env that skips verification.
+  static boolean parseCandidateArgs(String[] args) {
+    for (int i = 0; i < args.length; i++) {
+      if (args[i].equals("--candidate-jar") && i + 1 < args.length) {
+        candidateJar = Path.of(args[++i]).toAbsolutePath().normalize();
+      } else if (args[i].equals("--candidate-jar-sha256") && i + 1 < args.length) {
+        candidateJarSha256 = args[++i];
+      } else {
+        System.out.println("rules-test: FAIL unknown or incomplete argument '" + args[i]
+            + "'; supported: --candidate-jar <path> --candidate-jar-sha256 <hex>");
+        return false;
+      }
+    }
+    if ((candidateJar == null) != (candidateJarSha256 == null)) {
+      System.out.println("rules-test: FAIL --candidate-jar and --candidate-jar-sha256 must be given together");
+      return false;
+    }
+    return true;
+  }
 
   public static void main(String[] args) {
     int exit;
     try {
-      exit = run();
+      exit = parseCandidateArgs(args) ? run() : 1;
     } catch (Exception e) {
       System.out.println("rules-test: FAIL " + e.getClass().getSimpleName() + ": " + sanitize(String.valueOf(e.getMessage()), null));
       exit = 1;
@@ -672,7 +700,37 @@ class RulesTest {
   // java-lint (issue 011) and error-prone (issue 012) are absorbed into the Kyo CLI:
   // the suites run the packaged jar's subcommands so they exercise the same
   // entrypoint a user would.
+  static String sha256Hex(Path file) throws IOException {
+    MessageDigest digest;
+    try {
+      digest = MessageDigest.getInstance("SHA-256");
+    } catch (NoSuchAlgorithmException e) {
+      throw new IOException("SHA-256 unavailable", e);
+    }
+    try (InputStream in = Files.newInputStream(file)) {
+      byte[] buffer = new byte[65536];
+      int read;
+      while ((read = in.read(buffer)) >= 0) digest.update(buffer, 0, read);
+    }
+    StringBuilder hex = new StringBuilder();
+    for (byte b : digest.digest()) hex.append(String.format("%02x", b));
+    return hex.toString();
+  }
+
   static Path packagedJar(Path root, Suite suite) throws IOException {
+    if (candidateJar != null) {
+      if (!Files.isRegularFile(candidateJar)) {
+        suite.fail(suite.name + " suite candidate jar missing: " + candidateJar);
+        return null;
+      }
+      String actual = sha256Hex(candidateJar);
+      if (!actual.equals(candidateJarSha256)) {
+        suite.fail(suite.name + " suite candidate jar digest mismatch for " + candidateJar
+            + ": expected sha256 " + candidateJarSha256 + ", actual sha256 " + actual);
+        return null;
+      }
+      return candidateJar;
+    }
     Path target = root.resolve("modules/cli/target");
     Path jar = null;
     if (Files.isDirectory(target)) {
