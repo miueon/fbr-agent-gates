@@ -120,9 +120,31 @@ java-lint,DuplicateNestedTypePositive.java,positive,duplicate-nested-type-across
 java-lint,DuplicateNestedTypeSmallNegative.java,negative,duplicate-nested-type-across-files,-,
 java-lint,DuplicateNestedTypeSmallTwinNegative.java,negative,duplicate-nested-type-across-files,-,
 java-lint,DuplicateNestedTypeTwin.java,support,duplicate-nested-type-across-files,2,
-java-lint,EitherStringForbiddenNearMissNegative.java,negative,-,-,041 strict oracle: orphan files assert zero findings for every rule; Either* types fire only top-level-type-two-consumers which is recorded as collateral rows
-java-lint,EitherStringForbiddenNegative.java,negative,-,-,041 strict oracle: orphan files assert zero findings for every rule; Either* types fire only top-level-type-two-consumers which is recorded as collateral rows
-java-lint,EitherStringForbiddenPositive.java,negative,-,-,041 strict oracle: orphan files assert zero findings for every rule; Either* types fire only top-level-type-two-consumers which is recorded as collateral rows
+java-lint,CoreContractResultWirePositive.java,positive,no-result-on-wire,2;5,Property field and POST endpoint carrying Result fire at 2 and 5
+java-lint,CoreContractResultWireNegative.java,negative,no-result-on-wire,-,internal-only Result signatures stay silent
+java-lint,CoreContractManualUnpackPositive.java,positive,no-manual-result-unpacking,3;10,Result.Success value() and Validation.Invalid errors() instanceof unpacking both fire
+java-lint,CoreContractManualUnpackNegative.java,negative,no-manual-result-unpacking,-,type test without payload extraction stays silent
+java-lint,CoreContractValidationSentinelPositive.java,positive,no-validation-present-sentinel,3;7,map2 and map3 discarded present tokens fire at 3 and 7
+java-lint,CoreContractValidationSentinelNegative.java,negative,no-validation-present-sentinel,-,lambda consumes its positional parameter so stays silent
+java-lint,CoreContractIdentitySwitchPositive.java,positive,no-identity-switch,3,switch whose every arm yields the selector fires at 3
+java-lint,CoreContractIdentitySwitchNegative.java,negative,no-identity-switch,-,arms yield distinct values so stay silent
+java-lint,CoreContractResultWirePositive.java,collateral,top-level-type-two-consumers,1,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
+java-lint,CoreContractResultWireNegative.java,collateral,top-level-type-two-consumers,1,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
+java-lint,CoreContractManualUnpackPositive.java,collateral,top-level-type-two-consumers,1;25,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
+java-lint,CoreContractManualUnpackNegative.java,collateral,top-level-type-two-consumers,1,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
+java-lint,CoreContractValidationSentinelPositive.java,collateral,top-level-type-two-consumers,1,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
+java-lint,CoreContractValidationSentinelNegative.java,collateral,top-level-type-two-consumers,1,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
+java-lint,CoreContractIdentitySwitchPositive.java,collateral,top-level-type-two-consumers,1,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
+java-lint,CoreContractIdentitySwitchNegative.java,collateral,top-level-type-two-consumers,1,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
+java-lint,CoreContractManualUnpackPositive.java,collateral,no-fully-qualified-names-in-code,3;3;10;10,collateral 041 blind-spot adjudicated: error (ledger error) type.-prefixed Result and Validation fixture types fire FQN checks at their instanceof sites; True
+java-lint,CoreContractManualUnpackNegative.java,collateral,no-fully-qualified-names-in-code,3;3;6,collateral 041 blind-spot adjudicated: error (ledger error) type.-prefixed Result and Validation fixture types fire FQN checks at their instanceof sites; True
+java-lint,CoreContractValidationSentinelPositive.java,collateral,no-fully-qualified-names-in-code,12;16,collateral 041 blind-spot adjudicated: error (ledger error) java.util.function FQNs in the map2/map3 helper signatures; True
+java-lint,CoreContractValidationSentinelNegative.java,collateral,no-fully-qualified-names-in-code,12,collateral 041 blind-spot adjudicated: error (ledger error) java.util.function FQNs in the map2 helper signature; True
+java-lint,taste/NoNarrativeClassJavadocPositive.java,collateral,top-level-type-two-consumers,6;9,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
+java-lint,taste/NoNarrativeClassJavadocNegative.java,collateral,top-level-type-two-consumers,7;10,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
+java-lint,EitherStringForbiddenNearMissNegative.java,negative,-,-,removed 043: orphan imported by ISSUE-005 with no catalog rule owner; recorded rationale replaces orphan-kind row
+java-lint,EitherStringForbiddenNegative.java,negative,-,-,removed 043: orphan imported by ISSUE-005 with no catalog rule owner; recorded rationale replaces orphan-kind row
+java-lint,EitherStringForbiddenPositive.java,negative,-,-,removed 043: orphan imported by ISSUE-005 with no catalog rule owner; recorded rationale replaces orphan-kind row
 java-lint,FixtureBindModule.java,support,managed-owner-no-static-method,-,
 java-lint,FullyQualifiedNamesImportOnlyNegative.java,negative,no-fully-qualified-names-in-code,-,
 java-lint,FullyQualifiedNamesLiteralMentionNegative.java,negative,no-fully-qualified-names-in-code,-,
@@ -167,7 +189,7 @@ java-lint,NoRedundantBlankHelperPositive.java,positive,no-redundant-blank-helper
 java-lint,NoRedundantNullabilityMethodReferenceNegative.java,negative,no-redundant-nullability-on-proven-notnull,-,
 java-lint,NoRedundantNullabilityOnProvenNotNullNegative.java,negative,no-redundant-nullability-on-proven-notnull,-,
 java-lint,NoRedundantNullabilityOnProvenNotNullPositive.java,positive,no-redundant-nullability-on-proven-notnull,4;11;20;30;35;40;46,
-java-lint,NoRedundantNullabilityPublicClosedPositive.java,defect,no-redundant-nullability-on-proven-notnull,-,computeParameterProvenance short-circuits public methods before closureCallerProvenance; positive fixture cannot fire in any mode
+java-lint,NoRedundantNullabilityPublicOpenSilent.java,negative,no-redundant-nullability-on-proven-notnull,-,043 open-world contract: public methods have an open caller set so nullness is never proven and the redundant check stays silent
 java-lint,NoRedundantNullabilityPublicOpenNegative.java,negative,no-redundant-nullability-on-proven-notnull,-,
 java-lint,NoSystemOutNegative.java,negative,NO_SYSTEM_OUT,-,
 java-lint,NoSystemOutPositive.java,positive,NO_SYSTEM_OUT,3;4,
@@ -222,7 +244,7 @@ java-lint,ServiceNamingManagedPostfixPositive.java,positive,service-owner-naming
 java-lint,ServiceNamingStaticServicePostfixPositive.java,positive,service-owner-naming-grammar,3,
 java-lint,ServiceNamingUnapprovedPostfixPositive.java,positive,service-owner-naming-grammar,3,
 java-lint,ServiceValueTypeFactoryNegative.java,negative,managed-owner-no-static-method,-,
-java-lint,SingleDocWriteInLoopCandidate.java,support,single-doc-write-in-loop-candidate,15;25;34;42;44;58,DB-LINT-01: collection.update in loop is candidate-only (no same-kind batch API)
+java-lint,SingleDocWriteInLoopCandidate.java,positive,single-doc-write-in-loop-candidate,15;25;34;42;44;58,DB-LINT-01: collection.update in loop is candidate-only (no same-kind batch API); packaged witness promoted from support by 043
 java-lint,SingleDocWriteInLoopNegative.java,negative,no-single-doc-write-in-loop,-,
 java-lint,SingleDocWriteInLoopPositive.java,positive,no-single-doc-write-in-loop,14;20;27;40;52,
 java-lint,SingleDocWriteInLoopBatchNegative.java,negative,no-single-doc-write-in-loop,-,DB-LINT-01: batchExecute/batchUpsert single calls are the allowed same-kind batch shape
@@ -312,6 +334,8 @@ java-lint,taste/ClosedSetStringStateNegative.java,negative,advisory-closed-set-s
 java-lint,taste/ClosedSetStringStatePositive.java,positive,advisory-closed-set-string-state,1,
 java-lint,taste/OrderService.java,support,no-narrative-class-javadoc,-,
 java-lint,taste/TenantService.java,support,no-narrative-class-javadoc,6,
+java-lint,taste/NoNarrativeClassJavadocPositive.java,positive,no-narrative-class-javadoc,6,narrative restatement javadoc fires at the class declaration
+java-lint,taste/NoNarrativeClassJavadocNegative.java,negative,no-narrative-class-javadoc,-,javadoc states an invariant beyond the name so stays silent
 java-lint,NoCollectionInInnerPackagePositive.java,positive,no-collection-in-inner-package,5,
 java-lint,NoCollectionInInnerPackageDeepPositive.java,positive,no-collection-in-inner-package,5,
 java-lint,NoCollectionInDomainCollectionNegative.java,negative,no-collection-in-inner-package,-,legitimate domain.collection package stays silent
@@ -612,8 +636,8 @@ java-lint,NoRedundantNullabilityOnProvenNotNullNegative.java,collateral,no-fully
 java-lint,NoRedundantNullabilityOnProvenNotNullNegative.java,collateral,top-level-type-two-consumers,1;89,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
 java-lint,NoRedundantNullabilityOnProvenNotNullPositive.java,collateral,dto-field-requires-property-or-queryparam,51;54;68,collateral 041 blind-spot adjudicated: error (ledger error) DTO/API fields in fixtures for other rules lack @Property/@QueryParam; True
 java-lint,NoRedundantNullabilityOnProvenNotNullPositive.java,collateral,top-level-type-two-consumers,1,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
-java-lint,NoRedundantNullabilityPublicClosedPositive.java,collateral,dto-field-requires-property-or-queryparam,13,collateral 041 blind-spot adjudicated: error (ledger error) DTO/API fields in fixtures for other rules lack @Property/@QueryParam; True
-java-lint,NoRedundantNullabilityPublicClosedPositive.java,collateral,top-level-type-two-consumers,1,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
+java-lint,NoRedundantNullabilityPublicOpenSilent.java,collateral,dto-field-requires-property-or-queryparam,13,collateral 041 blind-spot adjudicated: error (ledger error) DTO/API fields in fixtures for other rules lack @Property/@QueryParam; True
+java-lint,NoRedundantNullabilityPublicOpenSilent.java,collateral,top-level-type-two-consumers,1,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
 java-lint,NoRedundantNullabilityPublicOpenNegative.java,collateral,dto-field-requires-property-or-queryparam,13,collateral 041 blind-spot adjudicated: error (ledger error) DTO/API fields in fixtures for other rules lack @Property/@QueryParam; True
 java-lint,NoRedundantNullabilityPublicOpenNegative.java,collateral,top-level-type-two-consumers,1,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
 java-lint,NoServiceRepositoryReachThroughNegative.java,collateral,top-level-type-two-consumers,1;17,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True

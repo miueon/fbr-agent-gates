@@ -34,8 +34,7 @@ class RulesTest {
   // Catalog ids with no positive fixture anywhere (no upstream fixture exists).
   // The four CoreContractRules ids are regression-tested by CoreContractSuite
   // in cli-test instead of the engine fixture batch.
-  static final Set<String> JL_UNCOVERED = new TreeSet<>(List.of(
-      "no-identity-switch", "no-manual-result-unpacking", "no-result-on-wire", "no-validation-present-sentinel"));
+  static final Set<String> JL_UNCOVERED = new TreeSet<>(List.of());
   static final Set<String> EP_UNCOVERED = new TreeSet<>(List.of());
 
   record Proc(int exit, String stdout, String stderr) {}
