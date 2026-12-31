@@ -58,6 +58,19 @@ object ProjectPolicy:
     if selected.isEmpty then plan.rules.collect { case ((e, id), r) if e == engine && r.isEnabled => id }.toSet
     else selected.filter(id => selectionFor(plan, engine, id) != RuleSelection.Disabled)
 
+  // Present-aware intersection for engine filtering: restricts to rules
+  // actually observed when a CLI selection is given, and never re-enables a
+  // config-disabled rule (048 A2). Empty CLI selection keeps every enabled
+  // observed rule.
+  def intersectPlanSelection(
+      plan: ProjectPlan,
+      engine: EngineId,
+      selected: Set[String],
+      present: Set[String]
+  ): Set[String] =
+    if selected.isEmpty then present.filter(id => selectionFor(plan, engine, id) != RuleSelection.Disabled)
+    else intersectSelection(plan, engine, selected).intersect(present)
+
   private def packagedResolvedRules(): Map[(EngineId, String), ResolvedRule] =
     RuleLedger.packagedRows() match
       case Present(rows) =>

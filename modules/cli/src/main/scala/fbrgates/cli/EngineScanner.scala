@@ -23,17 +23,49 @@ final case class EngineScanResult(
 object EngineScanner:
 
   def scanShape(args: ShapeArgs)(using Frame): EngineScanResult < Async =
-    ShapeEngine.run(args.files).map { run =>
-      val filtered =
-        if args.rules.isEmpty then run.findings
-        else run.findings.filter(finding => args.rules.contains(finding.rule))
-      EngineScanResult(
-        findings = filtered,
-        diagnostics = run.warningLines ++ run.diagnostics,
-        outcomeClass = if run.isEngineFailed then ScanOutcomeClass.EngineUnavailable else ScanOutcomeClass.Completed,
-        exitFloor = ExitCodes.Clean
-      )
-    }
+    for
+      invocationDir <- Sync.defer(java.nio.file.Paths.get("").toAbsolutePath.normalize())
+      rawRun        <- ShapeEngine.run(args.files)
+    yield
+      // Completion before filtering (issue 048 A4): a broken native invocation
+      // or malformed native result fails even if every finding would be
+      // excluded. Raw identity is only filtered after successful completion.
+      if rawRun.isEngineFailed then
+        EngineScanResult(
+          findings = Nil,
+          diagnostics = rawRun.warningLines ++ rawRun.diagnostics,
+          outcomeClass = ScanOutcomeClass.EngineUnavailable,
+          exitFloor = ExitCodes.Clean
+        )
+      else
+        val cliFiltered =
+          if args.rules.isEmpty then rawRun.findings
+          else rawRun.findings.filter(finding => args.rules.contains(finding.rule))
+        ProjectPolicy.resolve(invocationDir) match
+          case Result.Success(plan) if plan.configFile.isDefined =>
+            EngineScanResult(
+              findings = ShapePlanFilter.applyPlan(plan, args.rules, rawRun.findings),
+              diagnostics = rawRun.warningLines ++ rawRun.diagnostics,
+              outcomeClass = ScanOutcomeClass.Completed,
+              exitFloor = ExitCodes.Clean
+            )
+          case Result.Failure(error) =>
+            // Invalid policy surfaces at plan capability (A5): no findings are
+            // emitted under an unvalidated plan; exit is Usage (2).
+            EngineScanResult(
+              findings = Nil,
+              diagnostics = List(error.render),
+              outcomeClass = ScanOutcomeClass.Usage,
+              exitFloor = ExitCodes.Clean
+            )
+          case _ =>
+            EngineScanResult(
+              findings = cliFiltered,
+              diagnostics = rawRun.warningLines ++ rawRun.diagnostics,
+              outcomeClass = ScanOutcomeClass.Completed,
+              exitFloor = ExitCodes.Clean
+            )
+        end match
 
   def scanJavaLint(args: List[String], root: Maybe[Path])(using Frame): EngineScanResult < Async =
     root match

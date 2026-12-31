@@ -24,7 +24,7 @@ object AstGrepFinding:
   private def toFinding(wire: AstGrepWire, witness: String): Maybe[Finding] =
     if wire.file.isEmpty || wire.ruleId.isEmpty then Absent
     else
-      val file     = if wire.file.startsWith("./") then wire.file.substring(2) else wire.file
+      val file     = FindingNormalization.normalizePath(wire.file)
       val severity = wire.severity.map(s => Severity.fromRender(s).getOrElse(Severity.Info)).getOrElse(Severity.Warning)
       val message  = wire.message.orElse(wire.note).getOrElse("").trim
       val startLineZero   = wire.range.flatMap(_.start).map(_.line.toLong).getOrElse(0L)
