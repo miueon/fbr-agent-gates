@@ -1,6 +1,8 @@
 package fbrgates.cli
 
 import com.mylocal.linter.JavaLintKeyProviders
+import com.mylocal.tooling.RepoMetadata
+import fbrgates.cli.LedgerScopeError
 import fbrgates.rules.{EngineId, IdentitySet, KeyComponent, RatchetLedgerCodec, SemanticIdentity, Severity}
 import kyo.{Absent, Present, Result}
 
@@ -319,6 +321,102 @@ class LedgerCensusSuite extends munit.FunSuite:
         List("backend/buildSrc/src/main/java/app/Nested.java", "backend/src/main/java/app/A.java")
       )
     }
+
+  test("registered-module scope includes main dev and test source roots of registered modules"):
+    withTempRoot { root =>
+      def put(relative: String): Unit =
+        val target = root.resolve(relative)
+        Files.createDirectories(target.getParent)
+        Files.writeString(target, "class X {}")
+      Files.writeString(
+        root.resolve("settings.gradle.kts"),
+        "rootProject.name = \"probe\"\ninclude(\":backend:service\")\ninclude(\":backend:core\")\n"
+      )
+      put("backend/service/src/main/java/app/Main.java")
+      put("backend/service/src/dev/java/app/Dev.java")
+      put("backend/service/src/test/java/app/Test.java")
+      put("backend/core/src/main/java/app/Core.java")
+      put("notes/outside.txt")
+      val walked = registeredWalk(root)
+      assertEquals(
+        walked,
+        List(
+          "backend/core/src/main/java/app/Core.java",
+          "backend/service/src/dev/java/app/Dev.java",
+          "backend/service/src/main/java/app/Main.java",
+          "backend/service/src/test/java/app/Test.java"
+        )
+      )
+    }
+
+  test("registered-module scope excludes junk and hidden trees outside registered modules"):
+    withTempRoot { root =>
+      def put(relative: String): Unit =
+        val target = root.resolve(relative)
+        Files.createDirectories(target.getParent)
+        Files.writeString(target, "class X {}")
+      Files.writeString(
+        root.resolve("settings.gradle.kts"),
+        "rootProject.name = \"probe\"\ninclude(\":backend:service\")\n"
+      )
+      put("backend/service/src/main/java/app/Main.java")
+      put("harness/__MACOSX/._Junk.java")
+      put(".claude/tools/local/Junk.java")
+      put(".taste/adapter/Junk.java")
+      put("fbr-docs/tmp/Junk.java")
+      put("tools/archive/old/Junk.java")
+      put("buildSrc/src/main/java/checks/Junk.java")
+      val walked = registeredWalk(root)
+      assertEquals(walked, List("backend/service/src/main/java/app/Main.java"))
+    }
+
+  test("registered-module scope still excludes target and build directories inside a registered module"):
+    withTempRoot { root =>
+      def put(relative: String): Unit =
+        val target = root.resolve(relative)
+        Files.createDirectories(target.getParent)
+        Files.writeString(target, "class X {}")
+      Files.writeString(
+        root.resolve("settings.gradle.kts"),
+        "rootProject.name = \"probe\"\ninclude(\":backend:service\")\n"
+      )
+      put("backend/service/src/main/java/app/Main.java")
+      put("backend/service/src/main/java/app/target/Generated.java")
+      put("backend/service/build/Out.java")
+      val walked = registeredWalk(root)
+      assertEquals(walked, List("backend/service/src/main/java/app/Main.java"))
+    }
+
+  test("registered-module scope fails closed when settings are missing or yield zero modules"):
+    withTempRoot { root =>
+      def put(relative: String): Unit =
+        val target = root.resolve(relative)
+        Files.createDirectories(target.getParent)
+        Files.writeString(target, "class X {}")
+      put("backend/service/src/main/java/app/Main.java")
+      put("backend/src/main/java/app/A.java")
+      val noSettings = RegisteredSourceScope.walk(RepoMetadata.load(root))
+      noSettings match
+        case kyo.Result.Failure(error) =>
+          assertEquals(error, LedgerScopeError.UnresolvedModules(root.normalize))
+          assert(error.render.contains("no registered Gradle modules resolved from settings"))
+        case kyo.Result.Success(_) => fail("census scope must fail closed without registered modules")
+      Files.writeString(
+        root.resolve("settings.gradle.kts"),
+        "rootProject.name = \"probe\"\n"
+      )
+      val zeroModules = RegisteredSourceScope.walk(RepoMetadata.load(root))
+      zeroModules match
+        case kyo.Result.Failure(error) =>
+          assertEquals(error, LedgerScopeError.UnresolvedModules(root.normalize))
+        case kyo.Result.Success(_) => fail("zero registered modules must fail closed, not walk the tree")
+    }
+
+  private def registeredWalk(root: Path): List[String] =
+    val metadata = RepoMetadata.load(root)
+    RegisteredSourceScope.walk(metadata) match
+      case kyo.Result.Success(files) => files.map(path => root.relativize(path).toString)
+      case kyo.Result.Failure(error) => fail(error.render)
 
   private def withTempRoot(body: Path => Unit): Unit =
     val root = Files.createTempDirectory("fbr-gates-ledger-suite")

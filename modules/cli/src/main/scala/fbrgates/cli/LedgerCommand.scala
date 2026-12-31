@@ -1,5 +1,6 @@
 package fbrgates.cli
 
+import com.mylocal.tooling.RepoMetadata
 import fbrgates.rules.{EngineId, IdentitySet, KeyCapability, RatchetLedgerCodec, SemanticIdentity}
 import kyo.*
 
@@ -163,6 +164,8 @@ object LedgerScope:
       files.toList.sortBy(_.toString)
     finally stream.close()
 
+  def isExcludedPublic(root: Path, path: Path): Boolean = isExcluded(root, path)
+
   private def isExcluded(root: Path, path: Path): Boolean =
     val relative = root.relativize(path)
     val rootSegment = relative.getNameCount > 0 &&
@@ -175,6 +178,40 @@ object LedgerScope:
     excluded
 end LedgerScope
 
+enum LedgerScopeError derives CanEqual:
+  case UnresolvedModules(root: Path)
+
+  def render: String = this match
+    case UnresolvedModules(root) =>
+      s"ledger census scope failed closed: no registered Gradle modules resolved from settings under $root; " +
+        "census requires registered module source roots, never a silent whole-tree walk"
+end LedgerScopeError
+
+object RegisteredSourceScope:
+
+  def walk(metadata: RepoMetadata): Result[LedgerScopeError, List[Path]] =
+    if metadata.modules.isEmpty then Result.fail(LedgerScopeError.UnresolvedModules(metadata.root))
+    else
+      val roots = metadata.modules.values.toSeq
+        .flatMap(module => module.sourceRoots.all)
+        .map(root => root.normalize)
+        .sortBy(_.toString)
+      val files = scala.collection.mutable.ListBuffer.empty[Path]
+      roots.foreach { sourceRoot =>
+        val stream = Files.walk(sourceRoot)
+        try
+          val iterator = stream.iterator()
+          while iterator.hasNext do
+            val candidate = iterator.next()
+            if Files.isRegularFile(candidate) && candidate.getFileName.toString.endsWith(".java") &&
+              !LedgerScope.isExcludedPublic(metadata.root, candidate)
+            then files += candidate.normalize()
+        finally stream.close()
+      }
+      Result.succeed(files.toList.distinct.sortBy(_.toString))
+  end walk
+end RegisteredSourceScope
+
 final case class CensusRun(
     scopeRoot: Path,
     files: List[Path],
@@ -183,27 +220,33 @@ final case class CensusRun(
 
 object CensusRunner:
 
-  def run(resolved: ResolvedPipeline)(using Frame): CensusRun < Async =
-    val files     = LedgerScope.walk(resolved.repoRoot)
-    val fileArgs  = files.map(_.toString)
-    val shapeArgs = ShapeArgs(FormatOption.Human, fileArgs, Set.empty, changed = false)
-    for
-      shape    <- EngineScanner.scanShape(shapeArgs, resolved.plan)
-      javaLint <- EngineScanner.scanJavaLint(fileArgs, Present(resolved.repoRoot), resolved.plan)
-      errorProne <- EngineScanner.scanErrorProne(
-        fileArgs,
-        Present(kyo.Path(resolved.repoRoot.toString)),
-        resolved.plan
-      )
-    yield CensusRun(
-      resolved.repoRoot,
-      files,
-      List(
-        (EngineId.AstGrep, shape),
-        (EngineId.JavaLint, javaLint),
-        (EngineId.ErrorProne, errorProne)
-      )
-    )
+  def run(resolved: ResolvedPipeline)(using Frame): Result[LedgerScopeError, CensusRun] < Async =
+    val metadata = RepoMetadata.load(resolved.repoRoot)
+    RegisteredSourceScope.walk(metadata) match
+      case kyo.Result.Failure(scopeError) => Result.fail(scopeError)
+      case kyo.Result.Success(files) =>
+        val fileArgs  = files.map(_.toString)
+        val shapeArgs = ShapeArgs(FormatOption.Human, fileArgs, Set.empty, changed = false)
+        for
+          shape    <- EngineScanner.scanShape(shapeArgs, resolved.plan)
+          javaLint <- EngineScanner.scanJavaLint(fileArgs, Present(resolved.repoRoot), resolved.plan)
+          errorProne <- EngineScanner.scanErrorProne(
+            fileArgs,
+            Present(kyo.Path(resolved.repoRoot.toString)),
+            resolved.plan
+          )
+        yield Result.succeed(
+          CensusRun(
+            resolved.repoRoot,
+            files,
+            List(
+              (EngineId.AstGrep, shape),
+              (EngineId.JavaLint, javaLint),
+              (EngineId.ErrorProne, errorProne)
+            )
+          )
+        )
+    end match
   end run
 end CensusRunner
 
@@ -254,10 +297,13 @@ object LedgerCommand:
       "The ratchet ledger lifecycle. Ordinary scans (shape, java-lint, error-prone, all) are",
       "read-only against .fbr-gates.project-ledger; these commands are the only writers.",
       "",
-      "census  Runs every engine over the full declared scope (all .java files under the",
-      "        repository root, excluding .git/.bleep/.bsp/.gradle/target/build/dist/",
-      "        node_modules plus the root buildSrc Gradle build-logic directory), prints the reviewable diff and the proposed canonical ledger",
-      "        bytes, and writes nothing. Exit 0 only when the census is complete: every",
+      "census  Runs every engine over the registered project sources (the union of",
+      "        source roots of modules registered in settings.gradle.kts: src/main/java,",
+      "        src/dev/java, src/test/java), still excluding .git/.bleep/.bsp/.gradle/",
+      "        target/build/dist/node_modules and the root buildSrc build-logic directory,",
+      "        and prints the reviewable diff and the proposed canonical ledger",
+      "        bytes, and writes nothing. Unparsable settings or zero registered modules",
+      "        fail the census closed. Exit 0 only when the census is complete: every",
       "        engine completed with no error diagnostics, no enrollment-gated or",
       "        unstable identities, and no policy-coverage change since the baseline.",
       "apply   Writes exactly the previewed proposal atomically (same-directory temp file",
@@ -352,23 +398,26 @@ object LedgerCommand:
   private def execute(parsed: LedgerArgs, resolved: ResolvedPipeline)(using Frame): CliOutcome < Async =
     val ledgerPath      = resolved.repoRoot.resolve(ScanPipeline.projectLedgerFileName)
     val baselinePresent = Files.isRegularFile(ledgerPath)
-    for census <- CensusRunner.run(resolved) yield
-      val assessment =
-        CensusAssessment.assess(
-          census.results,
-          resolved.plan,
-          baselinePresent,
-          resolved.baseline,
-          com.mylocal.linter.JavaLintKeyProviders.capabilities ++ ShapeIdentityAdapter.capabilities
-        )
-      val proposal = LedgerProposal.proposal(baselinePresent, resolved.baseline, assessment.censusIdentities)
-      val diff     = LedgerProposal.diff(resolved.baseline, assessment.censusIdentities, proposal)
-      parsed.verb match
-        case LedgerVerb.Census => censusOutcome(parsed, census, baselinePresent, assessment, diff, proposal)
-        case LedgerVerb.Apply =>
-          applyOutcome(parsed, census, ledgerPath, baselinePresent, assessment, diff, proposal)
-        case LedgerVerb.Verify =>
-          verifyOutcome(parsed, census, assessment, resolved)
+    for census <- CensusRunner.run(resolved) yield census match
+      case kyo.Result.Failure(scopeError) =>
+        CliOutcome(ExitCodes.EngineUnavailable, List(scopeError.render), Nil)
+      case kyo.Result.Success(run) =>
+        val assessment =
+          CensusAssessment.assess(
+            run.results,
+            resolved.plan,
+            baselinePresent,
+            resolved.baseline,
+            com.mylocal.linter.JavaLintKeyProviders.capabilities ++ ShapeIdentityAdapter.capabilities
+          )
+        val proposal = LedgerProposal.proposal(baselinePresent, resolved.baseline, assessment.censusIdentities)
+        val diff     = LedgerProposal.diff(resolved.baseline, assessment.censusIdentities, proposal)
+        parsed.verb match
+          case LedgerVerb.Census => censusOutcome(parsed, run, baselinePresent, assessment, diff, proposal)
+          case LedgerVerb.Apply =>
+            applyOutcome(parsed, run, ledgerPath, baselinePresent, assessment, diff, proposal)
+          case LedgerVerb.Verify =>
+            verifyOutcome(parsed, run, assessment, resolved)
   end execute
 
   private def engineWire(results: List[(EngineId, EngineScanResult)]): List[EngineCensusWire] =
@@ -400,7 +449,7 @@ object LedgerCommand:
       if assessment.isComplete then "complete"
       else s"incomplete: ${assessment.reasons.mkString("; ")}"
     List(
-      s"ledger census scope: ${census.scopeRoot} (${census.files.size} java files; excluded directories: ${(LedgerScope.excludedDirectoryNames ++ LedgerScope.rootOnlyExcludedDirectoryNames).toList.sorted.mkString(", ")}; root-only: ${LedgerScope.rootOnlyExcludedDirectoryNames.toList.sorted.mkString(", ")})"
+      s"ledger census scope: ${census.scopeRoot} (registered-module source roots: ${RepoMetadata.load(census.scopeRoot).modules.size} modules, ${census.files.size} java files; excluded directories: ${(LedgerScope.excludedDirectoryNames ++ LedgerScope.rootOnlyExcludedDirectoryNames).toList.sorted.mkString(", ")}; root-only: ${LedgerScope.rootOnlyExcludedDirectoryNames.toList.sorted.mkString(", ")})"
     ) ++ engineWire(census.results).map(wire =>
       s"engine ${wire.engine}: ${wire.outcome} (${wire.findings} findings, ${wire.withIdentity} with identity)"
     ) ++ List(
