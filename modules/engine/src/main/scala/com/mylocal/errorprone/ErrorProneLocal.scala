@@ -325,14 +325,20 @@ object ErrorProneScan:
       // visible as findings/diagnostics and never fail the module group.
       val errorKindDiagnostics = diagnostics.getDiagnostics.asScala.toSeq
         .filter(_.getKind == Diagnostic.Kind.ERROR)
+      val renderedErrors = rendered.collect { case Result.Failure(error) => error }
       val taskFailureErrors =
         if compileSucceeded || errorKindDiagnostics.isEmpty then Nil
         else
-          List(
-            s"compilation failed for the group with ${errorKindDiagnostics.size} error(s): " +
-              errorKindDiagnostics.map(diagnostic => diagnostic.getMessage(Locale.ENGLISH)).mkString("; ")
-          )
-      val errors = rendered.collect { case Result.Failure(error) => error } ++ taskFailureErrors
+          // Error-kind diagnostics on a failed task are the group failure; the rendered
+          // target-file failures already carry their messages, so only a task failure with
+          // no rendered target error needs a summary line.
+          if renderedErrors.nonEmpty then Nil
+          else
+            List(
+              s"compilation failed for the group with ${errorKindDiagnostics.size} error(s): " +
+                errorKindDiagnostics.map(diagnostic => diagnostic.getMessage(Locale.ENGLISH)).mkString("; ")
+            )
+      val errors = renderedErrors ++ taskFailureErrors
       ScanReport(findings, errors)
     finally
       fileManager.close()

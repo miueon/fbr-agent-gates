@@ -160,10 +160,18 @@ final case class ClasspathSnapshot(
         .toSeq
         .flatMap(_.of(set).classpath)
         .filterNot(entry => artifacts.contains(entry.normalize) || outputs.contains(entry.normalize))
+    // The test source set compiles against the production classpath as well, mirroring
+    // sourcePath's main+test source union: a test group resolving main sources from the
+    // sourcepath needs the main compile classpath (including its compileOnly jars) that
+    // Gradle does not repeat on testCompileClasspath. Main groups stay main-only.
+    def groupJars(path: String, set: SourceSet): Seq[Path] = set match
+      case SourceSet.Main => jarsOf(path, SourceSet.Main)
+      case SourceSet.Test => (jarsOf(path, SourceSet.Main) ++ jarsOf(path, SourceSet.Test)).distinct
     classpath(normalized, sourceSet).map { _ =>
       val dependencies = projectDependencies.get(normalized).flatMap(_.get(sourceSet)).getOrElse(Nil)
-      (jarsOf(normalized, sourceSet) ++ dependencies.flatMap(path => jarsOf(path, SourceSet.Main))).distinct
+      (groupJars(normalized, sourceSet) ++ dependencies.flatMap(path => jarsOf(path, SourceSet.Main))).distinct
     }
+  end compilerClasspath
 
   def sourcePath(modulePath: String, sourceSet: SourceSet): Seq[Path] =
     val normalized = RepoMetadata.normalizeModulePath(modulePath)

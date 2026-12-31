@@ -1,6 +1,8 @@
 package fbrgates.cli
 
+import com.mylocal.errorprone.{ErrorProneChildPlan, ErrorProneChildPolicy, ErrorProneChildRule, ErrorProneScan}
 import com.mylocal.tooling.{ClasspathAuthority, ClasspathSnapshot, GradleClasspath, RepoMetadata, SourceSet}
+import fbrgates.rules.Severity
 import kyo.{Maybe, Present, Result}
 
 import java.nio.charset.StandardCharsets
@@ -124,6 +126,22 @@ class GradleClasspathSnapshotSuite extends munit.FunSuite:
         assertEquals(
           snapshot.sourcePath(":fixtures:demo", SourceSet.Test),
           Seq(Paths.get("/src/main/java"), Paths.get("/src/test/java"))
+        )
+        // 063: the test compile classpath unions main and test jars (main compileOnly
+        // jars must resolve for test groups that pull main sources from the sourcepath),
+        // while the main compile classpath stays main-only and never sees test-only jars.
+        assertEquals(
+          snapshot.compilerClasspath(":fixtures:demo", SourceSet.Test).getOrElse(Nil),
+          Seq(
+            Paths.get("/classpath/main-first.jar"),
+            Paths.get("/classpath/main-second.jar"),
+            Paths.get("/classpath/test-junit.jar"),
+            Paths.get("/classpath/interface.jar")
+          )
+        )
+        assertEquals(
+          snapshot.compilerClasspath(":fixtures:demo", SourceSet.Main).getOrElse(Nil),
+          Seq(Paths.get("/classpath/main-first.jar"), Paths.get("/classpath/main-second.jar"))
         )
       case Result.Failure(diagnostic) => fail(s"expected a Gradle snapshot, got $diagnostic")
       case Result.Panic(t)            => throw t
@@ -252,6 +270,13 @@ class GradleClasspathSnapshotSuite extends munit.FunSuite:
     val javaExecutable = Paths.get(java.lang.System.getProperty("java.home"), "bin", "java").toString
     val outFile        = Files.createTempFile("worker-out", ".txt")
     val errFile        = Files.createTempFile("worker-err", ".txt")
+    val plan = ErrorProneChildPlan(
+      ErrorProneScan.catalogRuleIds.toList.sorted.map(rule =>
+        ErrorProneChildRule(rule, isEnabled = true, Severity.Warning, Nil, Nil)
+      )
+    )
+    val encodedPlan = java.util.Base64.getEncoder
+      .encodeToString(ErrorProneChildPolicy.encode(plan).getBytes(StandardCharsets.UTF_8))
     val command = Seq(javaExecutable) ++ ErrorProneChildLauncher.requiredFlags ++ Seq(
       "-cp",
       java.lang.System.getProperty("java.class.path"),
@@ -265,6 +290,7 @@ class GradleClasspathSnapshotSuite extends munit.FunSuite:
     builder
       .environment()
       .put(ErrorProneChildLauncher.markerEnvironmentVariable, ErrorProneChildLauncher.markerValue)
+    builder.environment().put(ErrorProneChildPolicy.environmentVariable, encodedPlan)
     val process = builder.start()
     try
       if !process.waitFor(180, java.util.concurrent.TimeUnit.SECONDS) then
