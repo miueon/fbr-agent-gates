@@ -17,7 +17,8 @@ import java.util.Base64
 
 class ErrorPronePolicySuite extends munit.FunSuite:
 
-  private val ruleId = "NO_IMPERATIVE_FOR_LOOPS"
+  private val ErrorProneChildLauncherLegacyOverrideEnv = "FBR_GATES_ERROR_PRONE_PLAN_OVERRIDE"
+  private val ruleId                                   = "NO_IMPERATIVE_FOR_LOOPS"
 
   private def childRule(
       isEnabled: Boolean = true,
@@ -296,6 +297,72 @@ class ErrorPronePolicySuite extends munit.FunSuite:
         )
       case other => fail(s"positive control: unexpected child result $other")
     end match
+
+  test("E2/legacy-override-production-cli: ambient PLAN_OVERRIDE cannot suppress a promoted Error"):
+    val jar     = packagedJarForTests()
+    val scratch = Files.createTempDirectory("ep-legacy-override-cli")
+    Files.writeString(
+      scratch.resolve("settings.gradle.kts"),
+      "rootProject.name = \"gates-legacy-override-probe\"\ninclude(\"backend:service\")\n"
+    )
+    Files.writeString(scratch.resolve("build.gradle.kts"), "// synthetic probe root\n")
+    Files.writeString(
+      scratch.resolve(".fbr-gates.json"),
+      "{\n  \"rules\": {\n    \"error-prone\": {\n      \"NO_IMPERATIVE_FOR_LOOPS\": { \"severity\": \"error\" }\n    }\n  }\n}\n"
+    )
+    val probeDir = scratch.resolve("backend/service/src/main/java/probe")
+    Files.createDirectories(probeDir)
+    val loopProbe =
+      """package probe;
+
+public class LoopProbe {
+    public void run() {
+        for (int i = 0; i < 3; i++) {
+            System.out.println(i);
+        }
+    }
+}
+"""
+    Files.writeString(probeDir.resolve("LoopProbe.java"), loopProbe)
+    // Complete legal ep-child/v2 payload that ONLY flips NO_IMPERATIVE_FOR_LOOPS enabled 1->0.
+    val rows =
+      ErrorProneScan.catalogRuleIds.toList.sorted.map(rule =>
+        if rule == ruleId then rowFor(rule, "0", "info") else rowFor(rule, "1", "warning")
+      )
+    val legacyBypass = b64Of(ErrorProneChildPolicy.version + "\n" + rows.mkString("\n"))
+    val javaBin      = java.nio.file.Paths.get(java.lang.System.getProperty("java.home"), "bin", "java").toString
+    val cliArgs = List(
+      javaBin,
+      "-jar",
+      jar.toString,
+      "error-prone",
+      "--module",
+      ":backend:service",
+      "backend/service/src/main/java/probe/LoopProbe.java"
+    )
+    def runCli(extraEnv: Map[String, String]): (Int, String) =
+      val builder = new ProcessBuilder(cliArgs*)
+      builder.directory(scratch.toFile)
+      extraEnv.foreach { case (key, value) => builder.environment().put(key, value) }
+      builder.redirectErrorStream(true)
+      val process = builder.start()
+      val output  = new String(process.getInputStream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)
+      process.waitFor()
+      (process.exitValue(), output)
+    end runCli
+    val (normalExit, normalOut) = runCli(Map.empty)
+    assertEquals(normalExit, ExitCodes.FindingsAtError, "Arm A (no override env): " + normalOut)
+    assert(
+      normalOut.contains("NO_IMPERATIVE_FOR_LOOPS (error, error-prone)"),
+      "Arm A missing promoted Error finding: " + normalOut
+    )
+    val (bypassExit, bypassOut) =
+      runCli(Map(ErrorProneChildLauncherLegacyOverrideEnv -> legacyBypass))
+    assertEquals(bypassExit, ExitCodes.FindingsAtError, "Arm B (legacy bypass attempt): " + bypassOut)
+    assert(
+      bypassOut.contains("NO_IMPERATIVE_FOR_LOOPS (error, error-prone)"),
+      "Arm B: legacy override env suppressed the promoted Error (backdoor present): " + bypassOut
+    )
 
   test("E3/twins: same rule id under ErrorProne never matches JavaLint identity"):
     val ep = SemanticIdentity(
