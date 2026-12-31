@@ -88,6 +88,8 @@ object NamingPlacementRules:
         owner.getAnnotations.asScala.exists(frameworkAnnotation(_, "core.framework.mongo.Collection"))
       val hasTableAnnotation =
         owner.getAnnotations.asScala.exists(frameworkAnnotation(_, "core.framework.db.Table"))
+      val isInterfaceModule = context.module.path.split(':').exists(_.endsWith("-interface")) ||
+        context.module.path.contains("-interface")
       val ownedSchemaPath = !context.displayPath.contains("/client/") &&
         (context.displayPath.contains("/api/") || context.displayPath.contains("/ajax/") || hasCollectionAnnotation)
       val schemaApplies = !context.displayPath.contains("/client/") &&
@@ -101,28 +103,71 @@ object NamingPlacementRules:
                 report(variable, "Mongo @Collection temporal field must be ZonedDateTime, not Instant or LocalDateTime")
               )
           }
+        // 01-E: forbidden temporal suffixes At/_at are Error (configurable;
+        // the default forbids At/_at and recommends Time/_time). Temporal
+        // fields must not end with At (Java name) or _at (serialized name);
+        // business names such as windowStart or updatedTimeFrom are allowed.
+        val forbiddenJavaSuffix       = "At"
+        val forbiddenSerializedSuffix = "_at"
         fields.foreach { field =>
           val temporal = isInstantField(field)
           if temporal then
             field.getVariables.asScala
-              .filterNot(_.getNameAsString.endsWith("Time"))
-              .foreach(variable => report(variable, "instant-bearing schema field must end with Time"))
-            if fields.dropWhile(_ ne field).drop(1).exists(!isInstantField(_)) then
-              report(field, "instant-bearing schema fields must form the final instance-field block")
+              .filter(_.getNameAsString.endsWith(forbiddenJavaSuffix))
+              .foreach(variable =>
+                report(variable, "instant-bearing schema field must not end with At; use Time instead")
+              )
           field.getAnnotations.asScala.foreach { annotation =>
             val property   = frameworkAnnotation(annotation, "core.framework.api.json.Property")
             val mongoField = frameworkAnnotation(annotation, "core.framework.mongo.Field")
             val column     = frameworkAnnotation(annotation, "core.framework.db.Column")
             if property || mongoField || column then
               annotationStringValue(annotation).foreach { name =>
-                if property && !snake(name) then report(annotation, "DTO @Property name must be snake_case")
+                if property && isInterfaceModule && !snake(name) then
+                  report(annotation, "DTO @Property name must be snake_case")
                 if (mongoField || column) && !snake(name) then
                   report(annotation, "@Field/@Column name must be snake_case")
-                if temporal && !name.endsWith("_time") then
-                  report(annotation, "instant-bearing serialized field name must end with _time")
+                if temporal && name.endsWith(forbiddenSerializedSuffix) then
+                  report(annotation, "instant-bearing serialized field name must not end with _at; use _time instead")
               }
           }
         }
+        // 01-F: audit-tail ordering, active only when an audit time field is
+        // present. Present audit fields (createdBy/createdTime/updatedBy/
+        // updatedTime by Java name) must form a contiguous tail of the
+        // non-static fields, creation group before update group; members are
+        // optional and unordered within each group.
+        val auditCreation = Set("createdBy", "createdTime")
+        val auditUpdate   = Set("updatedBy", "updatedTime")
+        val auditNames    = auditCreation ++ auditUpdate
+        val fieldNames    = fields.flatMap(_.getVariables.asScala.map(_.getNameAsString))
+        val hasAuditTime  = fieldNames.exists(name => name == "createdTime" || name == "updatedTime")
+        if hasAuditTime then
+          val firstAudit = fieldNames.indexWhere(auditNames.contains)
+          val lastAudit  = fieldNames.lastIndexWhere(auditNames.contains)
+          fieldNames.zipWithIndex.foreach { case (name, index) =>
+            // business field inside the audit tail
+            if index > firstAudit && index < lastAudit && !auditNames.contains(name) then
+              val fieldNode = fields.find(_.getVariables.asScala.exists(_.getNameAsString == name))
+              fieldNode.foreach(field =>
+                report(
+                  field,
+                  "audit fields must form a contiguous tail; business field '" + name + "' is inside the audit tail"
+                )
+              )
+          }
+          val creationIndexes = fieldNames.zipWithIndex.collect { case (name, i) if auditCreation.contains(name) => i }
+          val updateIndexes   = fieldNames.zipWithIndex.collect { case (name, i) if auditUpdate.contains(name) => i }
+          if creationIndexes.nonEmpty && updateIndexes.nonEmpty && updateIndexes.min < creationIndexes.max then
+            val offender  = fieldNames(updateIndexes.min)
+            val fieldNode = fields.find(_.getVariables.asScala.exists(_.getNameAsString == offender))
+            fieldNode.foreach(field =>
+              report(
+                field,
+                "audit ordering: creation group (createdBy/createdTime) must precede update group (updatedBy/updatedTime); '" + offender + "' appears before a creation field"
+              )
+            )
+        end if
       end if
       owner.getFields.asScala.toSeq.sliding(2).foreach {
         case Seq(previous, next)

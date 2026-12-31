@@ -28,7 +28,8 @@ final case class SerializedContractName(
     ownerName: String,
     javaName: String,
     serializedName: String,
-    annotationName: String
+    annotationName: String,
+    ownerIdentity: String = ""
 )
 
 val irregularPluralNames = Set("people", "children", "men", "women", "teeth", "feet", "data", "media", "criteria")
@@ -260,12 +261,20 @@ object DtoContractRules:
     isApiContractPath(context.displayPath)
 
   val scanDtoNoDuplicatePropertyName: RuleScan = (context, fileIndex, _) =>
+    def ownerIdentityOf(decl: com.github.javaparser.ast.body.TypeDeclaration[?]): String =
+      val qualified = decl.getFullyQualifiedName.orElse(decl.getNameAsString)
+      val beginLine = decl.getBegin.toMaybe.map(_.line).getOrElse(0)
+      val endLine   = decl.getEnd.toMaybe.map(_.line).getOrElse(beginLine)
+      qualified + "@" + beginLine + ":" + endLine
     val fieldNames = fileIndex.compilationUnit
       .findAll(classOf[ClassOrInterfaceDeclaration])
       .asScala
       .toSeq
       .filter(isDtoContractClassOrNestedBean)
-      .flatMap(owner => owner.getFields.asScala.toSeq.flatMap(serializedNamesFromField(_, owner.getNameAsString)))
+      .flatMap(owner =>
+        owner.getFields.asScala.toSeq
+          .flatMap(serializedNamesFromField(_, owner.getNameAsString, ownerIdentityOf(owner)))
+      )
 
     val enumNames = fileIndex.compilationUnit
       .findAll(classOf[EnumDeclaration])
@@ -273,11 +282,13 @@ object DtoContractRules:
       .toSeq
       .flatMap(enumDeclaration =>
         enumDeclaration.getEntries.asScala.toSeq
-          .flatMap(serializedNamesFromEnumConstant(_, enumDeclaration.getNameAsString))
+          .flatMap(
+            serializedNamesFromEnumConstant(_, enumDeclaration.getNameAsString, ownerIdentityOf(enumDeclaration))
+          )
       )
 
     (fieldNames ++ enumNames)
-      .groupBy(name => (name.ownerName, name.annotationName, name.serializedName))
+      .groupBy(name => (name.ownerIdentity, name.annotationName, name.serializedName))
       .values
       .flatMap { duplicates =>
         Maybe.when(duplicates.size > 1) {
@@ -419,7 +430,8 @@ object DtoContractRules:
 
   private def serializedNamesFromField(
       fieldDeclaration: FieldDeclaration,
-      ownerName: String
+      ownerName: String,
+      ownerIdentity: String = ""
   ): Seq[SerializedContractName] =
     val serializedNameOpt =
       annotationStringValue(fieldDeclaration, "Property")
@@ -428,13 +440,22 @@ object DtoContractRules:
 
     serializedNameOpt.toChunk.flatMap { case (annotationName, serializedName) =>
       fieldDeclaration.getVariables.asScala.toSeq.map(variable =>
-        SerializedContractName(fieldDeclaration, ownerName, variable.getNameAsString, serializedName, annotationName)
+        SerializedContractName(
+          fieldDeclaration,
+          ownerName,
+          variable.getNameAsString,
+          serializedName,
+          annotationName,
+          ownerIdentity
+        )
       )
     }
+  end serializedNamesFromField
 
   private def serializedNamesFromEnumConstant(
       enumConstantDeclaration: EnumConstantDeclaration,
-      ownerName: String
+      ownerName: String,
+      ownerIdentity: String = ""
   ): Seq[SerializedContractName] =
     annotationStringValue(enumConstantDeclaration, "Property").toChunk.map(serializedName =>
       SerializedContractName(
@@ -442,7 +463,8 @@ object DtoContractRules:
         ownerName,
         enumConstantDeclaration.getNameAsString,
         serializedName,
-        "Property"
+        "Property",
+        ownerIdentity
       )
     )
 

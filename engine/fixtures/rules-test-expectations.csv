@@ -85,11 +85,11 @@ java-lint,DbPrimaryKeyNoNotNullPositive.java,positive,db-primary-key-no-not-null
 java-lint,DbPrimaryKeyValidationPositive.java,positive,db-primary-key-no-not-null,7,DB-LINT-06: @PrimaryKey with @NotBlank/@Size validation
 java-lint,DeterministicSchemaStyleExcludedNegative.java,negative,deterministic-schema-style,-,
 java-lint,DeterministicSchemaStyleNegative.java,negative,deterministic-schema-style,-,
-java-lint,DeterministicSchemaStylePositive.java,positive,deterministic-schema-style,6;11;13;13;13;14;14;15;18;24,041 multiplicity: three distinct messages at line 13 and two at line 14 True
-java-lint,DeterministicSchemaStyleSameLinePositive.java,positive,deterministic-schema-style,7,
+java-lint,DeterministicSchemaStylePositive.java,positive,deterministic-schema-style,6;11;14;18;24,01-E forbidden At suffix and audit-order checks True
+java-lint,DeterministicSchemaStyleSameLinePositive.java,negative,deterministic-schema-style,-,01-E created_time suffix is allowed True
 java-lint,DeterministicSchemaStyleUnownedPropertyNegative.java,negative,deterministic-schema-style,-,
 java-lint,DeterministicSchemaPersistenceNegative.java,negative,deterministic-schema-style,-,DB-LINT-03/04/07: @Table LocalDateTime and date-only fields are valid; @Collection ZonedDateTime/LocalDate valid
-java-lint,DeterministicSchemaPersistencePositive.java,positive,deterministic-schema-style,12;15;15;16,DB-LINT-03 @Column snake_case; DB-LINT-07 createdAt/_at naming on @Table; 041 multiplicity: two distinct schema-style messages at line 15 True
+java-lint,DeterministicSchemaPersistencePositive.java,positive,deterministic-schema-style,12;15;16,DB-LINT-03 @Column snake_case; 01-E created_at suffix on @Table; bizDate audit-tail True
 java-lint,ExceptionBranchReturnNegative.java,negative,exception-branch-return,-,legitimate-boundary negatives: generic Exception and RuntimeException and Throwable; DuplicateKeyException race; method-call translation; rethrow; multi-statement catch
 java-lint,ExceptionBranchReturnPositive.java,positive,exception-branch-return,12;20;28;36,
 java-lint,DtoApiFieldNoRawArrayNearMissNegative.java,negative,dto-api-field-no-raw-array,-,
@@ -321,7 +321,7 @@ java-lint,WebserviceQueryParamBeanShapePositive.java,positive,webservice-query-p
 java-lint,WebserviceSingleRequestBeanNearMissNegative.java,negative,webservice-single-request-bean,-,
 java-lint,WebserviceSingleRequestBeanNegative.java,negative,webservice-single-request-bean,-,
 java-lint,WebserviceSingleRequestBeanPositive.java,positive,webservice-single-request-bean,6,
-java-lint,api/DeterministicSchemaStyleApiPositive.java,positive,deterministic-schema-style,7;7;8,041 multiplicity: two distinct messages at line 7 True
+java-lint,api/DeterministicSchemaStyleApiPositive.java,positive,deterministic-schema-style,8,01-E startedAt Java suffix True
 java-lint,api/DuplicateNestedTypeMirrorApiNegative.java,negative,duplicate-nested-type-across-files,-,
 java-lint,domain/DomainNullReturnPositive.java,positive,NO_PUBLIC_OR_DOMAIN_NULL_RETURN,9,
 java-lint,domain/DuplicateNestedTypeMirrorDomainNegative.java,negative,duplicate-nested-type-across-files,-,
@@ -803,3 +803,11 @@ java-lint,taste/ClosedSetStringStateNegative.java,collateral,top-level-type-two-
 java-lint,taste/ClosedSetStringStatePositive.java,collateral,top-level-type-two-consumers,3,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
 java-lint,taste/OrderService.java,collateral,top-level-type-two-consumers,7,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
 java-lint,taste/TenantService.java,collateral,top-level-type-two-consumers,6,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
+java-lint,DeterministicSchemaStyleAuditNegative.java,negative,deterministic-schema-style,-,01-F contiguous audit tail with interleaved By True
+java-lint,DeterministicSchemaStyleAuditPositive.java,positive,deterministic-schema-style,9;11,01-F business field in audit tail and update-before-creation True
+java-lint,DeterministicSchemaStyleAtSuffixPositive.java,positive,deterministic-schema-style,7;8,01-E createdAt and created_at suffixes True
+java-lint,DtoNoDuplicatePropertyNameOwnerDuplicatePositive.java,positive,dto-no-duplicate-property-name,6,07 duplicate city only in Buyer.Address True
+java-lint,DtoNoDuplicatePropertyNameOwnersNegative.java,negative,dto-no-duplicate-property-name,-,07 identical city in Buyer.Address and Seller.Address True
+java-lint,DeterministicSchemaStyleAuditNegative.java,collateral,top-level-type-two-consumers,5,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
+java-lint,DeterministicSchemaStyleAuditPositive.java,collateral,top-level-type-two-consumers,5,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
+java-lint,DeterministicSchemaStyleAtSuffixPositive.java,collateral,top-level-type-two-consumers,5,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
