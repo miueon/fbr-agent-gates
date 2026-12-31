@@ -354,6 +354,43 @@ class JavaLintPolicySuite extends munit.FunSuite:
       assert(findings.exists(_.message.contains("'/media/list'")))
     }
 
+  test("J6 scheduler accessors are exact configured names with error default"):
+    val schedRule = "scheduler-job-must-be-named-class"
+    val schedRel  = "backend/src/main/java/app/fixture/service/ScheduleProbe.java"
+    val schedSource =
+      """package app.fixture.service;
+        |
+        |import java.time.Duration;
+        |
+        |public class ScheduleProbe {
+        |    public void register() {
+        |        schedule().fixedRate("a", ctx -> run(), Duration.ofMinutes(1));
+        |        ptTimeSchedule().fixedRate("b", ctx -> run(), Duration.ofMinutes(2));
+        |    }
+        |
+        |    private void run() {
+        |    }
+        |}
+        |""".stripMargin
+    withRepo { root =>
+      writeFile(root, schedRel, schedSource)
+      val result   = scanRule(root, schedRel, schedRule)
+      val findings = result.findings.filter(_.rule == schedRule)
+      assertEquals(findings.size, 2)
+      assert(findings.forall(_.severity == Severity.Error))
+      assertEquals(result.exitFloor, ExitCodes.FindingsAtError)
+    }
+    withRepo { root =>
+      writeFile(root, schedRel, schedSource)
+      Files.writeString(
+        root.resolve(".fbr-gates.json"),
+        "{\"rules\":{\"java-lint\":{\"scheduler-job-must-be-named-class\":{\"options\":{\"schedulerAccessors\":[\"schedule\"]}}}}}"
+      )
+      val findings = scanRule(root, schedRel, schedRule).findings.filter(_.rule == schedRule)
+      assertEquals(findings.size, 1)
+      assertEquals(findings.head.line, 7)
+    }
+
   private def runEngine(root: Path, rel: String): List[com.mylocal.tooling.LintFinding] =
     runEngineArgs(root, Array("--rules", serviceRule, rel))
 

@@ -17,6 +17,7 @@ object JavaLintPolicyAdapter:
         containerOptionalPostfix = directiveOf(resolved, "optionalpostfix"),
         containerMapPostfix = directiveOf(resolved, "mappostfix"),
         pluralExceptions = pluralExceptionsOf(resolved),
+        schedulerAccessors = schedulerAccessorsOf(resolved),
         subcheckSeverities = subcheckSeveritiesOf(ruleId, resolved)
       )
     }.toMap
@@ -43,6 +44,14 @@ object JavaLintPolicyAdapter:
       .fromOption(resolved.options.get("pluralexceptions"))
       .flatMap {
         case TypedOptionValue.Postfixes(words) => Present(words.map(_.toLowerCase))
+        case TypedOptionValue.Directive(_)     => Absent
+      }
+
+  private def schedulerAccessorsOf(resolved: ResolvedRule): Maybe[Set[String]] =
+    Maybe
+      .fromOption(resolved.options.get("scheduleraccessors"))
+      .flatMap {
+        case TypedOptionValue.Postfixes(words) => Present(words)
         case TypedOptionValue.Directive(_)     => Absent
       }
 

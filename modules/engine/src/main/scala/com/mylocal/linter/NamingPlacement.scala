@@ -1001,12 +1001,18 @@ object NamingPlacementRules:
   val noBlankLineBetweenEnumConstantsApplicable: JavaLintContext => Boolean = context =>
     isProductionJavaNonTestOrFixturePath(context.displayPath)
 
+  val defaultSchedulerAccessors: Set[String] = Set("schedule", "ptTimeSchedule")
+
   val scanSchedulerLambdaJob: RuleScan = (context, fileIndex, _) =>
+    val accessors = Maybe
+      .fromOption(context.bindings.get("scheduler-job-must-be-named-class"))
+      .flatMap(_.schedulerAccessors)
+      .getOrElse(defaultSchedulerAccessors)
     fileIndex.compilationUnit.findAll(classOf[MethodCallExpr]).asScala.toSeq.flatMap { call =>
       val isSchedulerRegistration =
         SchedulerRegistrationMethodNames.contains(call.getNameAsString) &&
           call.getArguments.size() >= 2 &&
-          isSchedulerReceiver(call)
+          isConfiguredSchedulerAccessor(call, accessors)
       val jobArgument = if isSchedulerRegistration then call.getArgument(1) else null
       val forbiddenJob =
         isSchedulerRegistration && (jobArgument match
@@ -1020,8 +1026,10 @@ object NamingPlacementRules:
             line = lineOf(call),
             rule = "scheduler-job-must-be-named-class",
             message =
-              "scheduler job must be a named Job class bound via bind(...Job.class); a lambda, method reference or anonymous class is rejected at boot by SchedulerConfig.validateJob",
-            severity = Severity.Warning
+              "scheduler job must be a named Job class (bind(...Job.class) or a pre-bound named Job variable); " +
+                "lambda, method reference and anonymous class jobs are not accepted under the named-class policy " +
+                "(the runtime synthetic-class check does not itself reject anonymous classes)",
+            severity = Severity.Error
           )
         )
         .toChunk
@@ -1033,10 +1041,10 @@ object NamingPlacementRules:
   private val SchedulerRegistrationMethodNames =
     Set("fixedRate", "dailyAt", "hourlyAt", "weeklyAt", "monthlyAt", "trigger")
 
-  private def isSchedulerReceiver(call: MethodCallExpr): Boolean =
-    val scopeText = call.getScope.toMaybe.map(_.toString).getOrElse("")
-    scopeText == "schedule()" || scopeText.endsWith("schedule()") || scopeText.contains("Scheduler") ||
-    scopeText.endsWith("Scheduler") || scopeText.contains("schedule")
+  private def isConfiguredSchedulerAccessor(call: MethodCallExpr, accessors: Set[String]): Boolean =
+    call.getScope.toMaybe match
+      case Present(scope: MethodCallExpr) => accessors.contains(scope.getNameAsString)
+      case _                              => false
 
   val scanNoBlankLineBetweenEnumConstants: RuleScan = (context, fileIndex, _) =>
     fileIndex.compilationUnit.findAll(classOf[EnumDeclaration]).asScala.toSeq.flatMap { enumDeclaration =>

@@ -1267,7 +1267,7 @@ object JavaLint:
   private val schedulerLambdaJobRule = JavaLintRule(
     id = "scheduler-job-must-be-named-class",
     description =
-      "Advisory: flags scheduler registrations (fixedRate/dailyAt/hourlyAt/weeklyAt/monthlyAt/trigger) whose Job argument is a lambda, method reference or anonymous class instead of bind(...Job.class)",
+      "Flags scheduler registrations (fixedRate/dailyAt/hourlyAt/weeklyAt/monthlyAt/trigger on configured schedule/ptTimeSchedule accessors) whose Job argument is a lambda, method reference or anonymous class instead of a named Job class",
     phase = JavaLintPhase.SyntaxOnly,
     needs = Set(JavaLintAstNeed.MethodCalls),
     aliases = Set("SCHEDULER_JOB_MUST_BE_NAMED_CLASS", "scheduler_lambda_job"),

@@ -45,6 +45,7 @@ final case class JavaLintRuleBinding(
     containerOptionalPostfix: Maybe[String] = Absent,
     containerMapPostfix: Maybe[String] = Absent,
     pluralExceptions: Maybe[Set[String]] = Absent,
+    schedulerAccessors: Maybe[Set[String]] = Absent,
     subcheckSeverities: Map[String, ConfiguredSeverity] = Map.empty
 ):
   def subcheckSeverity(subcheck: String, default: ConfiguredSeverity): Maybe[Severity] =
