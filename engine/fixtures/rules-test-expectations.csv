@@ -9,6 +9,16 @@ error-prone,ExceptionContractNegative.java,negative,no-misplaced-owned-exception
 error-prone,ExceptionContractNegative.java,negative,no-owned-exception-without-errorcode,-,
 error-prone,ExceptionErrorCodePositive.java,positive,no-owned-exception-without-errorcode,7,
 error-prone,ExceptionPlacementPositive.java,positive,no-misplaced-owned-exception,8,
+error-prone,BotException.java,positive,no-misplaced-owned-exception,3,issue 058: unannotated internal exception in plural exceptions package is owned by ancestry and misplaced
+error-prone,BotException.java,positive,no-owned-exception-without-errorcode,3,issue 058: same internal exception carries distinct ErrorCode debt
+error-prone,PaymentDeclined.java,positive,no-misplaced-owned-exception,5,issue 058: subclass without Exception suffix and without annotation is owned by resolved ancestry and misplaced
+error-prone,PaymentDeclined.java,negative,no-owned-exception-without-errorcode,-,issue 058: ErrorCode inherited from supertype satisfies the contract
+error-prone,NestedVisibleExceptionPositive.java,positive,no-misplaced-owned-exception,5,issue 058: package-visible nested exception is obligated
+error-prone,NestedVisibleExceptionPositive.java,positive,no-owned-exception-without-errorcode,5,issue 058: package-visible nested exception carries ErrorCode debt
+error-prone,NestedPrivateExceptionNegative.java,negative,no-misplaced-owned-exception,-,issue 058: private nested exception exempt by visibility
+error-prone,NestedPrivateExceptionNegative.java,negative,no-owned-exception-without-errorcode,-,issue 058: private nested exception exempt by visibility
+error-prone,RootException.java,negative,no-misplaced-owned-exception,-,issue 058: root exception package has the exact segment
+error-prone,RootException.java,negative,no-owned-exception-without-errorcode,-,issue 058: direct ErrorCode implementation satisfies the contract
 error-prone,MutableAccumulatorNegative.java,negative,no-mutable-accumulator,-,
 error-prone,MutableAccumulatorPositive.java,positive,no-mutable-accumulator,6,
 error-prone,MutationOnlyLocalNegative.java,negative,no-mutation-only-local,-,

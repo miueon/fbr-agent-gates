@@ -8,14 +8,13 @@ import com.sun.source.tree.ClassTree
 import kyo.{Maybe, Present}
 
 import javax.lang.model.`type`.DeclaredType
-import javax.lang.model.element.{Element, ElementKind, PackageElement, TypeElement}
+import javax.lang.model.element.{Element, ElementKind, Modifier, PackageElement, TypeElement}
 import scala.collection.mutable
 import scala.jdk.CollectionConverters.*
 
 object OwnedException:
   private val throwableName        = "java.lang.Throwable"
   private val errorCodeName        = "core.framework.log.ErrorCode"
-  private val responseStatusName   = "core.framework.api.web.service.ResponseStatus"
   private val foreignModulePattern = """(^|/)(library|client)/""".r
 
   def sourcePath(state: VisitorState): String =
@@ -53,15 +52,6 @@ object OwnedException:
     found.toList
   end supertypeElements
 
-  private def closureDeclares(element: Element, annotationName: String): Boolean =
-    supertypeElements(element).exists { current =>
-      current.getAnnotationMirrors.asScala.exists { mirror =>
-        Maybe(mirror.getAnnotationType)
-          .map(_.asElement)
-          .exists(annotationElement => qualifiedName(annotationElement) == annotationName)
-      }
-    }
-
   private def closureContains(element: Element, typeName: String): Boolean =
     supertypeElements(element).exists(qualifiedName(_) == typeName)
 
@@ -71,8 +61,10 @@ object OwnedException:
   def implementsErrorCode(element: Element): Boolean =
     closureContains(element, errorCodeName)
 
-  def hasResponseStatusMarker(element: Element): Boolean =
-    closureDeclares(element, responseStatusName)
+  def isPrivateNested(element: Element): Boolean =
+    Maybe(element.getEnclosingElement) match
+      case Present(_: TypeElement) => element.getModifiers.contains(Modifier.PRIVATE)
+      case _                       => false
 
   def packageName(element: Element): String =
     var current: Maybe[Element] = Maybe(element)
@@ -91,19 +83,19 @@ object OwnedException:
 
   def isOwnedException(element: Element, state: VisitorState): Boolean =
     element != null &&
+      !isPrivateNested(element) &&
       !isForeignModule(state) &&
-      isThrowableSubtype(element) &&
-      (hasResponseStatusMarker(element) || inExceptionPackage(element))
+      isThrowableSubtype(element)
 end OwnedException
 
 @BugPattern(
   name = "NO_MISPLACED_OWNED_EXCEPTION",
   summary = "Owned production exceptions must live under an exception package",
-  explanation = "Flags a class that resolves to a Throwable subtype and is owned by an FBR module (not a library or " +
-    "client wrapper) when its package is not an exception package. Ownership is recognised by the core-ng " +
-    "@ResponseStatus marker on the class or its supertypes, or by an existing exception package, never by the " +
-    "class name suffix. Library modules and client packages stay exempt so foreign wrapper exceptions are not " +
-    "forced to relocate.",
+  explanation =
+    "Flags a class that resolves to a Throwable subtype and is owned by a project module (not a library or " +
+      "client wrapper) when its package is not an exception package. Ownership is resolved Throwable ancestry, " +
+      "independent of the class name and of any annotation. Only private nested exceptions are exempt by visibility. " +
+      "Library modules and client packages stay exempt so foreign wrapper exceptions are not forced to relocate.",
   severity = SeverityLevel.ERROR,
   tags = Array("ARCH", "EXCEPTION", "LOCAL")
 )
@@ -113,7 +105,7 @@ class NoMisplacedOwnedException extends BugChecker with BugChecker.ClassTreeMatc
     if OwnedException.isOwnedException(exceptionClass, state) && !OwnedException.inExceptionPackage(exceptionClass) then
       buildDescription(tree)
         .setMessage(
-          s"owned exception '${exceptionClass.getSimpleName}' declares FBR error semantics but lives in package " +
+          s"owned exception '${exceptionClass.getSimpleName}' lives in package " +
             s"'${OwnedException.packageName(exceptionClass)}'; move it under " +
             "...exception so error contract and placement stay together"
         )
@@ -128,7 +120,8 @@ end NoMisplacedOwnedException
     "Flags a class resolving to a Throwable subtype that is owned by an FBR module or already lives in an " +
       "exception package when its resolved supertype closure does not include core.framework.log.ErrorCode. " +
       "Inheritance is resolved, so a subclass of an ErrorCode-implementing exception passes. The obligation is " +
-      "deliberately tied to ownership rather than placement, so relocating a misplaced exception cannot escape it.",
+      "deliberately tied to ownership rather than placement, so relocating a misplaced exception cannot escape it; " +
+      "only private nested exceptions are exempt by visibility.",
   severity = SeverityLevel.ERROR,
   tags = Array("ARCH", "EXCEPTION", "LOCAL")
 )

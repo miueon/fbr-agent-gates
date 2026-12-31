@@ -48,14 +48,14 @@ no-manual-result-unpacking,java-lint,error,live,java-coreng,Manual Result or Val
 no-validation-present-sentinel,java-lint,error,live,java-coreng,Discarded presence placeholder
 no-identity-switch,java-lint,error,live,java-coreng,Switch arms all yield the selector
 no-jackson-annotations,java-lint,error,live,issue:037,"FP placement: resolved Jackson annotation identity (FQN or import incl static nested) in business code; exemption only inside a compilation unit that constructs a Jackson mapper (new ObjectMapper/JsonMapper, builder() on a mapper type, or same-unit factory call) and only for mapper-configuration annotations (type-level or on mapper-typed members)"
-no-misplaced-owned-exception,error-prone,warning,live,issue:006,imported word-for-word from fbr-project pinned revision; engine passes every check as -Xep:<name>:WARN
+no-misplaced-owned-exception,error-prone,error,live,issue:058,imported word-for-word from fbr-project pinned revision; severity error per issue 058 rulings 13+19 (sole placement check; shared ownership predicate)
 no-multi-stage-stream-map-filter,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
 no-mutable-accumulator,ast-grep,error,live,issue:004,imported word-for-word from fbr-project pinned revision
 no-mutable-accumulator,error-prone,warning,live,issue:006,imported word-for-word from fbr-project pinned revision; engine passes every check as -Xep:<name>:WARN
 no-mutation-only-local,error-prone,warning,live,issue:006,imported word-for-word from fbr-project pinned revision; engine passes every check as -Xep:<name>:WARN
 no-narrative-class-javadoc,java-lint,warning,live,issue:005,imported word-for-word from fbr-project pinned revision
 no-notnull-field-unassigned-before-validation,error-prone,warning,live,issue:006,imported word-for-word from fbr-project pinned revision; engine passes every check as -Xep:<name>:WARN
-no-owned-exception-without-errorcode,error-prone,warning,live,issue:006,imported word-for-word from fbr-project pinned revision; engine passes every check as -Xep:<name>:WARN
+no-owned-exception-without-errorcode,error-prone,error,live,issue:058,imported word-for-word from fbr-project pinned revision; severity error per issue 058 rulings 13+19 (shared ownership predicate with placement check)
 no-parameter-mutation,error-prone,warning,live,issue:006,imported word-for-word from fbr-project pinned revision; engine passes every check as -Xep:<name>:WARN
 no-path-param-blank-guard,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
 no-production-recursion,error-prone,warning,live,issue:006,imported word-for-word from fbr-project pinned revision; engine passes every check as -Xep:<name>:WARN
@@ -88,7 +88,7 @@ shape-column-projection-must-be-in-domain-view,ast-grep,warning,live,issue:004,i
 shape-controller-outside-controller-package,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
 shape-converter-must-be-under-service-package,ast-grep,warning,retired,issue:056,"retired PRD-12 #056 (owner ruling 6): Builder/Converter placement is capability-first; class shape owned by java-lint builder-converter-shape-mismatch"
 shape-enum-constant-list-format,ast-grep,warning,retired,issue:004,"retired ast-grep duplicate; live owner java-lint no-blank-line-between-enum-constants; issue 037 retire-and-replace at ERROR severity"
-shape-exception-must-be-under-exception-package,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
+shape-exception-must-be-under-exception-package,ast-grep,warning,retired,issue:058,"retired ast-grep duplicate; live owner error-prone no-misplaced-owned-exception (issue 058 rulings 13+19); ast-grep active rules after retirement: 38"
 shape-forbid-computation-in-persisted-document,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
 shape-forbid-kakfa-package-typo,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
 shape-kafka-handler-outside-kafka-package,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
