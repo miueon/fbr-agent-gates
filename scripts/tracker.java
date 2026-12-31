@@ -18,7 +18,30 @@ import java.util.regex.Pattern;
 class tracker {
     static final Set<String> STATUS_PRD = Set.of("proposed", "active", "blocked", "done", "wontfix");
     static final Set<String> STATUS_ISSUE = Set.of("proposed", "needs-info", "ready-for-agent", "ready-for-human", "in-progress", "done", "wontfix");
-    static final String SCHEMA = "gates.meta/v1";
+    static final String SCHEMA_LEGACY = "gates.meta/v1";
+    static final String SCHEMA_NEW = "herdr.meta/v1";
+
+    // Minimal-AX dual-schema rule: archived documents (path under /archive/)
+    // keep the legacy schema and legacy sections unread-for-template; live
+    // documents migrate to the new schema and new-template requirements.
+    // Any other schema value is rejected in both classes.
+    static boolean isArchivedPath(Path p) {
+        return p != null && p.toString().replace('\\', '/').contains("/archive/");
+    }
+    static boolean isClosedDoc(Doc d) {
+        String st = get(d, "status");
+        return "done".equals(st) || "wontfix".equals(st);
+    }
+    static boolean legacyClass(Doc d) {
+        return isArchivedPath(d.file) || isClosedDoc(d);
+    }
+    static boolean schemaOk(Doc d) {
+        String s = get(d, "schema");
+        return legacyClass(d) ? SCHEMA_LEGACY.equals(s) : SCHEMA_NEW.equals(s);
+    }
+    static String schemaExpected(Doc d) {
+        return legacyClass(d) ? SCHEMA_LEGACY : SCHEMA_NEW;
+    }
 
     static Path cwd;
     static Path docsDir;
@@ -269,7 +292,7 @@ class tracker {
     static void checkPrd(Doc d, Map<Integer, Doc> prdByWave, Map<Integer, Doc> issueByNumber) throws IOException {
         for (String k : List.of("schema", "wave", "title", "status", "opened", "blocked_by"))
             if (!hasKey(d, k)) err(d, "missing frontmatter key " + k);
-        if (!SCHEMA.equals(get(d, "schema"))) err(d, "frontmatter schema must be " + SCHEMA);
+        if (!schemaOk(d)) err(d, "frontmatter schema must be " + schemaExpected(d));
         Integer w = intVal(d, "wave");
         if (w == null || w.intValue() != d.number) err(d, "frontmatter wave disagrees with path PRD-" + d.number);
         String status = get(d, "status");
@@ -285,34 +308,62 @@ class tracker {
             if (n.intValue() == d.number) err(d, "blocked_by self-edge prd:" + n);
             else if (!prdByWave.containsKey(n)) err(d, "blocked_by " + ref + " does not resolve");
         }
-        for (String sec : requiredPrdSections()) {
-            if (!hasSection(d.text, sec)) err(d, "live PRD missing required section ## " + sec);
+        if (!legacyClass(d)) {
+            for (String sec : requiredPrdSections()) {
+                if (!hasSection(d.text, sec)) err(d, "live PRD missing required section ## " + sec);
+            }
+            checkMilestones(d, issueByNumber);
         }
-        checkMilestones(d, issueByNumber);
         if ("done".equals(status)) checkDonePrd(d, issueByNumber);
     }
+    // Work decomposition is the milestone mapping in the herdr.meta/v1 shape:
+    // a markdown table | Milestone | Issue | ... | whose Issue cell is #<id>.
+    // Dependency truth stays in frontmatter blocked_by (already validated in
+    // checkIssue); the new table carries no depends_on column. A live PRD with
+    // a blank or missing Work decomposition is an error, never a silent skip.
     static void checkMilestones(Doc d, Map<Integer, Doc> issueByNumber) {
-        String sec = sectionText(d.text, "Milestones \u2192 issues");
-        if (sec.isBlank()) return;
-        boolean inFence = false;
-        for (String line : sec.split("\\R")) {
-            if (line.trim().startsWith("```")) { if (inFence) break; inFence = true; continue; }
-            if (!inFence || line.isBlank()) continue;
-            if (line.startsWith("milestone,")) continue;
-            List<String> row = csvRow(line);
-            if (row.size() < 2) { err(d, "malformed milestone row: " + line); continue; }
-            String num = row.get(1).trim();
-            Integer n = parsePlainInt(num);
-            if (n == null || !issueByNumber.containsKey(n)) err(d, "milestone references missing issue " + num);
-            if (row.size() >= 3) {
-                for (String tok : row.get(2).split("\\+")) {
-                    tok = tok.trim();
-                    if (tok.isEmpty() || tok.equals("\u2014")) continue;
-                    Integer m = parseRef(tok, "issue:");
-                    if (m == null || !issueByNumber.containsKey(m)) err(d, "milestone depends_on " + tok + " does not resolve");
-                }
-            }
+        String status = get(d, "status");
+        boolean live = !"done".equals(status) && !"wontfix".equals(status);
+        if (!hasSection(d.text, "Work decomposition")) {
+            if (live) err(d, "live PRD missing required section ## Work decomposition");
+            return;
         }
+        String sec = sectionText(d.text, "Work decomposition");
+        int rows = 0;
+        boolean inTable = false;
+        for (String line : sec.split("\\R")) {
+            String t = line.trim();
+            if (!t.startsWith("|")) {
+                if (inTable) break;
+                continue;
+            }
+            inTable = true;
+            if (t.matches("\\|[-: |]+|")) continue;
+            List<String> cells = mdRowCells(t);
+            if (cells.size() < 2) {
+                err(d, "malformed work-decomposition row: " + line);
+                continue;
+            }
+            String cell = cells.get(1).trim();
+            if (cells.get(0).trim().equalsIgnoreCase("Milestone") && cell.equalsIgnoreCase("Issue")) continue;
+            if (cell.isBlank() || cell.startsWith("<")) continue;
+            rows++;
+            Integer n = null;
+            Matcher m = Pattern.compile("#(\\d+)").matcher(cell);
+            if (m.find()) n = parsePlainInt(m.group(1));
+            if (n == null || !issueByNumber.containsKey(n))
+                err(d, "work-decomposition row references missing issue " + cell);
+        }
+        if (rows == 0 && live) err(d, "live PRD has empty Work decomposition table");
+    }
+
+    static List<String> mdRowCells(String line) {
+        List<String> out = new ArrayList<>();
+        String t = line.trim();
+        if (t.startsWith("|")) t = t.substring(1);
+        if (t.endsWith("|")) t = t.substring(0, t.length() - 1);
+        for (String part : t.split("\\|", -1)) out.add(part);
+        return out;
     }
 
     static void checkDonePrd(Doc d, Map<Integer, Doc> issueByNumber) {
@@ -331,7 +382,7 @@ class tracker {
     static void checkIssue(Doc d, Map<Integer, Doc> prdByWave, Map<Integer, Doc> issueByNumber) {
         for (String k : List.of("schema", "issue", "title", "wave", "status", "assignee", "supervisor_gate", "blocked_by", "sessions"))
             if (!hasKey(d, k)) err(d, "missing frontmatter key " + k);
-        if (!SCHEMA.equals(get(d, "schema"))) err(d, "frontmatter schema must be " + SCHEMA);
+        if (!schemaOk(d)) err(d, "frontmatter schema must be " + schemaExpected(d));
         Integer n = intVal(d, "issue");
         if (n == null || n.intValue() != d.number) err(d, "frontmatter issue disagrees with path number " + d.number);
         Integer w = intVal(d, "wave");
@@ -341,6 +392,11 @@ class tracker {
         String closed = get(d, "closed");
         if (closed != null && !closed.isBlank() && !List.of("done", "wontfix").contains(status))
             err(d, "closed present while status is " + status);
+        boolean open = List.of("proposed", "needs-info", "ready-for-agent", "ready-for-human", "in-progress").contains(status);
+        if (open && !legacyClass(d)) {
+            for (String sec : List.of("Objective", "Remaining work"))
+                if (!hasSection(d.text, sec)) err(d, "open issue missing required section ## " + sec);
+        }
         Doc prd = w == null ? null : prdByWave.get(w);
         if (w != null && w.intValue() != 0 && prd == null) err(d, "wave " + w + " has no PRD");
         if (prd != null && prd.archived != d.archived)
