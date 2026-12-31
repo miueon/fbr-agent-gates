@@ -26,20 +26,33 @@ object ErrorProneCommand:
     val stripped = ChangedFileSelector.withoutChangedOption(args)
     if ChangedFileSelector.explicitFileArguments(stripped).nonEmpty then Sync.defer(ChangedFileSelector.conflictOutcome)
     else
-      for
-        invocationDir <- Sync.defer(Paths.get("").toAbsolutePath.normalize())
-        selection     <- ChangedFileSelector.select(invocationDir)
-        outcome <- selection match
-          case Result.Failure(outcome) => Sync.defer(outcome)
-          case Result.Success(selected) =>
-            if selected.files.isEmpty then Sync.defer(ChangedFileSelector.emptyOutcome)
-            else
-              scan(stripped ++ selected.files, Present(kyo.Path(selected.repoRoot.toString)))
-                .map(result => renderScan(result, format))
-      yield outcome
+      withResolved(Paths.get("").toAbsolutePath.normalize()) { resolved =>
+        for
+          selection <- ChangedFileSelector.select(resolved.repoRoot)
+          outcome <- selection match
+            case Result.Failure(outcome) => Sync.defer(outcome)
+            case Result.Success(selected) =>
+              if selected.files.isEmpty then Sync.defer(ChangedFileSelector.emptyOutcome)
+              else
+                scanWithPlan(stripped ++ selected.files, Present(kyo.Path(selected.repoRoot.toString)), resolved.plan)
+                  .map(result => ScanPipeline.outcomeFor(result, format, resolved.baseline))
+        yield outcome
+      }
 
   private def runWithFormat(args: List[String], format: FormatOption)(using Frame): CliOutcome < Async =
-    scan(args).map(result => renderScan(result, format))
+    withResolved(Paths.get("").toAbsolutePath.normalize()) { resolved =>
+      scanWithPlan(args, Absent, resolved.plan).map { result =>
+        ScanPipeline.outcomeFor(result, format, resolved.baseline)
+      }
+    }
+
+  private def withResolved(
+      start: java.nio.file.Path
+  )(body: ResolvedPipeline => CliOutcome < Async)(using Frame): CliOutcome < Async =
+    Sync.defer(ScanPipeline.resolve(start)).flatMap {
+      case Result.Failure(error)    => Sync.defer(ScanPipeline.failureOutcome(error))
+      case Result.Success(resolved) => body(resolved)
+    }
 
   def outcomeFromWorker(
       childExitCode: Int,
@@ -85,7 +98,6 @@ object ErrorProneCommand:
       Frame
   ): EngineScanResult < (Async & Sync) =
     for
-      jdk           <- ErrorProneChildLauncher.jdkDescription
       invocationDir <- Sync.defer(Paths.get("").toAbsolutePath.normalize())
       policyOutcome <- Sync.defer(ProjectPolicy.resolve(invocationDir))
       result <- policyOutcome match
@@ -93,26 +105,33 @@ object ErrorProneCommand:
           Sync.defer(
             EngineScanResult(Nil, List(error.render), ScanOutcomeClass.Usage, ExitCodes.Usage)
           )
-        case Result.Success(plan) =>
-          childPlanFromProjectPlan(plan) match
-            case Result.Failure(error) =>
-              Sync.defer(
-                EngineScanResult(Nil, List(error.render), ScanOutcomeClass.Usage, ExitCodes.Usage)
+        case Result.Success(plan) => scanWithPlan(args, workDir, plan)
+    yield result
+
+  def scanWithPlan(args: List[String], workDir: Maybe[kyo.Path], plan: ProjectPlan)(using
+      Frame
+  ): EngineScanResult < (Async & Sync) =
+    for
+      jdk <- ErrorProneChildLauncher.jdkDescription
+      result <- childPlanFromProjectPlan(plan) match
+        case Result.Failure(error) =>
+          Sync.defer(
+            EngineScanResult(Nil, List(error.render), ScanOutcomeClass.Usage, ExitCodes.Usage)
+          )
+        case Result.Success(childPlan) =>
+          val payload = Present(encodeChildPlan(childPlan))
+          ErrorProneChildLauncher.selfJar.fold(
+            Sync.defer(
+              EngineScanResult(
+                Nil,
+                List(
+                  s"fbr-gates: error-prone requires the packaged fbr-gates jar to re-exec itself as a child JVM on $jdk; required flags: ${ErrorProneChildLauncher.requiredFlagsDescription}"
+                ),
+                ScanOutcomeClass.EngineUnavailable,
+                ExitCodes.EngineUnavailable
               )
-            case Result.Success(childPlan) =>
-              val payload = Present(encodeChildPlan(childPlan))
-              ErrorProneChildLauncher.selfJar.fold(
-                Sync.defer(
-                  EngineScanResult(
-                    Nil,
-                    List(
-                      s"fbr-gates: error-prone requires the packaged fbr-gates jar to re-exec itself as a child JVM on $jdk; required flags: ${ErrorProneChildLauncher.requiredFlagsDescription}"
-                    ),
-                    ScanOutcomeClass.EngineUnavailable,
-                    ExitCodes.EngineUnavailable
-                  )
-                )
-              )(jar => launchAndScan(args, jar, jdk, workDir, payload))
+            )
+          )(jar => launchAndScan(args, jar, jdk, workDir, payload))
     yield result
 
   private def launchAndScan(
@@ -166,22 +185,7 @@ object ErrorProneCommand:
     }
 
   private def renderScan(result: EngineScanResult, format: FormatOption): CliOutcome =
-    result match
-      case EngineScanResult(_, lines, ScanOutcomeClass.Help, _) =>
-        CliOutcome(ExitCodes.Clean, lines, Nil)
-      case EngineScanResult(_, diagnostics, ScanOutcomeClass.Usage, _) =>
-        CliOutcome(ExitCodes.Usage, Nil, diagnostics)
-      case EngineScanResult(_, diagnostics, ScanOutcomeClass.EngineUnavailable, _) =>
-        CliOutcome(ExitCodes.EngineUnavailable, Nil, diagnostics)
-      case EngineScanResult(findings, diagnostics, ScanOutcomeClass.Completed, exitFloor) =>
-        CliOutcome(
-          FindingAggregation.exitCode(exitFloor, findings, isEngineFailed = false),
-          findings.map(finding =>
-            if format == FormatOption.Json then ReportRender.json(finding)
-            else ReportRender.human(finding)
-          ),
-          diagnostics
-        )
+    ScanPipeline.outcomeFor(result, format, fbrgates.rules.IdentitySet.empty)
 
   def toFinding(file: String, line: Int, rule: String, message: String, severity: String): Finding =
     Finding(

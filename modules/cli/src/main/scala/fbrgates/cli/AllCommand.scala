@@ -126,21 +126,38 @@ object AllCommand:
       case Absent =>
         for
           invocationDir <- Sync.defer(Paths.get("").toAbsolutePath.normalize())
-          outcome <-
-            if allArgs.changed then executeChanged(allArgs, invocationDir)
-            else runEngines(allArgs, invocationDir, Absent)
+          outcome <- Sync.defer(ScanPipeline.resolve(invocationDir)).flatMap {
+            case Result.Failure(error) => Sync.defer(ScanPipeline.failureOutcome(error))
+            case Result.Success(resolved) =>
+              if allArgs.changed then executeChanged(allArgs, invocationDir, resolved)
+              else runEngines(allArgs, invocationDir, Absent, resolved)
+          }
         yield outcome
 
-  private def executeChanged(allArgs: AllArgs, invocationDir: Path)(using Frame): CliOutcome < Async =
+  private def executeChanged(
+      allArgs: AllArgs,
+      invocationDir: Path,
+      resolved: ResolvedPipeline
+  )(using Frame): CliOutcome < Async =
     ChangedFileSelector.select(invocationDir).flatMap {
       case Result.Failure(outcome) => Sync.defer(outcome)
       case Result.Success(selected) =>
         if selected.files.isEmpty then Sync.defer(ChangedFileSelector.emptyOutcome)
         else
-          runEngines(allArgs.copy(files = selected.files, changed = false), invocationDir, Present(selected.repoRoot))
+          runEngines(
+            allArgs.copy(files = selected.files, changed = false),
+            invocationDir,
+            Present(selected.repoRoot),
+            resolved
+          )
     }
 
-  private def runEngines(allArgs: AllArgs, invocationDir: Path, changedRoot: Maybe[Path])(using
+  private def runEngines(
+      allArgs: AllArgs,
+      invocationDir: Path,
+      changedRoot: Maybe[Path],
+      resolved: ResolvedPipeline
+  )(using
       Frame
   ): CliOutcome < Async =
     val moduleRulesTail =
@@ -154,12 +171,13 @@ object AllCommand:
       case Present(root) => root
       case Absent        => RepoDiscovery.findRepoRoot(invocationDir)
     for
-      shapeResult    <- EngineScanner.scanShape(shapeArgs)
-      javaLintResult <- EngineScanner.scanJavaLint(moduleRulesTail ++ allArgs.files, changedRoot)
+      shapeResult    <- EngineScanner.scanShape(shapeArgs, resolved.plan)
+      javaLintResult <- EngineScanner.scanJavaLint(moduleRulesTail ++ allArgs.files, changedRoot, resolved.plan)
       errorProneResult <-
         EngineScanner.scanErrorProne(
           moduleRulesTail ++ allArgs.files,
-          changedRoot.map(root => kyo.Path(root.toString))
+          changedRoot.map(root => kyo.Path(root.toString)),
+          resolved.plan
         )
       trace <- traceLines
     yield mergeOutcome(
@@ -170,8 +188,10 @@ object AllCommand:
       javaLintResult,
       errorProneResult,
       trace,
-      changedRoot
+      changedRoot,
+      resolved
     )
+    end for
   end runEngines
 
   private def mergeOutcome(
@@ -182,7 +202,8 @@ object AllCommand:
       javaLintResult: EngineScanResult,
       errorProneResult: EngineScanResult,
       trace: List[String],
-      changedRoot: Maybe[Path]
+      changedRoot: Maybe[Path],
+      resolved: ResolvedPipeline
   ): CliOutcome =
     val results   = List(shapeResult, javaLintResult, errorProneResult)
     val mergedRaw = results.flatMap(_.findings)
@@ -195,16 +216,13 @@ object AllCommand:
         )
       )
     )
-    val rendered =
-      merged.map(finding =>
-        if allArgs.format == FormatOption.Json then ReportRender.json(finding)
-        else ReportRender.human(finding)
-      )
+    val retained = ScanPipeline.retainedIdentities(merged, resolved.baseline)
+    val rendered = ScanPipeline.renderFindings(merged, allArgs.format, retained)
     val summary =
       if allArgs.format == FormatOption.Json then Nil
       else List(if merged.size == 1 then "1 finding" else s"${merged.size} findings")
     CliOutcome(
-      ExitPrecedence.worst(results.map(_.exitContribution)),
+      ScanPipeline.aggregateExit(results, resolved.baseline),
       rendered ++ summary,
       trace ++ results.flatMap(_.diagnostics)
     )

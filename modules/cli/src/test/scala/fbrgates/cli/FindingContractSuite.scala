@@ -25,7 +25,7 @@ class FindingContractSuite extends munit.FunSuite:
       findingAtLine42(firstWitness, Severity.Warning),
       findingAtLine42(secondWitness, Severity.Warning)
     )
-    val rendered = findings.map(ReportRender.human)
+    val rendered = findings.map(finding => ReportRender.human(finding))
     assertEquals(rendered.size, 2)
     assert(rendered.head.contains("no-while-loop (warning, ast-grep)"))
     assertEquals(FindingAggregation.exitCode(findings, isEngineFailed = false), ExitCodes.Clean)

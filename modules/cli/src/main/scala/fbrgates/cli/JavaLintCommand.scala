@@ -15,38 +15,41 @@ object JavaLintCommand:
       case Result.Success((format, remaining)) =>
         if ChangedFileSelector.containsChangedOption(remaining) && !CliParsing.containsHelpToken(remaining) then
           runChanged(remaining, format)
-        else scan(remaining).map(result => outcomeFor(result, format))
+        else
+          withResolved(Paths.get("").toAbsolutePath.normalize()) { resolved =>
+            scanWithPlan(remaining, resolved.repoRoot, resolved.plan).map { result =>
+              ScanPipeline.outcomeFor(result, format, resolved.baseline)
+            }
+          }
 
   private def runChanged(args: List[String], format: FormatOption)(using Frame): CliOutcome < Async =
     val stripped = ChangedFileSelector.withoutChangedOption(args)
     if ChangedFileSelector.explicitFileArguments(stripped).nonEmpty then Sync.defer(ChangedFileSelector.conflictOutcome)
     else
-      for
-        invocationDir <- Sync.defer(Paths.get("").toAbsolutePath.normalize())
-        selection     <- ChangedFileSelector.select(invocationDir)
-        outcome <- selection match
-          case Result.Failure(outcome) => Sync.defer(outcome)
-          case Result.Success(selected) =>
-            if selected.files.isEmpty then Sync.defer(ChangedFileSelector.emptyOutcome)
-            else scanIn(stripped ++ selected.files, selected.repoRoot).map(result => outcomeFor(result, format))
-      yield outcome
+      withResolved(Paths.get("").toAbsolutePath.normalize()) { resolved =>
+        for
+          selection <- ChangedFileSelector.select(resolved.repoRoot)
+          outcome <- selection match
+            case Result.Failure(outcome) => Sync.defer(outcome)
+            case Result.Success(selected) =>
+              if selected.files.isEmpty then Sync.defer(ChangedFileSelector.emptyOutcome)
+              else
+                scanWithPlan(stripped ++ selected.files, selected.repoRoot, resolved.plan).map { result =>
+                  ScanPipeline.outcomeFor(result, format, resolved.baseline)
+                }
+        yield outcome
+      }
 
-  private def outcomeFor(result: EngineScanResult, format: FormatOption): CliOutcome = result match
-    case EngineScanResult(findings, diagnostics, ScanOutcomeClass.Help, _) =>
-      CliOutcome(ExitCodes.Clean, diagnostics, Nil)
-    case EngineScanResult(findings, diagnostics, ScanOutcomeClass.Completed, exitFloor) =>
-      CliOutcome(
-        FindingAggregation.exitCode(exitFloor, findings, isEngineFailed = false),
-        findings.map(finding =>
-          if format == FormatOption.Json then ReportRender.json(finding)
-          else ReportRender.human(finding)
-        ),
-        diagnostics
-      )
-    case EngineScanResult(_, diagnostics, ScanOutcomeClass.Usage, _) =>
-      CliOutcome(ExitCodes.Usage, Nil, diagnostics)
-    case EngineScanResult(_, diagnostics, ScanOutcomeClass.EngineUnavailable, _) =>
-      CliOutcome(ExitCodes.EngineUnavailable, Nil, diagnostics)
+  private def withResolved(
+      start: Path
+  )(body: ResolvedPipeline => CliOutcome < Async)(using Frame): CliOutcome < Async =
+    Sync.defer(ScanPipeline.resolve(start)).flatMap {
+      case Result.Failure(error)    => Sync.defer(ScanPipeline.failureOutcome(error))
+      case Result.Success(resolved) => body(resolved)
+    }
+
+  def outcomeFor(result: EngineScanResult, format: FormatOption): CliOutcome =
+    ScanPipeline.outcomeFor(result, format, fbrgates.rules.IdentitySet.empty)
 
   def scan(args: List[String])(using Frame): EngineScanResult < Async =
     val invocationDir = Paths.get("").toAbsolutePath.normalize()
@@ -54,6 +57,9 @@ object JavaLintCommand:
 
   def scanIn(args: List[String], root: Path)(using Frame): EngineScanResult < Async =
     withPlan(root, bindings => JavaLint.invokeIn(args.toArray, root, bindings))
+
+  def scanWithPlan(args: List[String], root: Path, plan: ProjectPlan)(using Frame): EngineScanResult < Async =
+    scanEffect(JavaLint.invokeIn(args.toArray, root, JavaLintPolicyAdapter.bindingsFor(plan)))
 
   private def withPlan(
       root: Path,
@@ -129,6 +135,7 @@ object JavaLintCommand:
       severity = finding.severity,
       engine = EngineId.JavaLint,
       message = finding.message,
-      witness = s"java-lint@${finding.rule}"
+      witness = s"java-lint@${finding.rule}",
+      semanticIdentity = finding.identity
     )
 end JavaLintCommand

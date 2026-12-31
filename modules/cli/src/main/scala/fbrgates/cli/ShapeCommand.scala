@@ -55,13 +55,17 @@ object ShapeCommand:
     parseArgs(args) match
       case Result.Failure(outcome) => Sync.defer(outcome)
       case Result.Success(shapeArgs) =>
-        if shapeArgs.changed then runChanged(shapeArgs)
-        else EngineScanner.scanShape(shapeArgs).map(result => exitOutcome(result, shapeArgs.format))
+        withResolved { resolved =>
+          if shapeArgs.changed then runChanged(shapeArgs, resolved)
+          else
+            EngineScanner.scanShape(shapeArgs, resolved.plan).map { result =>
+              ScanPipeline.outcomeFor(result, shapeArgs.format, resolved.baseline)
+            }
+        }
 
-  private def runChanged(shapeArgs: ShapeArgs)(using Frame): CliOutcome < Async =
+  private def runChanged(shapeArgs: ShapeArgs, resolved: ResolvedPipeline)(using Frame): CliOutcome < Async =
     for
-      invocationDir <- Sync.defer(java.nio.file.Paths.get("").toAbsolutePath.normalize())
-      selection     <- ChangedFileSelector.select(invocationDir)
+      selection <- ChangedFileSelector.select(resolved.repoRoot)
       outcome <- selection match
         case Result.Failure(outcome) => Sync.defer(outcome)
         case Result.Success(selected) =>
@@ -70,16 +74,19 @@ object ShapeCommand:
             EngineScanner
               .scanShape(
                 shapeArgs
-                  .copy(files = selected.files.map(file => selected.repoRoot.resolve(file).toString), changed = false)
+                  .copy(files = selected.files.map(file => selected.repoRoot.resolve(file).toString), changed = false),
+                resolved.plan
               )
-              .map(result => exitOutcome(result, shapeArgs.format))
+              .map(result => ScanPipeline.outcomeFor(result, shapeArgs.format, resolved.baseline))
     yield outcome
 
-  private def exitOutcome(result: EngineScanResult, format: FormatOption): CliOutcome =
-    val stdoutLines =
-      result.findings.map(finding =>
-        if format == FormatOption.Json then ReportRender.json(finding)
-        else ReportRender.human(finding)
+  private def withResolved(body: ResolvedPipeline => CliOutcome < Async)(using Frame): CliOutcome < Async =
+    Sync
+      .defer(
+        ScanPipeline.resolve(java.nio.file.Paths.get("").toAbsolutePath.normalize())
       )
-    CliOutcome(result.exitContribution, stdoutLines, result.diagnostics)
+      .flatMap {
+        case Result.Failure(error)    => Sync.defer(ScanPipeline.failureOutcome(error))
+        case Result.Success(resolved) => body(resolved)
+      }
 end ShapeCommand
