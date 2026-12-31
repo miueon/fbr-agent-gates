@@ -75,10 +75,10 @@ object ShapePlanFilter:
     }
   end applyPlan
 
-  private val messageContractRule       = "shape-kafka-impl-forbid-message-contract-definitions"
-  private val misspelledSegmentRule     = "shape-forbid-misspelled-package-segment"
-  private val defaultForbiddenSegments  = Map("kakfa" -> "kafka")
-  private val detectedForbiddenSegments = Set("kakfa")
+  private val messageContractRule      = "shape-kafka-impl-forbid-message-contract-definitions"
+  private val misspelledSegmentRule    = "shape-forbid-misspelled-package-segment"
+  private val defaultForbiddenSegments = Map("kakfa" -> "kafka")
+  private val candidateMessagePrefix   = "forbidden-package-segment:"
 
   private def inMessageScope(path: String, resolved: ResolvedRule): Boolean =
     val segments = path.split("/").toList
@@ -104,7 +104,11 @@ object ShapePlanFilter:
         case _                                    => Absent
       }
       .getOrElse(defaultForbiddenSegments)
-    Maybe.fromOption(detectedForbiddenSegments.find(effective.contains)) match
+    val packageSegments =
+      if finding.message.startsWith(candidateMessagePrefix) then
+        finding.message.stripPrefix(candidateMessagePrefix).trim.split("\\.").toList
+      else Nil
+    Maybe.fromOption(packageSegments.find(effective.contains)) match
       case Present(segment) =>
         val replacement = effective(segment)
         Present(

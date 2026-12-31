@@ -293,16 +293,35 @@ class ShapePolicySuite extends munit.FunSuite:
         exclude = Nil,
         options = Map("forbiddensegments" -> TypedOptionValue.SegmentMap(entries))
       )
-    val probe     = finding("src/main/java/app/kakfa/OrderHandler.java", ruleId, Severity.Warning, 1, 1)
-    val defaulted = ShapePlanFilter.applyPlan(plan(Map(withMap(Map("kakfa" -> "kafka")))), Set.empty, List(probe))
+    def candidate(pkg: String): Finding =
+      finding("src/main/java/app/OrderHandler.java", ruleId, Severity.Warning, 1, 1)
+        .copy(message = s"forbidden-package-segment: $pkg")
+    val kakfa     = candidate("app.kakfa.handler")
+    val contoller = candidate("app.contoller.handler")
+    val clean     = candidate("app.kafka.handler")
+    val defaulted =
+      ShapePlanFilter.applyPlan(
+        plan(Map(withMap(Map("kakfa" -> "kafka")))),
+        Set.empty,
+        List(kakfa, contoller, clean)
+      )
     assertEquals(defaulted.size, 1)
+    assert(defaulted.head.message.contains("'kakfa'"), defaulted.head.message)
     assert(defaulted.head.message.contains("'kafka'"), defaulted.head.message)
     assertEquals(defaulted.head.severity, Severity.Error)
+    val generalized = ShapePlanFilter.applyPlan(
+      plan(Map(withMap(Map("contoller" -> "controller")))),
+      Set.empty,
+      List(kakfa, contoller)
+    )
+    assertEquals(generalized.size, 1)
+    assert(generalized.head.message.contains("'contoller'"), generalized.head.message)
+    assert(generalized.head.message.contains("'controller'"), generalized.head.message)
     val suppressed =
-      ShapePlanFilter.applyPlan(plan(Map(withMap(Map.empty))), Set.empty, List(probe))
+      ShapePlanFilter.applyPlan(plan(Map(withMap(Map.empty))), Set.empty, List(kakfa, contoller))
     assertEquals(suppressed, Nil)
     val alternate =
-      ShapePlanFilter.applyPlan(plan(Map(withMap(Map("kakfa" -> "messaging")))), Set.empty, List(probe))
+      ShapePlanFilter.applyPlan(plan(Map(withMap(Map("kakfa" -> "messaging")))), Set.empty, List(kakfa))
     assertEquals(alternate.size, 1)
     assert(alternate.head.message.contains("'messaging'"), alternate.head.message)
 

@@ -17,6 +17,16 @@ class EngineExtractionSuite extends munit.FunSuite:
       kyo.Path("/home/user/.cache/fbr-gates")
     )
 
+  test("stale corpus paths are exactly the existing files outside the keep set"):
+    assertEquals(
+      EmbeddedEngine.staleCorpusPaths(
+        List("sgconfig.yml", "sg_rules/shape-forbid-kakfa-package-typo.sg.yaml", "sg_rules/keep.sg.yaml"),
+        Set("sgconfig.yml", "sg_rules/keep.sg.yaml")
+      ),
+      List("sg_rules/shape-forbid-kakfa-package-typo.sg.yaml")
+    )
+    assertEquals(EmbeddedEngine.staleCorpusPaths(Nil, Set("sgconfig.yml")), Nil)
+
   test("checksum manifest parsing keeps platform mappings and ignores comments"):
     val parsed = EmbeddedEngine.parseChecksums("# comment\nlinux-x64-gnu=abc123\n\nnot-an-entry\ndarwin-arm64=def456\n")
     assertEquals(parsed, Map("linux-x64-gnu" -> "abc123", "darwin-arm64" -> "def456"))

@@ -367,9 +367,17 @@ object ProjectPolicy:
       rawKey: String,
       value: Structure.Value
   ): Result[ProjectPolicyError, TypedOptionValue] =
-    value match
-      case Structure.Value.MapEntries(rawEntries) =>
-        val entries = rawEntries.toList.map {
+    val rawPairs: Maybe[List[(Structure.Value, Structure.Value)]] = value match
+      case Structure.Value.Record(fields) => Present(fields.toList.map { case (k, v) => (Structure.Value.Str(k), v) })
+      case Structure.Value.MapEntries(es) => Present(es.toList)
+      case _                              => Absent
+    rawPairs match
+      case Absent =>
+        Result.fail(
+          ProjectPolicyError(file, key, s"option '$rawKey' must be an object mapping segment to replacement")
+        )
+      case Present(pairs) =>
+        val entries = pairs.map {
           case (Structure.Value.Str(k), Structure.Value.Str(v)) => Present(k -> v)
           case _                                                => Absent: Maybe[(String, String)]
         }
@@ -385,10 +393,6 @@ object ProjectPolicy:
               ProjectPolicyError(file, key, s"option '$rawKey' entries must be identifier-shaped words")
             )
           else Result.succeed(TypedOptionValue.SegmentMap(map))
-      case _ =>
-        Result.fail(
-          ProjectPolicyError(file, key, s"option '$rawKey' must be an object mapping segment to replacement")
-        )
     end match
   end segmentMapOption
 

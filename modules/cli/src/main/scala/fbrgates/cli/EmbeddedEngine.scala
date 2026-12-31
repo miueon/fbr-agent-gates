@@ -472,7 +472,8 @@ object EmbeddedEngine:
                 Maybe.fromOption(failures.headOption) match
                   case Present(error) => Abort.fail(error)
                   case Absent =>
-                    writeAtomically(marker, Span.from((hash + "\n").getBytes(StandardCharsets.UTF_8)))
+                    pruneStaleCorpusFiles(dir, corpusKeepPaths(RuleCorpus.corpusEntries))
+                      .flatMap(_ => writeAtomically(marker, Span.from((hash + "\n").getBytes(StandardCharsets.UTF_8))))
             yield dir
       yield result
       end for
@@ -687,6 +688,37 @@ object EmbeddedEngine:
           }
     yield result
 
+  def staleCorpusPaths(existing: List[String], keep: Set[String]): List[String] =
+    existing.filterNot(keep.contains)
+
+  private def corpusKeepPaths(entries: List[(String, Array[Byte])]): Set[String] =
+    entries.map(_._1).toSet ++ testCorpusPaths().toSet ++ Set(corpusHashMarker, ".test-corpus-hash")
+
+  private def deleteStaleCorpusFiles(directory: Path, keep: Set[String]): Boolean =
+    try
+      val root   = toJava(directory)
+      val stream = java.nio.file.Files.walk(root)
+      try
+        val existing = scala.jdk.CollectionConverters
+          .IteratorHasAsScala(stream.iterator())
+          .asScala
+          .toList
+          .filter(p => java.nio.file.Files.isRegularFile(p))
+          .map(p => root.relativize(p).toString.replace('\\', '/'))
+        staleCorpusPaths(existing, keep).forall(rel => java.nio.file.Files.deleteIfExists(root.resolve(rel)))
+      finally stream.close()
+    catch case _: Throwable => false
+  end deleteStaleCorpusFiles
+
+  private def pruneStaleCorpusFiles(directory: Path, keep: Set[String])(using
+      kyo.Frame
+  ): Unit < (PathWrite & Sync & Abort[EngineError]) =
+    Sync.defer(deleteStaleCorpusFiles(directory, keep)).flatMap { ok =>
+      if ok then Sync.defer(())
+      else Abort.fail(EngineError.ExtractionFailed(s"cannot prune stale corpus files in $directory"))
+    }
+  end pruneStaleCorpusFiles
+
   private def extractRulesLocked()(using kyo.Frame): RulesExtraction < (PathWrite & Sync & Abort[EngineError]) =
     val entries = RuleCorpus.corpusEntries
     if !entries.exists(_._1 == RuleCorpus.configResource) then
@@ -729,7 +761,9 @@ object EmbeddedEngine:
                 }
               _ <- Maybe.fromOption(failures.headOption) match
                 case Present(error) => Abort.fail(error)
-                case Absent => writeAtomically(marker, Span.from((hash + "\n").getBytes(StandardCharsets.UTF_8)))
+                case Absent =>
+                  pruneStaleCorpusFiles(directory, corpusKeepPaths(entries))
+                    .flatMap(_ => writeAtomically(marker, Span.from((hash + "\n").getBytes(StandardCharsets.UTF_8))))
             yield RulesExtraction(directory, configPath, hash)
       yield result
       end for

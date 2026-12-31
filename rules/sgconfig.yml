@@ -67,12 +67,12 @@ rules:
     severity: warning
   shape-exception-must-be-under-exception-package:
     severity: warning
-  shape-forbid-kakfa-package-typo:
-    severity: warning
+  shape-forbid-misspelled-package-segment:
+    severity: error
   shape-kafka-handler-outside-kafka-package:
     severity: warning
   shape-kafka-impl-forbid-message-contract-definitions:
-    severity: warning
+    severity: error
   shape-mysql-table-outside-domain-folder:
     severity: warning
   shape-mysql-table-under-domain-subpackage:

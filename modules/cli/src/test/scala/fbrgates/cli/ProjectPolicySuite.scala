@@ -158,4 +158,28 @@ class ProjectPolicySuite extends munit.FunSuite:
           case Result.Success(_) => fail(s"$name must be rejected")
       }
     }
+  test("forbiddensegments object decodes to SegmentMap and invalid shapes reject naming the key"):
+    withRoot { root =>
+      val file = root.resolve(".fbr-gates.json")
+      Files.writeString(
+        file,
+        "{\"rules\":{\"ast-grep\":{\"shape-forbid-misspelled-package-segment\":{\"options\":{\"forbiddensegments\":{\"contoller\":\"controller\"}}}}}}"
+      )
+      val plan = ProjectPolicy.resolve(root).getOrElse(fail("valid segment map must resolve"))
+      assertEquals(
+        kyo.Maybe.fromOption(
+          plan.rules((EngineId.AstGrep, "shape-forbid-misspelled-package-segment")).options.get("forbiddensegments")
+        ),
+        kyo.Present(TypedOptionValue.SegmentMap(Map("contoller" -> "controller")))
+      )
+      Files.writeString(
+        file,
+        "{\"rules\":{\"ast-grep\":{\"shape-forbid-misspelled-package-segment\":{\"options\":{\"forbiddensegments\":[\"kakfa\"]}}}}}"
+      )
+      ProjectPolicy.resolve(root) match
+        case Result.Failure(error) =>
+          assert(error.key.contains("forbiddensegments"), error.key)
+        case Result.Success(_) => fail("non-object forbiddensegments must be rejected")
+    }
+
 end ProjectPolicySuite

@@ -1,18 +1,8 @@
 id: shape-forbid-misspelled-package-segment
 language: java
 severity: error
-message: |
-  Package typo detected: ".kakfa" should be ".kafka".
-
-  Rename the complete package segment and directory to "kafka".
-
-note: "Shape constraint: forbidden package segments are project-configured (default kakfa -> kafka); matching is on a complete segment including the root"
+message: "forbidden-package-segment: $PKG"
+note: "Broad package_declaration candidate detector; the configured forbiddensegments replacement map (default kakfa -> kafka) governs which package segments fire, in the policy filter. Matching is on a complete segment including the root."
 
 rule:
-  any:
-    - kind: package_declaration
-      pattern: package kakfa;
-    - kind: package_declaration
-      pattern: package $$$.kakfa;
-    - kind: package_declaration
-      pattern: package $$$.kakfa.$$$;
+  pattern: package $PKG;
