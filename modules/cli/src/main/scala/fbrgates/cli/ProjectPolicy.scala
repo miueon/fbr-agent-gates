@@ -15,7 +15,8 @@ final case class ResolvedRule(
     isEnabled: Boolean,
     severity: Severity,
     include: List[String],
-    exclude: List[String]
+    exclude: List[String],
+    options: Map[String, Structure.Value]
 )
 
 final case class ProjectPlan(
@@ -31,15 +32,7 @@ object ProjectPolicy:
   val configFileName: String = ".fbr-gates.json"
 
   def discoverRoot(start: Path): Path =
-    var current = start.toAbsolutePath.normalize()
-    var found   = Absent: Maybe[Path]
-    while found.isEmpty && current != null do
-      val candidate = current.resolve(configFileName)
-      if Files.isRegularFile(candidate) then found = Present(candidate)
-      else current = current.getParent
-    found match
-      case Present(file) => file.getParent
-      case Absent        => start.toAbsolutePath.normalize()
+    RepoDiscovery.findRepoRoot(start)
 
   def resolve(start: Path): Result[ProjectPolicyError, ProjectPlan] =
     val root     = discoverRoot(start)
@@ -70,7 +63,9 @@ object ProjectPolicy:
       case Present(rows) =>
         rows
           .filter(_.status == LedgerStatus.Live)
-          .map(row => (row.engine, row.ruleId) -> ResolvedRule(row.engine, row.ruleId, true, row.severity, Nil, Nil))
+          .map(row =>
+            (row.engine, row.ruleId) -> ResolvedRule(row.engine, row.ruleId, true, row.severity, Nil, Nil, Map.empty)
+          )
           .toMap
       case Absent => Map.empty
 
@@ -150,7 +145,8 @@ object ProjectPolicy:
               isEnabled = enabledValue.getOrElse(base.isEnabled),
               severity = severityValue.flatMap(Severity.fromRender).getOrElse(base.severity),
               include = includeValue.getOrElse(base.include),
-              exclude = excludeValue.getOrElse(base.exclude)
+              exclude = excludeValue.getOrElse(base.exclude),
+              options = wire.options.getOrElse(base.options)
             )
           }
         end if
