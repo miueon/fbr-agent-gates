@@ -1,0 +1,563 @@
+package fbrgates.cli
+
+import fbrgates.rules.{EngineId, IdentitySet, KeyCapability, RatchetLedgerCodec, SemanticIdentity}
+import kyo.*
+
+import java.nio.charset.StandardCharsets
+import java.nio.file.{AtomicMoveNotSupportedException, Files, Path, StandardCopyOption}
+
+enum LedgerWriteError derives CanEqual:
+  case Io(path: Path, message: String)
+  case RoundTrip(path: Path)
+
+  def render: String = this match
+    case LedgerWriteError.Io(path, message) =>
+      s"fbr-gates: could not write ledger $path atomically: $message"
+    case LedgerWriteError.RoundTrip(path) =>
+      s"fbr-gates: proposed ledger bytes for $path do not round-trip; refusing to write"
+
+final case class CensusAssessment(
+    isComplete: Boolean,
+    reasons: List[String],
+    censusIdentities: IdentitySet,
+    unenrollable: List[SemanticIdentity],
+    gated: List[SemanticIdentity]
+)
+
+object CensusAssessment:
+
+  def assess(
+      results: List[(EngineId, EngineScanResult)],
+      plan: ProjectPlan,
+      baselinePresent: Boolean,
+      baseline: IdentitySet,
+      capabilities: Map[(EngineId, String), KeyCapability]
+  ): CensusAssessment =
+    val reasons = scala.collection.mutable.ListBuffer.empty[String]
+    results.foreach { case (engine, result) =>
+      result.outcomeClass match
+        case ScanOutcomeClass.Completed => ()
+        case ScanOutcomeClass.Usage =>
+          reasons += s"engine ${engine.render} ended in usage instead of completing"
+        case ScanOutcomeClass.EngineUnavailable =>
+          reasons += s"engine ${engine.render} did not complete (unavailable)"
+        case ScanOutcomeClass.Help =>
+          reasons += s"engine ${engine.render} ended in help instead of completing"
+      val errorLines = result.diagnostics.filter(_.startsWith("error:"))
+      if errorLines.nonEmpty then
+        reasons += s"engine ${engine.render} reported ${errorLines.size} error diagnostic(s), first: ${errorLines.head}"
+    }
+    val identities = results.flatMap(_._2.findings).flatMap(_.semanticIdentity.toList).distinct
+    val gated      = identities.filter(_.engine == EngineId.ErrorProne)
+    if gated.nonEmpty then
+      val gatedRules = gated.map(_.ruleId).distinct.mkString(", ")
+      reasons += s"error-prone heuristic identities are enrollment-gated (${gated.size} finding(s), rules: $gatedRules): the method-regex/ordinal/filename heuristic cannot establish Stable capability, so census cannot enroll or prune while they are present; the findings remain enforceable by ordinary scans and the ledger is preserved"
+    val unenrollable = identities.filterNot(gated.contains).filter { identity =>
+      Maybe.fromOption(capabilities.get((identity.engine, identity.ruleId))) match
+        case Present(KeyCapability.Stable) => false
+        case _                             => true
+    }
+    if unenrollable.nonEmpty then
+      reasons += s"${unenrollable.size} provider identit(ies) have no stable capability registration and cannot be enrolled"
+    if baselinePresent then
+      val uncovered = baseline.entries.filter { entry =>
+        Maybe.fromOption(plan.rules.get((entry.engine, entry.ruleId))) match
+          case Present(resolved) => !resolved.isEnabled
+          case Absent            => true
+      }
+      if uncovered.nonEmpty then
+        reasons += s"policy coverage changed since baseline: ${uncovered.size} baseline entr(ies) belong to disabled or unknown rules and cannot be judged resolved"
+    CensusAssessment(
+      isComplete = reasons.isEmpty,
+      reasons = reasons.toList,
+      censusIdentities = IdentitySet.withSorted(identities.filterNot(gated.contains).filterNot(unenrollable.contains)),
+      unenrollable = unenrollable,
+      gated = gated
+    )
+  end assess
+end CensusAssessment
+
+final case class LedgerDiff(
+    added: List[SemanticIdentity],
+    removed: List[SemanticIdentity],
+    retained: List[SemanticIdentity]
+)
+
+enum VerifyVerdict derives CanEqual:
+  case Passed
+  case Violations(additions: List[SemanticIdentity], stale: List[SemanticIdentity])
+
+object LedgerProposal:
+
+  def proposal(baselinePresent: Boolean, baseline: IdentitySet, census: IdentitySet): IdentitySet =
+    if baselinePresent then IdentitySet.withSorted(baseline.entries.filter(census.entries.contains))
+    else census
+
+  def diff(baseline: IdentitySet, census: IdentitySet, proposal: IdentitySet): LedgerDiff =
+    LedgerDiff(
+      added = proposal.entries.filterNot(baseline.entries.contains),
+      removed = baseline.entries.filterNot(proposal.entries.contains),
+      retained = baseline.entries.filter(census.entries.contains)
+    )
+
+  def verify(current: IdentitySet, prior: IdentitySet, census: IdentitySet): VerifyVerdict =
+    val additions = current.entries.filterNot(prior.entries.contains)
+    val stale     = current.entries.filterNot(census.entries.contains)
+    if additions.isEmpty && stale.isEmpty then VerifyVerdict.Passed
+    else VerifyVerdict.Violations(additions, stale)
+end LedgerProposal
+
+object LedgerWriter:
+
+  def writeAtomically(path: Path, expected: IdentitySet, bytes: Array[Byte]): Result[LedgerWriteError, Unit] =
+    RatchetLedgerCodec.decode(new String(bytes, StandardCharsets.UTF_8)) match
+      case Result.Success(set) if set == expected =>
+        moveAtomically(path, bytes)
+      case _ =>
+        Result.fail(LedgerWriteError.RoundTrip(path))
+
+  private def moveAtomically(path: Path, bytes: Array[Byte]): Result[LedgerWriteError, Unit] =
+    val temporary =
+      path.resolveSibling(s"${path.getFileName}.tmp-${ProcessHandle.current.pid()}-${java.util.UUID.randomUUID()}")
+    var failure: Maybe[LedgerWriteError] = Absent
+    try
+      Files.write(temporary, bytes)
+      try Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+      catch
+        case _: AtomicMoveNotSupportedException =>
+          Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING)
+    catch
+      case ioError: java.io.IOException =>
+        failure = Present(
+          LedgerWriteError.Io(path, Maybe(ioError.getMessage).getOrElse(ioError.getClass.getSimpleName))
+        )
+    finally
+      try Files.deleteIfExists(temporary)
+      catch case _: java.io.IOException => ()
+    failure match
+      case Present(error) => Result.fail(error)
+      case Absent         => Result.succeed(())
+  end moveAtomically
+end LedgerWriter
+
+object LedgerScope:
+
+  val excludedDirectoryNames: Set[String] =
+    Set(".git", ".bleep", ".bsp", ".gradle", "target", "build", "dist", "node_modules")
+
+  def walk(root: Path): List[Path] =
+    val stream = Files.walk(root)
+    try
+      val files    = scala.collection.mutable.ListBuffer.empty[Path]
+      val iterator = stream.iterator()
+      while iterator.hasNext do
+        val candidate = iterator.next()
+        if Files.isRegularFile(candidate) && candidate.getFileName.toString.endsWith(".java") && !isExcluded(
+            root,
+            candidate
+          )
+        then files += candidate.normalize()
+      files.toList.sortBy(_.toString)
+    finally stream.close()
+
+  private def isExcluded(root: Path, path: Path): Boolean =
+    val relative = root.relativize(path)
+    var excluded = false
+    var index    = 0
+    while index < relative.getNameCount && !excluded do
+      if excludedDirectoryNames.contains(relative.getName(index).toString) then excluded = true
+      index += 1
+    excluded
+end LedgerScope
+
+final case class CensusRun(
+    scopeRoot: Path,
+    files: List[Path],
+    results: List[(EngineId, EngineScanResult)]
+)
+
+object CensusRunner:
+
+  def run(resolved: ResolvedPipeline)(using Frame): CensusRun < Async =
+    val files     = LedgerScope.walk(resolved.repoRoot)
+    val fileArgs  = files.map(_.toString)
+    val shapeArgs = ShapeArgs(FormatOption.Human, fileArgs, Set.empty, changed = false)
+    for
+      shape    <- EngineScanner.scanShape(shapeArgs, resolved.plan)
+      javaLint <- EngineScanner.scanJavaLint(fileArgs, Present(resolved.repoRoot), resolved.plan)
+      errorProne <- EngineScanner.scanErrorProne(
+        fileArgs,
+        Present(kyo.Path(resolved.repoRoot.toString)),
+        resolved.plan
+      )
+    yield CensusRun(
+      resolved.repoRoot,
+      files,
+      List(
+        (EngineId.AstGrep, shape),
+        (EngineId.JavaLint, javaLint),
+        (EngineId.ErrorProne, errorProne)
+      )
+    )
+  end run
+end CensusRunner
+
+enum LedgerPriorError derives CanEqual:
+  case Missing(path: Path)
+  case Malformed(path: Path, message: String)
+
+  def render: String = this match
+    case LedgerPriorError.Missing(path) =>
+      s"fbr-gates: trusted prior ledger unavailable: $path does not exist; comparison cannot pass without an explicit prior revision"
+    case LedgerPriorError.Malformed(path, message) =>
+      s"fbr-gates: trusted prior ledger unavailable: $path is malformed ($message); comparison cannot pass"
+
+enum LedgerVerb derives CanEqual:
+  case Census, Apply, Verify
+
+final case class LedgerArgs(verb: LedgerVerb, format: FormatOption, prior: Maybe[Path])
+
+final case class EngineCensusWire(engine: String, outcome: String, findings: Int, withIdentity: Int) derives kyo.Schema
+
+final case class LedgerCensusWire(
+    scopeRoot: String,
+    fileCount: Int,
+    complete: Boolean,
+    reasons: List[String],
+    baselinePresent: Boolean,
+    engines: List[EngineCensusWire],
+    added: List[String],
+    removed: List[String],
+    retained: Int,
+    gated: List[String],
+    proposalLedger: String
+) derives kyo.Schema
+
+final case class LedgerApplyWire(path: String, wrote: Boolean, noOp: Boolean, entries: Int) derives kyo.Schema
+
+final case class LedgerVerifyWire(prior: String, verdict: String, additions: List[String], stale: List[String])
+    derives kyo.Schema
+
+object LedgerCommand:
+
+  def usageLines: List[String] =
+    List(
+      "Usage: fbr-gates ledger census [--format human|json]",
+      "       fbr-gates ledger apply [--format human|json]",
+      "       fbr-gates ledger verify --prior <ledger-file> [--format human|json]",
+      "",
+      "The ratchet ledger lifecycle. Ordinary scans (shape, java-lint, error-prone, all) are",
+      "read-only against .fbr-gates.project-ledger; these commands are the only writers.",
+      "",
+      "census  Runs every engine over the full declared scope (all .java files under the",
+      "        repository root, excluding .git/.bleep/.bsp/.gradle/target/build/dist/",
+      "        node_modules), prints the reviewable diff and the proposed canonical ledger",
+      "        bytes, and writes nothing. Exit 0 only when the census is complete: every",
+      "        engine completed with no error diagnostics, no enrollment-gated or",
+      "        unstable identities, and no policy-coverage change since the baseline.",
+      "apply   Writes exactly the previewed proposal atomically (same-directory temp file",
+      "        plus atomic move), and only on a complete census. With no ledger file it",
+      "        enrolls the census identities; afterwards it can only prune resolved",
+      "        entries - additions are never enrolled. Re-applying a matching proposal",
+      "        is a byte-identical no-op. Every failure preserves the original bytes.",
+      "verify  Acceptance comparison against an explicit trusted prior ledger file (for",
+      "        example extracted from version control): hand-added entries fail even when a",
+      "        matching finding exists, and entries missing from a complete census are",
+      "        stale until pruned. A missing or malformed prior, or an incomplete census,",
+      "        reports unavailable (exit 3) and never passes.",
+      "",
+      "Error Prone semantic identities come from a method-regex/ordinal/filename heuristic",
+      "that cannot establish Stable capability (issue 051 tracker gate); census rejects that enrollment explicitly while the findings stay enforceable by ordinary scans.",
+      "",
+      "Examples:",
+      "  ./lint.sh ledger census",
+      "  ./lint.sh ledger apply",
+      "  git show HEAD:.fbr-gates.project-ledger > /tmp/prior-ledger",
+      "  ./lint.sh ledger verify --prior /tmp/prior-ledger",
+      ""
+    ) ++ CliArgs.exitCodeLines
+
+  def run(args: List[String])(using Frame): CliOutcome < Async =
+    if args.exists(CliArgs.isHelpToken) then Sync.defer(CliArgs.helpOutcome(usageLines))
+    else
+      parseArgs(args) match
+        case Result.Failure(outcome) => Sync.defer(outcome)
+        case Result.Success(parsed) =>
+          val start = java.nio.file.Paths.get("").toAbsolutePath.normalize()
+          Sync.defer(ScanPipeline.resolve(start)).flatMap {
+            case Result.Failure(error)    => Sync.defer(ScanPipeline.failureOutcome(error))
+            case Result.Success(resolved) => execute(parsed, resolved)
+          }
+
+  private def parseArgs(args: List[String]): Result[CliOutcome, LedgerArgs] =
+    Maybe.fromOption(args.headOption) match
+      case Absent => Result.fail(CliArgs.usageOutcome("ledger requires a verb: census, apply or verify"))
+      case Present(verbText) =>
+        val verb: Maybe[LedgerVerb] = verbText match
+          case "census" => Present(LedgerVerb.Census)
+          case "apply"  => Present(LedgerVerb.Apply)
+          case "verify" => Present(LedgerVerb.Verify)
+          case _        => Absent
+        verb match
+          case Absent =>
+            Result.fail(CliArgs.usageOutcome(s"unknown ledger verb $verbText (expected census|apply|verify)"))
+          case Present(parsedVerb) =>
+            parseOptions(parsedVerb, args.tail)
+
+  private def parseOptions(verb: LedgerVerb, args: List[String]): Result[CliOutcome, LedgerArgs] =
+    var format: FormatOption       = FormatOption.Human
+    var prior: Maybe[Path]         = Absent
+    var rest                       = args
+    var failure: Maybe[CliOutcome] = Absent
+    while rest.nonEmpty && failure.isEmpty do
+      val head = rest.head
+      if head == "--format" then
+        Maybe.fromOption(rest.drop(1).headOption) match
+          case Present(value) =>
+            CliArgs.parseFormatValue(value) match
+              case Result.Success(parsed)  => format = parsed; rest = rest.drop(2)
+              case Result.Failure(outcome) => failure = Present(outcome); rest = Nil
+          case Absent => failure = Present(CliArgs.usageOutcome("--format requires a value")); rest = Nil
+      else if head.startsWith("--format=") then
+        CliArgs.parseFormatValue(head.substring("--format=".length)) match
+          case Result.Success(parsed)  => format = parsed; rest = rest.tail
+          case Result.Failure(outcome) => failure = Present(outcome); rest = Nil
+      else if head == "--prior" then
+        Maybe.fromOption(rest.drop(1).headOption) match
+          case Present(value) => prior = Present(java.nio.file.Paths.get(value).toAbsolutePath); rest = rest.drop(2)
+          case Absent         => failure = Present(CliArgs.usageOutcome("--prior requires a value")); rest = Nil
+      else if head.startsWith("--prior=") then
+        prior = Present(java.nio.file.Paths.get(head.substring("--prior=".length)).toAbsolutePath)
+        rest = rest.tail
+      else
+        failure = Present(CliArgs.usageOutcome(s"unknown ledger argument $head"))
+        rest = Nil
+      end if
+    end while
+    failure match
+      case Present(outcome) => Result.fail(outcome)
+      case Absent =>
+        if verb == LedgerVerb.Verify && prior.isEmpty then
+          Result.fail(CliArgs.usageOutcome("ledger verify requires --prior <ledger-file> (explicit trusted revision)"))
+        else if verb != LedgerVerb.Verify && prior.isDefined then
+          Result.fail(CliArgs.usageOutcome("--prior only applies to ledger verify"))
+        else Result.succeed(LedgerArgs(verb, format, prior))
+  end parseOptions
+
+  private def execute(parsed: LedgerArgs, resolved: ResolvedPipeline)(using Frame): CliOutcome < Async =
+    val ledgerPath      = resolved.repoRoot.resolve(ScanPipeline.projectLedgerFileName)
+    val baselinePresent = Files.isRegularFile(ledgerPath)
+    for census <- CensusRunner.run(resolved) yield
+      val assessment =
+        CensusAssessment.assess(
+          census.results,
+          resolved.plan,
+          baselinePresent,
+          resolved.baseline,
+          com.mylocal.linter.JavaLintKeyProviders.capabilities
+        )
+      val proposal = LedgerProposal.proposal(baselinePresent, resolved.baseline, assessment.censusIdentities)
+      val diff     = LedgerProposal.diff(resolved.baseline, assessment.censusIdentities, proposal)
+      parsed.verb match
+        case LedgerVerb.Census => censusOutcome(parsed, census, baselinePresent, assessment, diff, proposal)
+        case LedgerVerb.Apply =>
+          applyOutcome(parsed, census, ledgerPath, baselinePresent, assessment, diff, proposal)
+        case LedgerVerb.Verify =>
+          verifyOutcome(parsed, census, assessment, resolved)
+  end execute
+
+  private def engineWire(results: List[(EngineId, EngineScanResult)]): List[EngineCensusWire] =
+    results.map { case (engine, result) =>
+      EngineCensusWire(
+        engine.render,
+        outcomeName(result.outcomeClass),
+        result.findings.size,
+        result.findings.count(_.semanticIdentity.isDefined)
+      )
+    }
+
+  private def outcomeName(outcomeClass: ScanOutcomeClass): String = outcomeClass match
+    case ScanOutcomeClass.Completed         => "completed"
+    case ScanOutcomeClass.Usage             => "usage"
+    case ScanOutcomeClass.EngineUnavailable => "engine-unavailable"
+    case ScanOutcomeClass.Help              => "help"
+
+  private def rowOf(identity: SemanticIdentity): String =
+    val text = RatchetLedgerCodec.encode(IdentitySet.withSorted(List(identity)))
+    text.split("\n", -1).drop(2).headOption.getOrElse("")
+
+  private def headLines(
+      census: CensusRun,
+      baselinePresent: Boolean,
+      assessment: CensusAssessment
+  ): List[String] =
+    val verdict =
+      if assessment.isComplete then "complete"
+      else s"incomplete: ${assessment.reasons.mkString("; ")}"
+    List(
+      s"ledger census scope: ${census.scopeRoot} (${census.files.size} java files; excluded directories: ${LedgerScope.excludedDirectoryNames.toList.sorted.mkString(", ")})"
+    ) ++ engineWire(census.results).map(wire =>
+      s"engine ${wire.engine}: ${wire.outcome} (${wire.findings} findings, ${wire.withIdentity} with identity)"
+    ) ++ List(
+      s"completeness: $verdict",
+      if baselinePresent then "baseline: present" else "baseline: absent (first enrollment)"
+    )
+
+  private def censusOutcome(
+      parsed: LedgerArgs,
+      census: CensusRun,
+      baselinePresent: Boolean,
+      assessment: CensusAssessment,
+      diff: LedgerDiff,
+      proposal: IdentitySet
+  ): CliOutcome =
+    val exit = if assessment.isComplete then ExitCodes.Clean else ExitCodes.EngineUnavailable
+    parsed.format match
+      case FormatOption.Human =>
+        val diffLines =
+          diff.added.map(identity => s"+ ${rowOf(identity)}") ++
+            diff.removed.map(identity => s"- ${rowOf(identity)}")
+        CliOutcome(
+          exit,
+          headLines(census, baselinePresent, assessment) ++
+            List(
+              s"proposal: ${diff.added.size} added, ${diff.removed.size} removed (prune), ${diff.retained.size} retained"
+            ) ++ assessment.gated.map(identity =>
+              s"gated (enrollment-rejected): ${rowOf(identity)}"
+            ) ++ diffLines ++ List("--- proposed ledger ---", RatchetLedgerCodec.encode(proposal).stripSuffix("\n")),
+          Nil
+        )
+      case FormatOption.Json =>
+        val wire = LedgerCensusWire(
+          census.scopeRoot.toString,
+          census.files.size,
+          assessment.isComplete,
+          assessment.reasons,
+          baselinePresent,
+          engineWire(census.results),
+          diff.added.map(rowOf),
+          diff.removed.map(rowOf),
+          diff.retained.size,
+          assessment.gated.map(rowOf),
+          RatchetLedgerCodec.encode(proposal)
+        )
+        CliOutcome(exit, List(kyo.Json.encode(wire)), Nil)
+    end match
+  end censusOutcome
+
+  private def applyOutcome(
+      parsed: LedgerArgs,
+      census: CensusRun,
+      ledgerPath: Path,
+      baselinePresent: Boolean,
+      assessment: CensusAssessment,
+      diff: LedgerDiff,
+      proposal: IdentitySet
+  ): CliOutcome =
+    if !assessment.isComplete then
+      CliOutcome(
+        ExitCodes.EngineUnavailable,
+        headLines(census, baselinePresent, assessment),
+        assessment.reasons.map(reason => s"fbr-gates: ledger apply refused, original bytes preserved: $reason")
+      )
+    else
+      val bytes   = RatchetLedgerCodec.encode(proposal).getBytes(StandardCharsets.UTF_8)
+      val current = if baselinePresent then Maybe(Files.readAllBytes(ledgerPath)) else Absent
+      val isNoOp  = current.exists(java.util.Arrays.equals(_, bytes))
+      if isNoOp then applyRendered(parsed, ledgerPath, wrote = false, noOp = true, proposal.entries.size)
+      else
+        LedgerWriter.writeAtomically(ledgerPath, proposal, bytes) match
+          case Result.Success(()) =>
+            applyRendered(parsed, ledgerPath, wrote = true, noOp = false, proposal.entries.size)
+          case Result.Failure(error) =>
+            CliOutcome(ExitCodes.EngineUnavailable, Nil, List(error.render))
+
+  private def applyRendered(
+      parsed: LedgerArgs,
+      ledgerPath: Path,
+      wrote: Boolean,
+      noOp: Boolean,
+      entries: Int
+  ): CliOutcome =
+    parsed.format match
+      case FormatOption.Human =>
+        val verbLine =
+          if noOp then s"ledger apply: no-op, $ledgerPath already matches the proposal ($entries entries)"
+          else s"ledger apply: wrote $ledgerPath ($entries entries) atomically"
+        CliOutcome(ExitCodes.Clean, List(verbLine), Nil)
+      case FormatOption.Json =>
+        CliOutcome(
+          ExitCodes.Clean,
+          List(kyo.Json.encode(LedgerApplyWire(ledgerPath.toString, wrote, noOp, entries))),
+          Nil
+        )
+
+  private def loadPrior(path: Path): Result[LedgerPriorError, IdentitySet] =
+    if !Files.isRegularFile(path) then Result.fail(LedgerPriorError.Missing(path))
+    else
+      RatchetLedgerCodec.decode(new String(Files.readAllBytes(path), StandardCharsets.UTF_8)) match
+        case Result.Success(set)   => Result.succeed(set)
+        case Result.Failure(error) => Result.fail(LedgerPriorError.Malformed(path, error.message))
+
+  private def verifyOutcome(
+      parsed: LedgerArgs,
+      census: CensusRun,
+      assessment: CensusAssessment,
+      resolved: ResolvedPipeline
+  ): CliOutcome =
+    parsed.prior match
+      case Absent => CliArgs.usageOutcome("ledger verify requires --prior <ledger-file>")
+      case Present(priorPath) =>
+        loadPrior(priorPath) match
+          case Result.Failure(error) => CliOutcome(ExitCodes.EngineUnavailable, Nil, List(error.render))
+          case Result.Success(prior) =>
+            if !assessment.isComplete then
+              CliOutcome(
+                ExitCodes.EngineUnavailable,
+                headLines(
+                  census,
+                  Files.isRegularFile(resolved.repoRoot.resolve(ScanPipeline.projectLedgerFileName)),
+                  assessment
+                ),
+                assessment.reasons.map(reason => s"fbr-gates: ledger verify unavailable, census incomplete: $reason")
+              )
+            else
+              LedgerProposal.verify(resolved.baseline, prior, assessment.censusIdentities) match
+                case VerifyVerdict.Passed =>
+                  parsed.format match
+                    case FormatOption.Human =>
+                      CliOutcome(
+                        ExitCodes.Clean,
+                        List(
+                          s"ledger verify: PASS (${resolved.baseline.entries.size} current entries, no additions vs trusted prior, no stale entries)"
+                        ),
+                        Nil
+                      )
+                    case FormatOption.Json =>
+                      CliOutcome(
+                        ExitCodes.Clean,
+                        List(kyo.Json.encode(LedgerVerifyWire(priorPath.toString, "pass", Nil, Nil))),
+                        Nil
+                      )
+                case VerifyVerdict.Violations(additions, stale) =>
+                  parsed.format match
+                    case FormatOption.Human =>
+                      CliOutcome(
+                        ExitCodes.FindingsAtError,
+                        List("ledger verify: FAIL") ++
+                          additions.map(identity => s"addition vs trusted prior: ${rowOf(identity)}") ++
+                          stale.map(identity => s"stale entry (resolved, prune via ledger apply): ${rowOf(identity)}"),
+                        Nil
+                      )
+                    case FormatOption.Json =>
+                      CliOutcome(
+                        ExitCodes.FindingsAtError,
+                        List(
+                          kyo.Json.encode(
+                            LedgerVerifyWire(priorPath.toString, "fail", additions.map(rowOf), stale.map(rowOf))
+                          )
+                        ),
+                        Nil
+                      )
+  end verifyOutcome
+end LedgerCommand

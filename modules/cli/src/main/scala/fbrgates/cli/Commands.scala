@@ -45,7 +45,14 @@ object Commands:
   val policy: Command =
     Command("policy", "resolve the project policy for this repository root", Absent, args => PolicyCommand.run(args))
 
-  val registry: List[Command] = List(version, shape, javaLint, errorProne, all, rules, doctor, policy)
+  val ledger: Command = Command(
+    "ledger",
+    "census, enroll, prune and verify the project ratchet ledger",
+    Absent,
+    args => LedgerCommand.run(args)
+  )
+
+  val registry: List[Command] = List(version, shape, javaLint, errorProne, all, rules, doctor, policy, ledger)
 
   def find(name: String): Maybe[Command] = Maybe.fromOption(registry.find(_.name == name))
 end Commands
