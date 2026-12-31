@@ -7,7 +7,7 @@ import java.nio.charset.StandardCharsets
 class CorpusSuite extends munit.FunSuite:
 
   test("the packaged corpus hash is pinned to the wave-2 corpus bytes"):
-    assertEquals(RuleCorpus.hash, "2f81367e85a9570a53985aa4a63032c3d9b5fa1e0a125208e7112b6cb8d26661")
+    assertEquals(RuleCorpus.hash, "891654197b92d39243c52526d3a0cece3de3ceae7bfd1ddb81b71af7c089a74d")
 
   test("the packaged corpus carries sgconfig plus every sg_rules file with 39 active rules"):
     assertEquals(RuleCorpus.activeRuleCount, 39)
