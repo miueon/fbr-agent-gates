@@ -27,6 +27,36 @@ class EngineExtractionSuite extends munit.FunSuite:
     )
     assertEquals(EmbeddedEngine.staleCorpusPaths(Nil, Set("sgconfig.yml")), Nil)
 
+  test("extraction prunes a stale rule file from the real cache layout"):
+    val envHome = System.getenv("FBR_GATES_HOME")
+    assume(envHome == null || envHome.trim.isEmpty)
+    val home     = Files.createTempDirectory("fbrgates-cache-home-")
+    val previous = System.getProperty("user.home")
+    try
+      System.setProperty("user.home", home.toString)
+      val rulesDir = home.resolve(".cache/fbr-gates").resolve(GateVersion.version).resolve("rules")
+      val stale    = rulesDir.resolve("sg_rules/shape-forbid-kakfa-package-typo.sg.yaml")
+      Files.createDirectories(stale.getParent)
+      Files.writeString(stale, "id: shape-forbid-kakfa-package-typo\n")
+      Files.writeString(rulesDir.resolve(".corpus-hash"), "stale0ldhash\n")
+      TestRuntime.runSync(EmbeddedEngine.ensureRules()) match
+        case kyo.Result.Success(extracted) =>
+          assertEquals(extracted.corpusHash, fbrgates.rules.RuleCorpus.hash)
+          assert(!Files.exists(stale), "stale rule file must be pruned on re-extraction")
+          assert(
+            Files.exists(rulesDir.resolve("sg_rules/shape-forbid-misspelled-package-segment.sg.yaml")),
+            "current corpus must be extracted"
+          )
+        case kyo.Result.Failure(error) => fail(s"extraction must succeed: $error")
+        case kyo.Result.Panic(t)       => throw t
+    finally
+      if previous != null then System.setProperty("user.home", previous)
+      else System.clearProperty("user.home")
+      val stream = Files.walk(home)
+      try stream.sorted(java.util.Comparator.reverseOrder()).forEach(p => Files.deleteIfExists(p))
+      finally stream.close()
+    end try
+
   test("checksum manifest parsing keeps platform mappings and ignores comments"):
     val parsed = EmbeddedEngine.parseChecksums("# comment\nlinux-x64-gnu=abc123\n\nnot-an-entry\ndarwin-arm64=def456\n")
     assertEquals(parsed, Map("linux-x64-gnu" -> "abc123", "darwin-arm64" -> "def456"))
