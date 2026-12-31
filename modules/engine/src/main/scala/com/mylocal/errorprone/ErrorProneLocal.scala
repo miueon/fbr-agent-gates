@@ -311,15 +311,28 @@ object ErrorProneScan:
         List.empty[String].asJava,
         javaFiles
       )
-      task.call()
-      val targetFileSet = group.request.files.map(_.normalize).toSet
+      val compileSucceeded = task.call()
+      val targetFileSet    = group.request.files.map(_.normalize).toSet
       val rendered = diagnostics.getDiagnostics.asScala.toSeq
         .filter(shouldRender(_, targetFileSet))
         .map(renderDiagnostic(root, _, selectedRules, plan.rules.map(r => r.ruleId -> r).toMap, module.path))
       val findings = rendered
         .collect { case Result.Success(finding) if !finding.isSuppressed => finding }
         .sortBy(finding => (finding.file, finding.line, finding.rule))
-      val errors = rendered.collect { case Result.Failure(error) => error }
+      // Issue 063: a javac task that failed with ERROR diagnostics is a true compile failure
+      // for the group. A task that succeeded while emitting WARNING/MANDATORY_WARNING
+      // diagnostics (e.g. inexact-varargs warnings) keeps the group green: warnings stay
+      // visible as findings/diagnostics and never fail the module group.
+      val errorKindDiagnostics = diagnostics.getDiagnostics.asScala.toSeq
+        .filter(_.getKind == Diagnostic.Kind.ERROR)
+      val taskFailureErrors =
+        if compileSucceeded || errorKindDiagnostics.isEmpty then Nil
+        else
+          List(
+            s"compilation failed for the group with ${errorKindDiagnostics.size} error(s): " +
+              errorKindDiagnostics.map(diagnostic => diagnostic.getMessage(Locale.ENGLISH)).mkString("; ")
+          )
+      val errors = rendered.collect { case Result.Failure(error) => error } ++ taskFailureErrors
       ScanReport(findings, errors)
     finally
       fileManager.close()
@@ -550,7 +563,22 @@ object ErrorProneScan:
           )
         end if
       case Absent =>
-        Result.fail(s"$sourcePath$lineSuffix: $message")
+        // Issue 063: diagnostics that do not match a selected rule are raw compiler
+        // output. Warning/MANDATORY_WARNING kinds (e.g. inexact-varargs warnings) render
+        // as warning-severity findings so they stay visible without failing the module
+        // group; ERROR kinds stay errors and block completeness.
+        if diagnostic.getKind == Diagnostic.Kind.ERROR then Result.fail(s"$sourcePath$lineSuffix: $message")
+        else
+          Result.succeed(
+            LintFinding(
+              file = sourcePath,
+              line = line,
+              rule = "compiler-warning",
+              message = message,
+              severity = Severity.Warning,
+              module = modulePath
+            )
+          )
     end match
   end renderDiagnostic
 

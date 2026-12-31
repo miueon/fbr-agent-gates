@@ -281,10 +281,11 @@ class LedgerCensusSuite extends munit.FunSuite:
       baseline = IdentitySet.empty,
       enrollTerms = terms
     )
-    assert(!assessment.isComplete)
+    // #063 ruling: gated EP presence no longer blocks completeness by itself.
+    assert(assessment.isComplete)
     assertEquals(assessment.censusIdentities.entries, Nil)
     assertEquals(assessment.gated, List(epHeuristicIdentity))
-    assert(assessment.reasons.exists(_.contains("enrollment-gated")))
+    assertEquals(assessment.reasons, Nil)
     assert(!assessment.reasons.exists(_.contains("service-owner")))
 
   test("first enrollment with terms enrolls exactly the filtered set"):
@@ -405,6 +406,72 @@ class LedgerCensusSuite extends munit.FunSuite:
     assert(!assessment.isComplete)
     assert(assessment.reasons.exists(_.contains("error-prone did not complete")), assessment.reasons.mkString("; "))
 
+  test("an error-prone enroll term cannot admit a gated heuristic identity into the census"):
+    val terms = EnrollTerm
+      .parseAll(List("error-prone:NO_IMPERATIVE_FOR_LOOPS"))
+      .getOrElse(fail("term must parse"))
+    val assessment = assessWithTerms(
+      List(
+        (EngineId.AstGrep, completed(Nil)),
+        (EngineId.ErrorProne, completed(List(finding(epHeuristicIdentity))))
+      ),
+      planWithServiceEnabled(true),
+      baselinePresent = false,
+      baseline = IdentitySet.empty,
+      enrollTerms = terms
+    )
+    // The gate runs before the enrollment filter: a term matching a gated identity
+    // cannot admit it. #051 never-enroll law and the #063 completeness ruling both hold.
+    assert(assessment.isComplete)
+    assertEquals(assessment.censusIdentities.entries, Nil)
+    assertEquals(assessment.gated, List(epHeuristicIdentity))
+    assertEquals(assessment.reasons, Nil)
+
+  test("warning-kind diagnostics do not block completeness while error-kind diagnostics do"):
+    val warningOnly = assess(
+      List(
+        (EngineId.AstGrep, completed(Nil)),
+        (
+          EngineId.JavaLint,
+          EngineScanResult(
+            List(finding(identityB)),
+            List("warning: non-varargs call of varargs method with inexact argument type"),
+            ScanOutcomeClass.Completed,
+            ExitCodes.Clean
+          )
+        ),
+        (EngineId.ErrorProne, completed(Nil))
+      ),
+      planWithServiceEnabled(true),
+      baselinePresent = false,
+      baseline = IdentitySet.empty
+    )
+    assert(warningOnly.isComplete)
+    assert(warningOnly.reasons.isEmpty)
+    val errorStillBlocks = assess(
+      List(
+        (EngineId.AstGrep, completed(Nil)),
+        (
+          EngineId.JavaLint,
+          EngineScanResult(
+            List(finding(identityB)),
+            List(
+              "warning: non-varargs call of varargs method with inexact argument type",
+              "error: parse failed"
+            ),
+            ScanOutcomeClass.Completed,
+            ExitCodes.Clean
+          )
+        ),
+        (EngineId.ErrorProne, completed(Nil))
+      ),
+      planWithServiceEnabled(true),
+      baselinePresent = false,
+      baseline = IdentitySet.empty
+    )
+    assert(!errorStillBlocks.isComplete)
+    assert(errorStillBlocks.reasons.exists(_.contains("error diagnostic")))
+
   test("error diagnostics on a completed result make the census incomplete"):
     val assessment = assess(
       List(
@@ -438,13 +505,13 @@ class LedgerCensusSuite extends munit.FunSuite:
       baselinePresent = false,
       baseline = IdentitySet.empty
     )
-    assert(!assessment.isComplete)
+    // #063 ruling (docs 9a54062): gated EP heuristic identities are never enrolled
+    // (#051 law intact) but their presence alone no longer makes the census incomplete
+    // when everything else is clean; they stay reported in the gated list.
+    assert(assessment.isComplete)
     assertEquals(assessment.gated, List(epHeuristicIdentity))
     assertEquals(assessment.censusIdentities.entries, List(identityB))
-    assert(
-      assessment.reasons.exists(_.contains("enrollment-gated")),
-      assessment.reasons.mkString("; ")
-    )
+    assertEquals(assessment.reasons, Nil)
 
   test("identities without a stable capability registration are unenrollable and block completeness"):
     val unregistered = SemanticIdentity(

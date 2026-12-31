@@ -59,15 +59,12 @@ object CensusAssessment:
           reasons += s"engine ${engine.render} did not complete (unavailable)"
         case ScanOutcomeClass.Help =>
           reasons += s"engine ${engine.render} ended in help instead of completing"
-      val errorLines = result.diagnostics.filter(_.startsWith("error:"))
+      val errorLines = result.diagnostics.filter(isBlockingErrorDiagnostic)
       if errorLines.nonEmpty then
         reasons += s"engine ${engine.render} reported ${errorLines.size} error diagnostic(s), first: ${errorLines.head}"
     }
     val identities = results.flatMap(_._2.findings).flatMap(_.semanticIdentity.toList).distinct
     val gated      = identities.filter(_.engine == EngineId.ErrorProne)
-    if gated.nonEmpty then
-      val gatedRules = gated.map(_.ruleId).distinct.mkString(", ")
-      reasons += s"error-prone heuristic identities are enrollment-gated (${gated.size} finding(s), rules: $gatedRules): the method-regex/ordinal/filename heuristic cannot establish Stable capability, so census cannot enroll or prune while they are present; the findings remain enforceable by ordinary scans and the ledger is preserved"
     val unenrollable = identities.filterNot(gated.contains).filter { identity =>
       Maybe.fromOption(capabilities.get((identity.engine, identity.ruleId))) match
         case Present(KeyCapability.Stable) => false
@@ -96,6 +93,12 @@ object CensusAssessment:
       gated = gated
     )
   end assess
+
+  /** Issue 063 ruling: only error-kind diagnostics block completeness. Warning-kind diagnostics stay visible in the
+    * diagnostics list but never fail a census.
+    */
+  def isBlockingErrorDiagnostic(diagnostic: String): Boolean =
+    diagnostic.startsWith("error:")
 end CensusAssessment
 
 final case class LedgerDiff(
@@ -372,8 +375,12 @@ object LedgerCommand:
       "        and prints the reviewable diff and the proposed canonical ledger",
       "        bytes, and writes nothing. Unparsable settings or zero registered modules",
       "        fail the census closed. Exit 0 only when the census is complete: every",
-      "        engine completed with no error diagnostics, no enrollment-gated or",
+      "        engine completed with no error-kind diagnostics, no unenrollable",
       "        unstable identities, and no policy-coverage change since the baseline.",
+      "        Compiler warning-kind diagnostics never block completeness; they stay",
+      "        visible as diagnostics and findings. Enrollment-gated error-prone",
+      "        heuristic identities never block completeness by presence (issue 063",
+      "        ruling) and are reported in the gated list without being enrolled.",
       "apply   Writes exactly the previewed proposal atomically (same-directory temp file",
       "        plus atomic move), and only on a complete census. With no ledger file it",
       "        enrolls the census identities; afterwards it can only prune resolved",
@@ -397,7 +404,9 @@ object LedgerCommand:
       "        fail usage naming the term.",
       "",
       "Error Prone semantic identities come from a method-regex/ordinal/filename heuristic",
-      "that cannot establish Stable capability (issue 051 tracker gate); census rejects that enrollment explicitly while the findings stay enforceable by ordinary scans.",
+      "        that cannot establish Stable capability (issue 051 tracker gate); census",
+      "        rejects that enrollment explicitly while the findings stay enforceable by",
+      "        ordinary scans, and gated presence alone never blocks completeness.",
       "",
       "Examples:",
       "  ./lint.sh ledger census",
