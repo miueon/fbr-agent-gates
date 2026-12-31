@@ -1,9 +1,9 @@
 package fbrgates.cli
 
 import fbrgates.rules.{EngineId, Severity}
-import kyo.{Absent, Maybe, Present}
+import kyo.{Absent, Present}
 
-import java.nio.file.{Files, Path, Paths}
+import java.nio.file.{Files, Paths}
 
 class ShapePolicySuite extends munit.FunSuite:
 

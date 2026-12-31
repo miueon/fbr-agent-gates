@@ -1,7 +1,7 @@
 package fbrgates.cli
 
 import fbrgates.rules.EngineId
-import kyo.Present
+import kyo.{Maybe, Present}
 
 // Raw native result normalization (issue 048 A4): decoder output keeps the
 // detector id and the normalized repo-relative source path before any policy
@@ -59,17 +59,17 @@ object ShapePlanFilter:
     val allowedRules =
       ProjectPolicy.intersectPlanSelection(plan, EngineId.AstGrep, cliSelected, findings.map(_.rule).toSet)
     findings.flatMap { finding =>
-      if !allowedRules.contains(finding.rule) then None
+      if !allowedRules.contains(finding.rule) then Maybe.Absent
       else
-        plan.rules.get((EngineId.AstGrep, finding.rule)) match
-          case None => Some(finding)
-          case Some(resolved) =>
+        Maybe.fromOption(plan.rules.get((EngineId.AstGrep, finding.rule))) match
+          case Maybe.Absent => Present(finding)
+          case Present(resolved) =>
             val normalized = FindingNormalization.normalizePath(finding.file)
             val included =
               resolved.include.isEmpty || resolved.include.exists(glob => globMatches(glob, normalized))
             val excluded = resolved.exclude.exists(glob => globMatches(glob, normalized))
-            if !included || excluded then None
-            else Some(finding.copy(severity = resolved.severity))
+            if !included || excluded then Maybe.Absent
+            else Present(finding.copy(severity = resolved.severity))
     }
   end applyPlan
 
