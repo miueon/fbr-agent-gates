@@ -27,6 +27,7 @@ final case class ProjectPlan(
 enum TypedOptionValue:
   case Postfixes(words: Set[String])
   case Directive(value: String)
+  case SegmentMap(entries: Map[String, String])
 
 final case class ProjectPolicyError(file: Path, key: String, message: String):
   def render: String = s"fbr-gates: invalid project policy in $file [${key}]: $message"
@@ -201,6 +202,8 @@ object ProjectPolicy:
   private val dtoPluralDriftRuleId                 = "no-dto-plural-list-operation-drift"
   private val schedulerJobRuleId                   = "scheduler-job-must-be-named-class"
   private val serviceNamingRuleId                  = "service-owner-naming-grammar"
+  private val messageContractRuleId                = "shape-kafka-impl-forbid-message-contract-definitions"
+  private val misspelledSegmentRuleId              = "shape-forbid-misspelled-package-segment"
   private val severityDirectiveValues: Set[String] = Set("error", "warning", "off")
 
   private def typedOption(
@@ -282,6 +285,26 @@ object ProjectPolicy:
             )
           )
         else wordListOption(file, key, rawKey, value)
+      case "implscope" =>
+        if ruleId != messageContractRuleId then
+          Result.fail(
+            ProjectPolicyError(
+              file,
+              key,
+              s"option '$rawKey' applies only to $messageContractRuleId"
+            )
+          )
+        else wordListOption(file, key, rawKey, value)
+      case "forbiddensegments" =>
+        if ruleId != misspelledSegmentRuleId then
+          Result.fail(
+            ProjectPolicyError(
+              file,
+              key,
+              s"option '$rawKey' applies only to $misspelledSegmentRuleId"
+            )
+          )
+        else segmentMapOption(file, key, rawKey, value)
       case _ =>
         Result.fail(ProjectPolicyError(file, key, s"option '$rawKey' has no typed binding for engine ${engine.render}"))
     end match
@@ -338,6 +361,37 @@ object ProjectPolicy:
     end match
   end wordListOption
 
+  private def segmentMapOption(
+      file: Path,
+      key: String,
+      rawKey: String,
+      value: Structure.Value
+  ): Result[ProjectPolicyError, TypedOptionValue] =
+    value match
+      case Structure.Value.MapEntries(rawEntries) =>
+        val entries = rawEntries.toList.map {
+          case (Structure.Value.Str(k), Structure.Value.Str(v)) => Present(k -> v)
+          case _                                                => Absent: Maybe[(String, String)]
+        }
+        if entries.exists(_.isEmpty) then
+          Result.fail(ProjectPolicyError(file, key, s"option '$rawKey' values must be strings"))
+        else
+          val map = entries.flatMap(_.toList).toMap
+          if map.exists { case (k, v) =>
+              !k.matches("[A-Za-z][A-Za-z0-9]*") || !v.matches("[A-Za-z][A-Za-z0-9]*")
+            }
+          then
+            Result.fail(
+              ProjectPolicyError(file, key, s"option '$rawKey' entries must be identifier-shaped words")
+            )
+          else Result.succeed(TypedOptionValue.SegmentMap(map))
+      case _ =>
+        Result.fail(
+          ProjectPolicyError(file, key, s"option '$rawKey' must be an object mapping segment to replacement")
+        )
+    end match
+  end segmentMapOption
+
   private def staticPostfixesOption(
       file: Path,
       key: String,
@@ -392,7 +446,8 @@ object ProjectPolicy:
 
   private def supportedOptionKeys(engine: EngineId): Set[String] =
     engine match
-      case EngineId.AstGrep => Set("enabled", "severity", "include", "exclude")
+      case EngineId.AstGrep =>
+        Set("enabled", "severity", "include", "exclude", "implscope", "forbiddensegments")
       case EngineId.JavaLint =>
         Set(
           "enabled",

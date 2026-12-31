@@ -250,6 +250,61 @@ class ShapePolicySuite extends munit.FunSuite:
       ShapePlanFilter.applyPlan(interfacePlan, Set.empty, serviceFindings).map(_.file),
       List("modules/billing-interface/src/main/java/app/api/BillingWebService.java")
     )
+  test(
+    "message contract scope: kafka.external exempt, externalish and interface sibling scope decided by segments (ruling 16)"
+  ):
+    val ruleId = "shape-kafka-impl-forbid-message-contract-definitions"
+    def withOptions(options: Map[String, TypedOptionValue]): ((EngineId, String), ResolvedRule) =
+      (EngineId.AstGrep, ruleId) -> ResolvedRule(
+        EngineId.AstGrep,
+        ruleId,
+        isEnabled = true,
+        severity = Severity.Error,
+        include = Nil,
+        exclude = Nil,
+        options = options
+      )
+    val impl     = "backend/order-service/src/main/java/app/order/kafka/OrderMessage.java"
+    val external = "backend/order-service/src/main/java/app/order/kafka/external/CoreAIAsyncResultMessage.java"
+    val externalish =
+      "backend/order-service/src/main/java/app/order/kafka/externalish/FooMessage.java"
+    val iface     = "backend/order-service-interface/src/main/java/app/order/kafka/OrderMessage.java"
+    val findings  = List(impl, external, externalish, iface).map(file => finding(file, ruleId, Severity.Warning, 3, 1))
+    val defaulted = ShapePlanFilter.applyPlan(plan(Map(withOptions(Map.empty))), Set.empty, findings)
+    assertEquals(defaulted.map(_.file), List(impl, externalish))
+    assert(defaulted.forall(_.severity == Severity.Error))
+    val messaging = "backend/order-service/src/main/java/app/order/messaging/OrderMessage.java"
+    val scoped = ShapePlanFilter.applyPlan(
+      plan(Map(withOptions(Map("implscope" -> TypedOptionValue.Postfixes(Set("messaging")))))),
+      Set.empty,
+      List(finding(impl, ruleId, Severity.Warning, 3, 1), finding(messaging, ruleId, Severity.Warning, 3, 1))
+    )
+    assertEquals(scoped.map(_.file), List(messaging))
+
+  test("misspelled segment map governs detected segment exactly (ruling 17B)"):
+    val ruleId = "shape-forbid-misspelled-package-segment"
+    def withMap(entries: Map[String, String]): ((EngineId, String), ResolvedRule) =
+      (EngineId.AstGrep, ruleId) -> ResolvedRule(
+        EngineId.AstGrep,
+        ruleId,
+        isEnabled = true,
+        severity = Severity.Error,
+        include = Nil,
+        exclude = Nil,
+        options = Map("forbiddensegments" -> TypedOptionValue.SegmentMap(entries))
+      )
+    val probe     = finding("src/main/java/app/kakfa/OrderHandler.java", ruleId, Severity.Warning, 1, 1)
+    val defaulted = ShapePlanFilter.applyPlan(plan(Map(withMap(Map("kakfa" -> "kafka")))), Set.empty, List(probe))
+    assertEquals(defaulted.size, 1)
+    assert(defaulted.head.message.contains("'kafka'"), defaulted.head.message)
+    assertEquals(defaulted.head.severity, Severity.Error)
+    val suppressed =
+      ShapePlanFilter.applyPlan(plan(Map(withMap(Map.empty))), Set.empty, List(probe))
+    assertEquals(suppressed, Nil)
+    val alternate =
+      ShapePlanFilter.applyPlan(plan(Map(withMap(Map("kakfa" -> "messaging")))), Set.empty, List(probe))
+    assertEquals(alternate.size, 1)
+    assert(alternate.head.message.contains("'messaging'"), alternate.head.message)
 
   test("unsupported predicate option rejected at plan capability (A5, surfaced not re-decoded)"):
     val root = Files.createTempDirectory("fbrgates-shape-policy-")

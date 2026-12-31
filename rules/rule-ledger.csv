@@ -90,9 +90,10 @@ shape-converter-must-be-under-service-package,ast-grep,warning,retired,issue:056
 shape-enum-constant-list-format,ast-grep,warning,retired,issue:004,"retired ast-grep duplicate; live owner java-lint no-blank-line-between-enum-constants; issue 037 retire-and-replace at ERROR severity"
 shape-exception-must-be-under-exception-package,ast-grep,warning,retired,issue:058,"retired ast-grep duplicate; live owner error-prone no-misplaced-owned-exception (issue 058 rulings 13+19); ast-grep active rules after retirement: 38"
 shape-forbid-computation-in-persisted-document,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
-shape-forbid-kakfa-package-typo,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
+shape-forbid-kakfa-package-typo,ast-grep,warning,retired,issue:059,"retired typo-specific id; generalized live owner shape-forbid-misspelled-package-segment at error severity with typed forbiddensegments replacement map (issue 059 ruling 17B); ast-grep active rules unchanged: 38"
+shape-forbid-misspelled-package-segment,ast-grep,error,live,issue:059,issue 059 ruling 17B: exact complete-segment forbidden replacement map (default kakfa -> kafka); typed option forbiddensegments
 shape-kafka-handler-outside-kafka-package,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
-shape-kafka-impl-forbid-message-contract-definitions,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
+shape-kafka-impl-forbid-message-contract-definitions,ast-grep,error,live,issue:059,imported word-for-word from fbr-project pinned revision; severity error + typed implscope and kafka.external exemption per issue 059 ruling 16
 shape-mongo-collection-outside-domain-collection-package,ast-grep,warning,retired,issue:057,"retired PRD-12 #057 (owner ruling 3): @Collection entities allowed at domain root or owning business subpackage; no-collection-in-inner-package remains live"
 shape-mysql-table-outside-domain-folder,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
 shape-mysql-table-under-domain-subpackage,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision

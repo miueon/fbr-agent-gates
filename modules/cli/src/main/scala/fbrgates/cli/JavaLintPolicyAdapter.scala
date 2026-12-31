@@ -29,6 +29,7 @@ object JavaLintPolicyAdapter:
       .flatMap {
         case TypedOptionValue.Postfixes(words) => Present(words)
         case TypedOptionValue.Directive(_)     => Absent
+        case TypedOptionValue.SegmentMap(_)    => Absent
       }
 
   private def directiveOf(resolved: ResolvedRule, key: String): Maybe[String] =
@@ -37,6 +38,7 @@ object JavaLintPolicyAdapter:
       .flatMap {
         case TypedOptionValue.Directive(value) => Present(value)
         case TypedOptionValue.Postfixes(_)     => Absent
+        case TypedOptionValue.SegmentMap(_)    => Absent
       }
 
   private def pluralExceptionsOf(resolved: ResolvedRule): Maybe[Set[String]] =
@@ -45,6 +47,7 @@ object JavaLintPolicyAdapter:
       .flatMap {
         case TypedOptionValue.Postfixes(words) => Present(words.map(_.toLowerCase))
         case TypedOptionValue.Directive(_)     => Absent
+        case TypedOptionValue.SegmentMap(_)    => Absent
       }
 
   private def schedulerAccessorsOf(resolved: ResolvedRule): Maybe[Set[String]] =
@@ -53,6 +56,7 @@ object JavaLintPolicyAdapter:
       .flatMap {
         case TypedOptionValue.Postfixes(words) => Present(words)
         case TypedOptionValue.Directive(_)     => Absent
+        case TypedOptionValue.SegmentMap(_)    => Absent
       }
 
   private def configuredSeverityOf(severity: Severity): ConfiguredSeverity =

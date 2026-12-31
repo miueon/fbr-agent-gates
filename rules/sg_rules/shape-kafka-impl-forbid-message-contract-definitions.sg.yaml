@@ -1,10 +1,10 @@
 id: shape-kafka-impl-forbid-message-contract-definitions
 language: java
-severity: warning
+severity: error
 message: |
-  Implementation module kafka packages should not define Kafka message contracts (*Message/*RequestMessage/*Topics).
+  Implementation-module Kafka packages must not define message contracts (*Message/*Topics).
 
-  Define message payloads/topics in the corresponding *-service-interface module, then consume them in handlers.
+  Define message payloads/topics in the corresponding *-service-interface module, then consume them in handlers. Consumer projections of externally owned messages belong under kafka.external.
 
 note: "Shape constraint: Kafka contracts live in *-service-interface; impl kafka contains handlers only"
 
@@ -15,12 +15,17 @@ files:
 
 constraints:
   NAME:
-    regex: ".*(Message|RequestMessage|Topics)$"
+    regex: ".*(Message|Topics)$"
 
 rule:
-  kind: class_declaration
+  any:
+    - kind: class_declaration
+    - kind: record_declaration
+    - kind: interface_declaration
   has:
     field: name
     kind: identifier
     pattern: $NAME
-
+  inside:
+    kind: program
+    stopBy: neighbor

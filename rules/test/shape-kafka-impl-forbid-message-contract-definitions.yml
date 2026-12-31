@@ -3,7 +3,18 @@ valid:
   - |-
     class OrderHandler {
     }
+  - |-
+    class Outer {
+        static class InnerMessage {
+        }
+    }
 invalid:
   - |-
     class OrderMessage {
+    }
+  - |-
+    record OrderMessage(String id) {
+    }
+  - |-
+    interface OrderTopics {
     }

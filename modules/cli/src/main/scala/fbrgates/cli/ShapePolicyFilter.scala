@@ -1,7 +1,7 @@
 package fbrgates.cli
 
 import fbrgates.rules.EngineId
-import kyo.{Maybe, Present}
+import kyo.{Absent, Maybe, Present}
 
 // Raw native result normalization (issue 048 A4): decoder output keeps the
 // detector id and the normalized repo-relative source path before any policy
@@ -69,9 +69,52 @@ object ShapePlanFilter:
               resolved.include.isEmpty || resolved.include.exists(glob => globMatches(glob, normalized))
             val excluded = resolved.exclude.exists(glob => globMatches(glob, normalized))
             if !included || excluded then Maybe.Absent
+            else if finding.rule == messageContractRule && !inMessageScope(normalized, resolved) then Maybe.Absent
+            else if finding.rule == misspelledSegmentRule then misspelledOutcome(finding, resolved)
             else Present(finding.copy(severity = resolved.severity))
     }
   end applyPlan
+
+  private val messageContractRule       = "shape-kafka-impl-forbid-message-contract-definitions"
+  private val misspelledSegmentRule     = "shape-forbid-misspelled-package-segment"
+  private val defaultForbiddenSegments  = Map("kakfa" -> "kafka")
+  private val detectedForbiddenSegments = Set("kakfa")
+
+  private def inMessageScope(path: String, resolved: ResolvedRule): Boolean =
+    val segments = path.split("/").toList
+    val required = Maybe
+      .fromOption(resolved.options.get("implscope"))
+      .flatMap {
+        case TypedOptionValue.Postfixes(words) => Present(words)
+        case _                                 => Absent
+      }
+      .getOrElse(Set.empty[String])
+    val inScope  = required.forall(segments.contains)
+    val external = segments.sliding(2).exists { case Seq(a, b) => a == "kafka" && b == "external"; case _ => false }
+    val inInterface =
+      segments.exists(segment => segment == "service-interface" || segment.endsWith("-service-interface"))
+    inScope && !external && !inInterface
+  end inMessageScope
+
+  private def misspelledOutcome(finding: Finding, resolved: ResolvedRule): Maybe[Finding] =
+    val effective = Maybe
+      .fromOption(resolved.options.get("forbiddensegments"))
+      .flatMap {
+        case TypedOptionValue.SegmentMap(entries) => Present(entries)
+        case _                                    => Absent
+      }
+      .getOrElse(defaultForbiddenSegments)
+    Maybe.fromOption(detectedForbiddenSegments.find(effective.contains)) match
+      case Present(segment) =>
+        val replacement = effective(segment)
+        Present(
+          finding.copy(
+            severity = resolved.severity,
+            message = s"forbidden package segment '$segment'; rename the complete segment to '$replacement'"
+          )
+        )
+      case Absent => Absent
+  end misspelledOutcome
 
   def globMatches(glob: String, path: String): Boolean =
     val pattern = globToRegex(glob)

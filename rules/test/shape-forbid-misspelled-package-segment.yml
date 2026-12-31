@@ -1,0 +1,19 @@
+id: shape-forbid-misspelled-package-segment
+valid:
+  - |-
+    package app.foo.kafka.handler;
+    class OrderHandler {
+    }
+  - |-
+    package app.kakfafoo.handler;
+    class OrderHandler {
+    }
+invalid:
+  - |-
+    package app.foo.kakfa.handler;
+    class OrderHandler {
+    }
+  - |-
+    package kakfa;
+    class OrderHandler {
+    }
