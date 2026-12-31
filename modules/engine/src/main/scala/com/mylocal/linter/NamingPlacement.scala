@@ -21,6 +21,7 @@ import com.github.javaparser.ast.expr.{
   LiteralStringValueExpr,
   MethodCallExpr,
   MethodReferenceExpr,
+  NameExpr,
   ObjectCreationExpr,
   StringLiteralExpr,
   TextBlockLiteralExpr,
@@ -233,11 +234,24 @@ object NamingPlacementRules:
       }
 
   val scanFullyQualifiedNames: RuleScan = (context, fileIndex, _) =>
+    // 05: exemption for actual simple-name collisions — a fully-qualified use whose
+    // simple name collides with another type declared or imported in the file is
+    // necessary qualification, not an unnecessary one.
+    val declaredAndImportedNames = simpleTypeNamesIn(fileIndex)
+    def isActualSimpleNameCollision(qualifiedText: String): Boolean =
+      identifierSegments(qualifiedText).lastOption.exists(simpleName =>
+        simpleName != qualifiedText &&
+          declaredAndImportedNames.filter(_ == simpleName).size > 1
+      )
+    // 05: exemption for accesses proven to start from a variable — `zoneOffset.UTC`
+    // where zoneOffset is a local/field/parameter with a lowercase first segment.
     val typeFindings = fileIndex.compilationUnit.findAll(classOf[ClassOrInterfaceType]).asScala.toSeq.collect {
       case classOrInterfaceType
           if classOrInterfaceType.getScope.isPresent &&
             !isMethodReferenceScopeType(classOrInterfaceType) &&
-            looksLikeFullyQualifiedTypeOwnerText(classOrInterfaceType.getNameWithScope) =>
+            !isVariableRootedScope(classOrInterfaceType.getScope.get, fileIndex) &&
+            looksLikeFullyQualifiedTypeOwnerText(classOrInterfaceType.getNameWithScope) &&
+            !isActualSimpleNameCollision(classOrInterfaceType.getNameWithScope) =>
         LintFinding(
           file = context.displayPath,
           line = lineOf(classOrInterfaceType),
@@ -248,7 +262,11 @@ object NamingPlacementRules:
 
     val methodOwnerFindings = fileIndex.compilationUnit.findAll(classOf[MethodCallExpr]).asScala.toSeq.collect {
       case methodCallExpr
-          if methodCallExpr.getScope.toMaybe.exists(scope => looksLikeFullyQualifiedTypeOwnerText(scope.toString)) =>
+          if methodCallExpr.getScope.toMaybe.exists(scope =>
+            looksLikeFullyQualifiedTypeOwnerText(scope.toString) &&
+              !isVariableRootedScope(scope, fileIndex) &&
+              !isActualSimpleNameCollision(scope.toString)
+          ) =>
         LintFinding(
           file = context.displayPath,
           line = lineOf(methodCallExpr),
@@ -260,7 +278,10 @@ object NamingPlacementRules:
 
     val methodReferenceFindings =
       fileIndex.compilationUnit.findAll(classOf[MethodReferenceExpr]).asScala.toSeq.collect {
-        case methodReferenceExpr if looksLikeFullyQualifiedTypeOwnerText(methodReferenceExpr.getScope.toString) =>
+        case methodReferenceExpr
+            if looksLikeFullyQualifiedTypeOwnerText(methodReferenceExpr.getScope.toString) &&
+              !isVariableRootedScope(methodReferenceExpr.getScope, fileIndex) &&
+              !isActualSimpleNameCollision(methodReferenceExpr.getScope.toString) =>
           LintFinding(
             file = context.displayPath,
             line = lineOf(methodReferenceExpr),
@@ -274,6 +295,7 @@ object NamingPlacementRules:
       case fieldAccessExpr
           if !isMethodScope(fieldAccessExpr) &&
             fieldAccessExpr.getParentNode.toMaybe.forall(!_.isInstanceOf[FieldAccessExpr]) &&
+            !isVariableRootedScope(fieldAccessExpr.getScope, fileIndex) &&
             looksLikeFullyQualifiedMemberAccessText(fieldAccessExpr.toString) =>
         LintFinding(
           file = context.displayPath,
@@ -467,6 +489,12 @@ object NamingPlacementRules:
                     rule = "service-owner-naming-grammar",
                     message =
                       s"static-only namespace '$name' under a service package lacks an approved semantic postfix; approved vocabulary: ${vocabulary.toSeq.sorted.mkString(", ")}",
+                    severity = subcheckSeverityOf(
+                      context,
+                      "service-owner-naming-grammar",
+                      "static-namespace-missing-postfix",
+                      ConfiguredSeverity.Warning
+                    ).getOrElse(Severity.Warning),
                     identity =
                       serviceOwnerIdentity(context, fileIndex.packageName, name, "static-namespace-missing-postfix")
                   )
@@ -485,7 +513,7 @@ object NamingPlacementRules:
           enumDeclaration.getMethods.asScala.toSeq.flatMap { methodDeclaration =>
             Maybe
               .when(
-                Set("value", "code").contains(methodDeclaration.getNameAsString) &&
+                Set("value", "code", "getValue", "getCode").contains(methodDeclaration.getNameAsString) &&
                   methodDeclaration.getParameters.isEmpty &&
                   rawTypeText(methodDeclaration.getType.asString) == "String" &&
                   returnsNameCall(methodDeclaration)
@@ -495,7 +523,7 @@ object NamingPlacementRules:
                   line = lineOf(methodDeclaration),
                   rule = "no-redundant-enum-name-accessor",
                   message =
-                    s"enum accessor '${methodDeclaration.getNameAsString}()' in '${enumDeclaration.getNameAsString}' only returns 'name()'; delete the redundant alias and use the framework enum codec / 'name()' (an accessor required by an implemented interface contract is allowed)"
+                    s"enum accessor '${methodDeclaration.getNameAsString}()' in '${enumDeclaration.getNameAsString}' only returns 'name()'; preserve the Enum type and use the framework-native enum codec at call sites instead of blanket String conversion, and delete the redundant alias (an accessor required by an implemented interface contract is allowed)"
                 )
               }
               .toChunk
@@ -591,6 +619,42 @@ object NamingPlacementRules:
     segments.size >= 3 &&
     looksLikeFullyQualifiedTypeOwnerText(segments.dropRight(1).mkString(".")) &&
     isIdentifier(segments.last)
+
+  // 05: a scope expression starting from a lowercase identifier is a variable-rooted
+  // access (local, field or parameter), proven by syntax; only type-shaped scopes
+  // (lowercase package segments then an Upper type segment) are fully-qualified owners.
+  private def isVariableRootedScope(scope: Node, fileIndex: JavaLintFileIndex): Boolean = scope match
+    case nameExpr: NameExpr =>
+      declaredVariableNames(fileIndex).contains(nameExpr.getNameAsString)
+    case fieldAccessExpr: FieldAccessExpr =>
+      val name = fieldAccessExpr.getNameAsString
+      if name == "*" then false else isVariableRootedScope(fieldAccessExpr.getScope, fileIndex)
+    case classOrInterfaceType: ClassOrInterfaceType =>
+      val segments = identifierSegments(classOrInterfaceType.toString)
+      segments.length == 1 && segments.headOption.exists(identifierStartsLower) &&
+      declaredVariableNames(fileIndex).contains(segments.head)
+    case _ => false
+
+  // 05: variable names declared anywhere in the file (locals, parameters, fields,
+  // resources). A scope rooted at one of these is proven to start from a variable.
+  private def declaredVariableNames(fileIndex: JavaLintFileIndex): Set[String] =
+    fileIndex.compilationUnit
+      .findAll(classOf[VariableDeclarator])
+      .asScala
+      .map(_.getNameAsString)
+      .toSet
+
+  private def simpleTypeNamesIn(fileIndex: JavaLintFileIndex): Set[String] =
+    val declared = fileIndex.compilationUnit
+      .findAll(classOf[TypeDeclaration[?]])
+      .asScala
+      .map(_.getNameAsString)
+      .toSet
+    val imported = fileIndex.compilationUnit.getImports.asScala.toSeq
+      .filterNot(importDeclaration => importDeclaration.isAsterisk || importDeclaration.isStatic)
+      .map(importDeclaration => identifierSegments(importDeclaration.getNameAsString).last)
+      .toSet
+    declared ++ imported
 
   private def isMethodScope(node: Node): Boolean =
     node.getParentNode.toMaybe.exists {
@@ -933,7 +997,14 @@ object NamingPlacementRules:
     "Codec",
     "Helper",
     "Util",
-    "Utils"
+    "Utils",
+    "Builder",
+    "Renderer",
+    "Checker",
+    "Verifier",
+    "Assembler",
+    "Detector",
+    "Selector"
   )
 
   private def hasApprovedNamespacePostfix(name: String, vocabulary: Set[String]): Boolean =

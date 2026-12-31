@@ -200,6 +200,7 @@ object ProjectPolicy:
   private val containerNamingRuleId                = "container-type-postfix-naming"
   private val dtoPluralDriftRuleId                 = "no-dto-plural-list-operation-drift"
   private val schedulerJobRuleId                   = "scheduler-job-must-be-named-class"
+  private val serviceNamingRuleId                  = "service-owner-naming-grammar"
   private val severityDirectiveValues: Set[String] = Set("error", "warning", "off")
 
   private def typedOption(
@@ -246,6 +247,18 @@ object ProjectPolicy:
           rawKey,
           value,
           dtoPluralDriftRuleId,
+          word => severityDirectiveValues.contains(word.toLowerCase),
+          s"option '$rawKey' must be one of error, warning, off"
+        )
+      case "staticnamespaceseverity" =>
+        directiveOption(
+          file,
+          key,
+          engine,
+          ruleId,
+          rawKey,
+          value,
+          serviceNamingRuleId,
           word => severityDirectiveValues.contains(word.toLowerCase),
           s"option '$rawKey' must be one of error, warning, off"
         )
@@ -396,7 +409,8 @@ object ProjectPolicy:
           "dtoseverity",
           "pathseverity",
           "pluralexceptions",
-          "scheduleraccessors"
+          "scheduleraccessors",
+          "staticnamespaceseverity"
         )
       case EngineId.ErrorProne => Set("enabled", "severity", "include", "exclude")
 

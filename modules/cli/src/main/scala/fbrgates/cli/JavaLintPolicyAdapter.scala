@@ -86,6 +86,8 @@ object JavaLintPolicyAdapter:
           ("dto", "dtoseverity", ruleSeverity),
           ("path", "pathseverity", ruleSeverity)
         )
+      case "service-owner-naming-grammar" =>
+        List(("static-namespace-missing-postfix", "staticnamespaceseverity", ConfiguredSeverity.Warning))
       case _ =>
         Nil
     entries.map { case (subcheck, key, default) =>

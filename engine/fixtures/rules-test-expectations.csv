@@ -252,7 +252,7 @@ java-lint,ServiceCapabilitySharedModelUnderModelNegative.java,negative,service-c
 java-lint,ServiceCapabilitySingleConsumerModelNegative.java,negative,service-capability-cohesion,-,
 java-lint,ServiceNamingManagedPostfixPositive.java,positive,service-owner-naming-grammar,6;15,
 java-lint,ServiceNamingStaticServicePostfixPositive.java,positive,service-owner-naming-grammar,3,
-java-lint,ServiceNamingUnapprovedPostfixPositive.java,positive,service-owner-naming-grammar,3,
+java-lint,ServiceNamingUnapprovedPostfixPositive.java,negative,service-owner-naming-grammar,-,04-C Selector joined the default allowlist True
 java-lint,ServiceValueTypeFactoryNegative.java,negative,managed-owner-no-static-method,-,
 java-lint,SingleDocWriteInLoopCandidate.java,positive,single-doc-write-in-loop-candidate,15;25;34;42;44;58,DB-LINT-01: collection.update in loop is candidate-only (no same-kind batch API); packaged witness promoted from support by 043
 java-lint,SingleDocWriteInLoopNegative.java,negative,no-single-doc-write-in-loop,-,
@@ -824,3 +824,8 @@ java-lint,DtoNoDuplicatePropertyNameOwnersNegative.java,negative,dto-no-duplicat
 java-lint,DeterministicSchemaStyleAuditNegative.java,collateral,top-level-type-two-consumers,5,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
 java-lint,DeterministicSchemaStyleAuditPositive.java,collateral,top-level-type-two-consumers,5,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
 java-lint,DeterministicSchemaStyleAtSuffixPositive.java,collateral,top-level-type-two-consumers,5,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
+java-lint,ServiceNamingUnapprovedSuffixSupportPositive.java,positive,service-owner-naming-grammar,3,04-C Support remains outside the allowlist and warns True
+java-lint,ServiceNamingUnapprovedSuffixSupportPositive.java,collateral,service-capability-cohesion,3,collateral 041 blind-spot adjudicated: warning (ledger warning) static-only service-root namespaces in naming fixtures; True
+java-lint,ServiceNamingUnapprovedSuffixSupportPositive.java,collateral,top-level-type-two-consumers,3,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
+java-lint,EnumGetValuePositive.java,positive,no-redundant-enum-name-accessor,8;12,09 extends predicate to getValue/getCode; getLabel nontrivial stays clean True
+java-lint,EnumGetValuePositive.java,collateral,top-level-type-two-consumers,1;4,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True

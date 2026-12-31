@@ -80,7 +80,7 @@ prefer-strings-format,java-lint,error,live,issue:005,imported word-for-word from
 repeated-decode-in-method,java-lint,warning,live,issue:035,"FP primitive reuse: second identical decode call (fromJSON/readValue/decode/parse) within one method with no intervening argument-root assignment; cross-method repetition deferred; design source java-stream-operators-lint PRD + issue 03"
 private-helper-locality,java-lint,warning,live,issue:005,imported word-for-word from fbr-project pinned revision
 service-capability-cohesion,java-lint,warning,live,issue:005,imported word-for-word from fbr-project pinned revision
-service-owner-naming-grammar,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+service-owner-naming-grammar,java-lint,error|warning,live,issue:055,04-A/B stay Error; 04-C missing-postfix arm demoted to Warning with configurable suffix allowlist
 shape-builder-must-be-under-service-builder,ast-grep,warning,retired,issue:056,"retired PRD-12 #056 (owner ruling 6): Builder/Converter placement is capability-first; class shape owned by java-lint builder-converter-shape-mismatch"
 shape-client-must-be-under-client-package,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
 shape-column-projection-class-name-must-end-with-view,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision

@@ -59,7 +59,9 @@ class JavaLintPolicySuite extends munit.FunSuite:
       val workerA = scanFindings(rootA, workerRel)
       val parserA = scanFindings(rootA, parserRel)
       assertEquals(workerA.findings.map(_.rule), List(serviceRule))
-      assertEquals(workerA.exitFloor, ExitCodes.FindingsAtError)
+      // 04-C demoted to Warning by #055: a 04-C-only finding no longer sets the error floor.
+      assertEquals(workerA.findings.map(_.severity), List(Severity.Warning))
+      assertEquals(workerA.exitFloor, ExitCodes.Clean)
       assertEquals(parserA.findings, Nil)
     }
     withRepo { rootB =>
@@ -73,6 +75,60 @@ class JavaLintPolicySuite extends munit.FunSuite:
       val parserB = scanFindings(rootB, parserRel)
       assertEquals(workerB.findings, Nil)
       assertEquals(parserB.findings.map(_.rule), List(serviceRule))
+    }
+
+  test("055 04-C default allowlist admits Selector and Builder while Support stays outside and warns"):
+    val selectorRel = "backend/src/main/java/app/fixture/service/RankingSelector.java"
+    val builderRel  = "backend/src/main/java/app/fixture/service/OrderBuilder.java"
+    val supportRel  = "backend/src/main/java/app/fixture/service/RankingSupport.java"
+    def source(name: String) =
+      s"""package app.fixture.service;
+        |
+        |public class $name {
+        |    public static boolean ready() {
+        |        return true;
+        |    }
+        |}
+        |""".stripMargin
+    withRepo { root =>
+      writeFile(root, selectorRel, source("RankingSelector"))
+      writeFile(root, builderRel, source("OrderBuilder"))
+      writeFile(root, supportRel, source("RankingSupport"))
+      val selector = scanFindings(root, selectorRel)
+      assertEquals(selector.findings.filter(_.rule == serviceRule), Nil)
+      val builder = scanFindings(root, builderRel)
+      assertEquals(builder.findings.filter(_.rule == serviceRule), Nil)
+      val support    = scanFindings(root, supportRel)
+      val support04c = support.findings.filter(_.rule == serviceRule)
+      assertEquals(support04c.size, 1)
+      assertEquals(support04c.head.severity, Severity.Warning)
+      assert(support04c.head.message.contains("lacks an approved semantic postfix"))
+    }
+
+  test("055 04-C configured allowlist admitting Support flips only the 04-C diagnostic"):
+    val supportRel = "backend/src/main/java/app/fixture/service/RankingSupport.java"
+    val supportSrc =
+      """package app.fixture.service;
+        |
+        |public class RankingSupport {
+        |    public static boolean ready() {
+        |        return true;
+        |    }
+        |}
+        |""".stripMargin
+    withRepo { rootA =>
+      writeFile(rootA, supportRel, supportSrc)
+      val before = scanFindings(rootA, supportRel).findings
+      assert(before.exists(f => f.rule == serviceRule && f.message.contains("lacks an approved semantic postfix")))
+    }
+    withRepo { rootB =>
+      writeFile(rootB, supportRel, supportSrc)
+      Files.writeString(
+        rootB.resolve(".fbr-gates.json"),
+        s"{\"rules\":{\"java-lint\":{\"service-owner-naming-grammar\":{\"options\":{\"staticPostfixes\":[\"Support\"]}}}}}"
+      )
+      val after = scanFindings(rootB, supportRel).findings
+      assertEquals(after.filter(_.rule == serviceRule), Nil)
     }
 
   test("J2 demoted severity removes the error floor while the finding remains"):
