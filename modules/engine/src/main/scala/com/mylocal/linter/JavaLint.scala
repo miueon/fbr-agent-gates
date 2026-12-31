@@ -60,6 +60,7 @@ object JavaLint:
     enumValueOfNameTotalityRule,
     webserviceExactlyOneHttpMethodRule,
     webserviceMethodRequiresPathRule,
+    webserviceSharedResponseDeclarationRule,
     webservicePathParamMatchRule,
     webserviceSingleRequestBeanRule,
     webserviceQueryParamBeanShapeRule,
@@ -627,6 +628,15 @@ object JavaLint:
     needs = Set(JavaLintAstNeed.MethodDeclarations),
     applicable = WebServiceContractRules.webserviceMethodRequiresPathApplicable,
     scan = WebServiceContractRules.scanWebserviceMethodRequiresPath
+  )
+
+  private val webserviceSharedResponseDeclarationRule = JavaLintRule(
+    id = "webservice-shared-response-declaration",
+    description = "Flags top-level Response declarations returned by multiple owned -interface WebService endpoints",
+    phase = JavaLintPhase.SyntaxOnly,
+    needs = Set.empty,
+    applicable = ResponseOwnershipRules.sharedResponseApplicable,
+    scan = ResponseOwnershipRules.scanSharedResponseDeclaration
   )
 
   private val webservicePathParamMatchRule = JavaLintRule(

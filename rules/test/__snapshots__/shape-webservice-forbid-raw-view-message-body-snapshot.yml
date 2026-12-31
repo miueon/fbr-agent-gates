@@ -61,6 +61,10 @@ snapshots:
       style: primary
       start: 42
       end: 56
+    - source: OrderView
+      style: secondary
+      start: 42
+      end: 51
     - source: OrderWebService
       style: secondary
       start: 10
@@ -74,6 +78,30 @@ snapshots:
       end: 60
   ? |-
     interface OrderWebService {
+      void update(app.foo.OrderView body);
+    }
+  : labels:
+    - source: app.foo.OrderView body
+      style: primary
+      start: 42
+      end: 64
+    - source: app.foo.OrderView
+      style: secondary
+      start: 42
+      end: 59
+    - source: OrderWebService
+      style: secondary
+      start: 10
+      end: 25
+    - source: |-
+        interface OrderWebService {
+          void update(app.foo.OrderView body);
+        }
+      style: secondary
+      start: 0
+      end: 68
+  ? |-
+    interface OrderWebService {
       void update(final OrderView body);
     }
     class OrderView {
@@ -83,6 +111,10 @@ snapshots:
       style: primary
       start: 42
       end: 62
+    - source: OrderView
+      style: secondary
+      start: 48
+      end: 57
     - source: OrderWebService
       style: secondary
       start: 10

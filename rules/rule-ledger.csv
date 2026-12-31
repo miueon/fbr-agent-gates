@@ -127,6 +127,7 @@ stream-iterate-terminal-drop,java-lint,warning,live,issue:035,"FP primitive reus
 top-level-type-two-consumers,java-lint,warning,live,issue:005,imported word-for-word from fbr-project pinned revision
 transaction-commit-required,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
 webservice-exactly-one-http-method,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
+webservice-shared-response-declaration,java-lint,error,live,issue:057,shared top-level Response declaration returned by multiple owned -interface WebService endpoints; one finding per (endpoint, declaration) pair with module/interface/HTTP/route/response identity
 webservice-method-requires-path,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
 webservice-path-param-match,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision
 webservice-query-param-bean-shape,java-lint,error,live,issue:005,imported word-for-word from fbr-project pinned revision

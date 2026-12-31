@@ -18,15 +18,52 @@ rule:
   any:
     - all:
         - kind: formal_parameter
-          regex: '[A-Za-z0-9_.]*View\s+[A-Za-z_][A-Za-z0-9_]*\s*$'
+          has:
+            stopBy: neighbor
+            field: type
+            kind: type_identifier
+            regex: '.*View$'
         - not:
             has:
               stopBy: end
-              any:
-                - kind: annotation
-                  pattern: "@PathParam($$$)"
-                - kind: annotation
-                  pattern: "@QueryParam($$$)"
+              kind: annotation
+              regex: '^@[\w.]*?(PathParam|QueryParam)\s*\('
+        - not:
+            inside:
+              kind: method_declaration
+              stopBy: end
+              has:
+                stopBy: neighbor
+                field: body
+                kind: block
+        - inside:
+            kind: interface_declaration
+            stopBy: end
+            has:
+              stopBy: neighbor
+              field: name
+              kind: identifier
+              regex: '.*WebService$'
+    - all:
+        - kind: formal_parameter
+          has:
+            stopBy: neighbor
+            field: type
+            kind: scoped_type_identifier
+            regex: '^[a-z][A-Za-z0-9_]*(\.[a-z][A-Za-z0-9_]*)*\.[A-Z][A-Za-z0-9_]*View$'
+        - not:
+            has:
+              stopBy: end
+              kind: annotation
+              regex: '^@[\w.]*?(PathParam|QueryParam)\s*\('
+        - not:
+            inside:
+              kind: method_declaration
+              stopBy: end
+              has:
+                stopBy: neighbor
+                field: body
+                kind: block
         - inside:
             kind: interface_declaration
             stopBy: end
@@ -38,6 +75,14 @@ rule:
     - all:
         - kind: "method_declaration > type_identifier"
           regex: '.*View$'
+        - not:
+            inside:
+              kind: method_declaration
+              stopBy: end
+              has:
+                stopBy: neighbor
+                field: body
+                kind: block
         - inside:
             kind: interface_declaration
             stopBy: end
@@ -48,7 +93,15 @@ rule:
               regex: '.*WebService$'
     - all:
         - kind: "method_declaration > scoped_type_identifier"
-          regex: '.*View$'
+          regex: '^[a-z][A-Za-z0-9_]*(\.[a-z][A-Za-z0-9_]*)*\.[A-Z][A-Za-z0-9_]*View$'
+        - not:
+            inside:
+              kind: method_declaration
+              stopBy: end
+              has:
+                stopBy: neighbor
+                field: body
+                kind: block
         - inside:
             kind: interface_declaration
             stopBy: end

@@ -26,6 +26,30 @@ valid:
     class OrderView {
     }
   - |-
+    interface OrderWebService {
+      void byStatus(@jakarta.ws.rs.PathParam("v") StatusView view);
+    }
+    enum StatusView {
+      ACTIVE, INACTIVE
+    }
+  - |-
+    interface OrderWebService {
+      OrderResponse.DetailView detail();
+      void update(OrderResponse.DetailView body);
+    }
+    class OrderResponse {
+      static class DetailView {
+      }
+    }
+  - |-
+    interface OrderWebService {
+      default OrderView helper() {
+        return null;
+      }
+    }
+    class OrderView {
+    }
+  - |-
     class OrderResponse {
       OrderView detail;
     }
@@ -53,4 +77,8 @@ invalid:
   - |-
     interface OrderWebService {
       app.foo.OrderView getOrder();
+    }
+  - |-
+    interface OrderWebService {
+      void update(app.foo.OrderView body);
     }

@@ -205,6 +205,62 @@ class ShapePolicySuite extends munit.FunSuite:
       finally stream.close()
     end try
 
+  test(
+    "057 raw View identity binds endpoint, position and type from the finding span; rename retains, ambiguity never guesses"
+  ):
+    val root = Files.createTempDirectory("fbrgates-shape-rawview-")
+    try
+      val rel = "modules/billing-interface/src/main/java/app/billing/api/OrderWebService.java"
+      val body =
+        "package app.alpha.api;\n\nimport core.framework.api.web.service.GET;\nimport core.framework.api.web.service.Path;\nimport core.framework.api.web.service.PathParam;\n\n@Path(\"/order/\")\npublic interface OrderWebService {\n\n    @GET\n    @Path(\"/:id\")\n    OrderView get(@PathParam(\"id\") String id);\n\n    @GET @Path(\"/update\") void update(String id, OrderView body);\n}\n"
+      val lines = body.split("\n").toVector
+      def spanAt(needle: String): (Int, Int) =
+        val lineIndex = lines.indexWhere(_.contains(needle))
+        (lineIndex + 1, lines(lineIndex).indexOf(needle) + 1)
+      val path = root.resolve(rel)
+      Files.createDirectories(path.getParent)
+      Files.writeString(path, body)
+      val (returnLine, returnColumn) = spanAt("OrderView get(")
+      val returnFinding  = finding(rel, ShapeIdentityAdapter.rawViewRuleId, Severity.Error, returnLine, returnColumn)
+      val stampedReturn  = ShapeIdentityAdapter.stamp(root, List(returnFinding)).head
+      val returnIdentity = stampedReturn.semanticIdentity
+      assert(returnIdentity.isDefined)
+      assertEquals(returnIdentity.get.module, "modules/billing-interface")
+      assertEquals(
+        returnIdentity.get.components.map(component => (component.name, component.value)).toMap,
+        Map(
+          "http"      -> "GET",
+          "interface" -> "app.alpha.api.OrderWebService",
+          "position"  -> "return",
+          "route"     -> "/order/:id",
+          "type"      -> "OrderView"
+        )
+      )
+      val (paramLine, paramColumn) = spanAt("OrderView body")
+      val paramFinding  = finding(rel, ShapeIdentityAdapter.rawViewRuleId, Severity.Error, paramLine, paramColumn)
+      val paramIdentity = ShapeIdentityAdapter.stamp(root, List(paramFinding)).head.semanticIdentity
+      assert(paramIdentity.isDefined)
+      assertEquals(paramIdentity.get.components.find(_.name == "position").map(_.value).toList, List("parameter:1"))
+      assertEquals(paramIdentity.get.components.find(_.name == "route").map(_.value).toList, List("/order/update"))
+      Files.writeString(path, body.replace("OrderView get(", "OrderView load("))
+      assertEquals(ShapeIdentityAdapter.stamp(root, List(returnFinding)).head.semanticIdentity, returnIdentity)
+      Files.writeString(path, body)
+      val outside = finding(rel, ShapeIdentityAdapter.rawViewRuleId, Severity.Error, 1, 1)
+      assertEquals(ShapeIdentityAdapter.stamp(root, List(outside)).head.semanticIdentity, Absent)
+      assertEquals(
+        ShapeIdentityAdapter.stamp(root, List(returnFinding.copy(span = Absent))).head.semanticIdentity,
+        Absent
+      )
+      assertEquals(
+        ShapeIdentityAdapter.capabilities.get((EngineId.AstGrep, ShapeIdentityAdapter.rawViewRuleId)).toList,
+        List(fbrgates.rules.KeyCapability.Stable)
+      )
+    finally
+      val stream = Files.walk(root)
+      try stream.sorted(java.util.Comparator.reverseOrder()).forEach(p => Files.deleteIfExists(p))
+      finally stream.close()
+    end try
+
   test("056 library opt-out and -interface limiting ride the typed plan globs"):
     val clientRule = "shape-client-must-be-under-client-package"
     val libraryPlan = plan(

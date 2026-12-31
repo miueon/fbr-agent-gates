@@ -22,7 +22,7 @@ class ProjectPolicySuite extends munit.FunSuite:
       assert(missing.isSuccess)
       val plan = missing.getOrElse(fail("resolve must succeed"))
       assertEquals(plan.configFile, Absent)
-      assertEquals(plan.rules.size, 143)
+      assertEquals(plan.rules.size, 144)
       assertEquals(plan.rules((EngineId.AstGrep, "no-boolean-flag-state")).severity, Severity.Error)
       Files.writeString(root.resolve(".fbr-gates.json"), "{}")
       val empty = ProjectPolicy.resolve(root).getOrElse(fail("resolve must succeed"))
