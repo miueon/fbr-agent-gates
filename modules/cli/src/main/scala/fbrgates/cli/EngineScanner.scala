@@ -31,7 +31,10 @@ object EngineScanner:
         )
       else
         EngineScanResult(
-          findings = ShapePlanFilter.applyPlan(plan, args.rules, rawRun.findings),
+          findings = ShapeIdentityAdapter.stamp(
+            invocationDir,
+            ShapePlanFilter.applyPlan(plan, args.rules, rawRun.findings)
+          ),
           diagnostics = rawRun.warningLines ++ rawRun.diagnostics,
           outcomeClass = ScanOutcomeClass.Completed,
           exitFloor = ExitCodes.Clean

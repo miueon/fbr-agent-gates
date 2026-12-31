@@ -354,7 +354,7 @@ object LedgerCommand:
           resolved.plan,
           baselinePresent,
           resolved.baseline,
-          com.mylocal.linter.JavaLintKeyProviders.capabilities
+          com.mylocal.linter.JavaLintKeyProviders.capabilities ++ ShapeIdentityAdapter.capabilities
         )
       val proposal = LedgerProposal.proposal(baselinePresent, resolved.baseline, assessment.censusIdentities)
       val diff     = LedgerProposal.diff(resolved.baseline, assessment.censusIdentities, proposal)

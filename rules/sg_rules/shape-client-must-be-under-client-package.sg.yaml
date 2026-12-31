@@ -9,22 +9,42 @@ note: "Shape constraint: external HTTP wrappers belong in ...client"
 constraints:
   NAME:
     regex: ".*Client$"
+    not:
+      regex: "^Client$"
 
 rule:
   all:
-    - kind: program
+    - kind: class_declaration
+      has:
+        stopBy: neighbor
+        field: name
+        kind: identifier
+        pattern: $NAME
 
-    - has:
-        kind: class_declaration
-        has:
-          field: name
-          kind: identifier
-          pattern: $NAME
+    - not:
+        inside:
+          kind: class_declaration
+          stopBy: end
 
     - not:
         has:
-          kind: package_declaration
-          any:
-            - pattern: package $$$.client;
-            - pattern: package $$$.client.$$$;
+          stopBy: neighbor
+          kind: modifiers
+          has:
+            stopBy: neighbor
+            kind: annotation
+            any:
+              - pattern: "@Table($$$)"
+              - pattern: "@Collection($$$)"
 
+    - not:
+        inside:
+          kind: program
+          stopBy: end
+          has:
+            stopBy: neighbor
+            kind: package_declaration
+            any:
+              - pattern: package client;
+              - pattern: package $$$.client;
+              - pattern: package $$$.client.$$$;

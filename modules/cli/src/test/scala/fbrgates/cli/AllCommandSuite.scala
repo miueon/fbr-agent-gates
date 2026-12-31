@@ -63,12 +63,12 @@ class AllCommandSuite extends munit.FunSuite:
       case Present(rows) =>
         val (total, live, retired) = RuleLedger.counts(rows)
         assertEquals(total, 161)
-        assertEquals(live, 144)
-        assertEquals(retired, 17)
+        assertEquals(live, 143)
+        assertEquals(retired, 18)
         val perEngine = EngineId.values.toList.map(engine => RuleLedger.engineCounts(rows, engine))
         assertEquals(perEngine.map(_._1).sum, 161)
-        assertEquals(perEngine.map(_._2).sum, 144)
-        assertEquals(perEngine.map(_._3).sum, 17)
+        assertEquals(perEngine.map(_._2).sum, 143)
+        assertEquals(perEngine.map(_._3).sum, 18)
         assert(
           rows.exists(row =>
             row.ruleId == "no-boolean-flag-state" && row.engine == EngineId.AstGrep && row.status == LedgerStatus.Live

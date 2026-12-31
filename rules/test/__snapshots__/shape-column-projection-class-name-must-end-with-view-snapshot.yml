@@ -1,6 +1,88 @@
 id: shape-column-projection-class-name-must-end-with-view
 snapshots:
   ? |-
+    @Table("orders")
+    class Order {
+      @Column("name")
+      String name;
+    }
+    class OrderRow {
+      @Column("name")
+      String name;
+    }
+  : labels:
+    - source: |-
+        class OrderRow {
+          @Column("name")
+          String name;
+        }
+      style: primary
+      start: 66
+      end: 117
+    - source: OrderRow
+      style: secondary
+      start: 72
+      end: 80
+    - source: '@Column("name")'
+      style: secondary
+      start: 85
+      end: 100
+    - source: |-
+        @Column("name")
+          String name;
+      style: secondary
+      start: 85
+      end: 115
+    - source: |-
+        {
+          @Column("name")
+          String name;
+        }
+      style: secondary
+      start: 81
+      end: 117
+  ? |-
+    @Table("orders")
+    class Outer {
+      @Column("name")
+      String name;
+      static class Inner {
+        @Column("x")
+        String x;
+      }
+    }
+  : labels:
+    - source: |-
+        static class Inner {
+            @Column("x")
+            String x;
+          }
+      style: primary
+      start: 66
+      end: 121
+    - source: Inner
+      style: secondary
+      start: 79
+      end: 84
+    - source: '@Column("x")'
+      style: secondary
+      start: 91
+      end: 103
+    - source: |-
+        @Column("x")
+            String x;
+      style: secondary
+      start: 91
+      end: 117
+    - source: |-
+        {
+            @Column("x")
+            String x;
+          }
+      style: secondary
+      start: 85
+      end: 121
+  ? |-
     class OrderRow {
       @Column("name")
       String name;

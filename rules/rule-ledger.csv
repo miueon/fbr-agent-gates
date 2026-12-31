@@ -111,7 +111,7 @@ shape-service-interface-forbid-storage-imports,ast-grep,warning,live,issue:004,i
 shape-service-interface-kafka-contracts-forbid-methods,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
 shape-web-package-forbid-database-import,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
 shape-web-package-forbid-storage-imports,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
-shape-webservice-must-be-under-api-package,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
+shape-webservice-must-be-under-api-package,ast-grep,error,live,issue:004,imported word-for-word from fbr-project pinned revision; raised to error per issue 056 ruling 15 (final package segment must be api)
 shape-webserviceimpl-forbid-contract-annotation-imports,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
 shape-webserviceimpl-forbid-db-imports,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision
 shape-webserviceimpl-forbid-inject-storage-types,ast-grep,warning,live,issue:004,imported word-for-word from fbr-project pinned revision

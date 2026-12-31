@@ -13,10 +13,32 @@ valid:
       @Column("name")
       String name;
     }
+  - |-
+    package app.foo.domain.view;
+    @Table("orders")
+    class Outer {
+      @Column("name")
+      String name;
+      static class InnerView {
+        @Column("x")
+        String x;
+      }
+    }
 invalid:
   - |-
     package app.foo;
     class OrderRowView {
       @Column("name")
       String name;
+    }
+  - |-
+    package app.foo;
+    @Table("orders")
+    class Outer {
+      @Column("name")
+      String name;
+      static class InnerView {
+        @Column("x")
+        String x;
+      }
     }

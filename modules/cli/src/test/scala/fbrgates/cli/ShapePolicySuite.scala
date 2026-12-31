@@ -135,6 +135,122 @@ class ShapePolicySuite extends munit.FunSuite:
       Absent
     )
 
+  test("054/056-15 identity stamps only the webservice rule and survives line moves (module + qualified type)"):
+    val root = Files.createTempDirectory("fbrgates-shape-identity-")
+    try
+      val rel = "modules/billing-interface/src/main/java/app/billing/api/BillingWebService.java"
+      val body =
+        "package app.billing.order;\n\npublic interface BillingWebService {\n}\n"
+      val path = root.resolve(rel)
+      Files.createDirectories(path.getParent)
+      Files.writeString(path, body)
+      val base        = finding(rel, ShapeIdentityAdapter.webServiceApiRuleId, Severity.Error, 3, 1)
+      val stampedBase = ShapeIdentityAdapter.stamp(root, List(base)).head
+      val identity    = stampedBase.semanticIdentity
+      assert(identity.isDefined)
+      assertEquals(identity.get.module, "modules/billing-interface")
+      assertEquals(
+        identity.get.components.map(c => (c.name, c.value)),
+        List(("type", "app.billing.order.BillingWebService"))
+      )
+      Files.writeString(path, "\n\n\n" + body)
+      val shifted = finding(rel, ShapeIdentityAdapter.webServiceApiRuleId, Severity.Error, 6, 1)
+      assertEquals(ShapeIdentityAdapter.stamp(root, List(shifted)).head.semanticIdentity, identity)
+      val other = finding(rel, "shape-client-must-be-under-client-package", Severity.Warning, 3, 1)
+      assertEquals(ShapeIdentityAdapter.stamp(root, List(other)).head.semanticIdentity, Absent)
+      assertEquals(
+        ShapeIdentityAdapter.capabilities.get((EngineId.AstGrep, ShapeIdentityAdapter.webServiceApiRuleId)).toList,
+        List(fbrgates.rules.KeyCapability.Stable)
+      )
+    finally
+      val stream = Files.walk(root)
+      try stream.sorted(java.util.Comparator.reverseOrder()).forEach(p => Files.deleteIfExists(p))
+      finally stream.close()
+    end try
+
+  test(
+    "056-15 two WebService interfaces bind by their own spans, stable under reorder; shifted or absent span never guesses"
+  ):
+    val root = Files.createTempDirectory("fbrgates-shape-identity-two-")
+    try
+      val rel  = "modules/billing-interface/src/main/java/app/billing/order/Services.java"
+      val path = root.resolve(rel)
+      Files.createDirectories(path.getParent)
+      val first =
+        "package app.billing.order;\n\npublic interface BillingWebService {\n}\n\ninterface LegacyWebService {\n}\n"
+      Files.writeString(path, first)
+      val billing = finding(rel, ShapeIdentityAdapter.webServiceApiRuleId, Severity.Error, 3, 1)
+      val legacy  = finding(rel, ShapeIdentityAdapter.webServiceApiRuleId, Severity.Error, 6, 1)
+      val stamped = ShapeIdentityAdapter.stamp(root, List(billing, legacy))
+      assertEquals(stamped(0).semanticIdentity.get.components.map(_.value), List("app.billing.order.BillingWebService"))
+      assertEquals(stamped(1).semanticIdentity.get.components.map(_.value), List("app.billing.order.LegacyWebService"))
+      val reordered =
+        "package app.billing.order;\n\n\ninterface LegacyWebService {\n}\n\npublic interface BillingWebService {\n}\n"
+      Files.writeString(path, reordered)
+      val legacyMoved  = finding(rel, ShapeIdentityAdapter.webServiceApiRuleId, Severity.Error, 4, 1)
+      val billingMoved = finding(rel, ShapeIdentityAdapter.webServiceApiRuleId, Severity.Error, 7, 1)
+      assertEquals(
+        ShapeIdentityAdapter.stamp(root, List(billingMoved, legacyMoved)).map(_.semanticIdentity),
+        stamped.map(_.semanticIdentity)
+      )
+      Files.writeString(path, first)
+      val shiftedSpan = finding(rel, ShapeIdentityAdapter.webServiceApiRuleId, Severity.Error, 4, 1)
+      assertEquals(ShapeIdentityAdapter.stamp(root, List(shiftedSpan)).head.semanticIdentity, Absent)
+      val lateColumn = finding(rel, ShapeIdentityAdapter.webServiceApiRuleId, Severity.Error, 3, 30)
+      assertEquals(ShapeIdentityAdapter.stamp(root, List(lateColumn)).head.semanticIdentity, Absent)
+      assertEquals(ShapeIdentityAdapter.stamp(root, List(billing.copy(span = Absent))).head.semanticIdentity, Absent)
+    finally
+      val stream = Files.walk(root)
+      try stream.sorted(java.util.Comparator.reverseOrder()).forEach(p => Files.deleteIfExists(p))
+      finally stream.close()
+    end try
+
+  test("056 library opt-out and -interface limiting ride the typed plan globs"):
+    val clientRule = "shape-client-must-be-under-client-package"
+    val libraryPlan = plan(
+      Map(
+        resolved(clientRule, exclude = List("library/**")) match
+          case (k, v) => k -> v
+      )
+    )
+    val clientFindings = List(
+      finding("library/http/src/main/java/app/client/HttpClient.java", clientRule, Severity.Warning, 3, 1),
+      finding("app/src/main/java/app/HttpClient.java", clientRule, Severity.Warning, 3, 1)
+    )
+    assertEquals(
+      ShapePlanFilter.applyPlan(libraryPlan, Set.empty, clientFindings).map(_.file),
+      List("app/src/main/java/app/HttpClient.java")
+    )
+    val interfacePlan = plan(
+      Map(
+        resolved(
+          ShapeIdentityAdapter.webServiceApiRuleId,
+          include = List("modules/*-interface/**")
+        ) match
+          case (k, v) => k -> v
+      )
+    )
+    val serviceFindings = List(
+      finding(
+        "modules/billing-interface/src/main/java/app/api/BillingWebService.java",
+        ShapeIdentityAdapter.webServiceApiRuleId,
+        Severity.Error,
+        3,
+        1
+      ),
+      finding(
+        "modules/billing/src/main/java/app/api/BillingWebService.java",
+        ShapeIdentityAdapter.webServiceApiRuleId,
+        Severity.Error,
+        3,
+        1
+      )
+    )
+    assertEquals(
+      ShapePlanFilter.applyPlan(interfacePlan, Set.empty, serviceFindings).map(_.file),
+      List("modules/billing-interface/src/main/java/app/api/BillingWebService.java")
+    )
+
   test("unsupported predicate option rejected at plan capability (A5, surfaced not re-decoded)"):
     val root = Files.createTempDirectory("fbrgates-shape-policy-")
     try

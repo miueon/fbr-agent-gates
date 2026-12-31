@@ -4,8 +4,40 @@ valid:
     package app.foo.client;
     class HttpClient {
     }
+  - |-
+    package client;
+    class HttpClient {
+    }
+  - |-
+    package app.foo;
+    class Client {
+    }
+  - |-
+    package app.foo;
+    @Table("orders")
+    class OrderClient {
+    }
+  - |-
+    package app.foo;
+    @Collection("orders")
+    class OrderClient {
+    }
+  - |-
+    package app.foo;
+    interface OrderClient {
+    }
+  - |-
+    package app.foo;
+    class Outer {
+      static class InnerClient {
+      }
+    }
 invalid:
   - |-
     package app.foo;
+    class HttpClient {
+    }
+  - |-
+    package app.foo.clientish;
     class HttpClient {
     }

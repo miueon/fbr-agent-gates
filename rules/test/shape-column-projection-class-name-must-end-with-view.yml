@@ -31,3 +31,23 @@ invalid:
       @Column("name")
       String name;
     }
+  - |-
+    @Table("orders")
+    class Order {
+      @Column("name")
+      String name;
+    }
+    class OrderRow {
+      @Column("name")
+      String name;
+    }
+  - |-
+    @Table("orders")
+    class Outer {
+      @Column("name")
+      String name;
+      static class Inner {
+        @Column("x")
+        String x;
+      }
+    }

@@ -4,8 +4,20 @@ valid:
     package app.foo.api;
     interface OrderWebService {
     }
+  - |-
+    package api;
+    interface OrderWebService {
+    }
 invalid:
   - |-
     package app.foo.api.order;
+    interface OrderWebService {
+    }
+  - |-
+    package app.foo;
+    interface OrderWebService {
+    }
+  - |-
+    package app.foo.api.internal;
     interface OrderWebService {
     }

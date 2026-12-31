@@ -2,6 +2,44 @@ id: shape-column-projection-must-be-in-domain-view
 snapshots:
   ? |-
     package app.foo;
+    @Table("orders")
+    class Outer {
+      @Column("name")
+      String name;
+      static class InnerView {
+        @Column("x")
+        String x;
+      }
+    }
+  : labels:
+    - source: |-
+        static class InnerView {
+            @Column("x")
+            String x;
+          }
+      style: primary
+      start: 83
+      end: 142
+    - source: '@Column("x")'
+      style: secondary
+      start: 112
+      end: 124
+    - source: |-
+        @Column("x")
+            String x;
+      style: secondary
+      start: 112
+      end: 138
+    - source: |-
+        {
+            @Column("x")
+            String x;
+          }
+      style: secondary
+      start: 106
+      end: 142
+  ? |-
+    package app.foo;
     class OrderRowView {
       @Column("name")
       String name;
