@@ -1,7 +1,6 @@
 #!/usr/bin/env node
-// Shared prepublish release gate (issue 040). One command, identical locally,
-// in CI (release-dry-run and publish jobs), and for issue 044's mutation
-// driver, which invokes this ordinary gate against candidate copies:
+// Shared prepublish release gate (issue 040). One command, identical locally
+// and in CI (release-dry-run and publish jobs):
 //   node scripts/release-gate.mjs DIST_DIR [--expect-manifest-digest HEX]
 // Fail-closed: every check is mandatory. There is no skip or weaken option;
 // --expect-manifest-digest only strengthens the pin. Candidate identity is
