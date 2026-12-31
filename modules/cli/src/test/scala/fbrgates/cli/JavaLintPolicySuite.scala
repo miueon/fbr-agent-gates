@@ -216,7 +216,7 @@ class JavaLintPolicySuite extends munit.FunSuite:
         assert(
           JavaLintKeyProviders
             .enroll(
-              com.mylocal.tooling.LintFinding(rel, 1, rule, "x", Severity.Error, Present(identity)),
+              com.mylocal.tooling.LintFinding(rel, 1, rule, "x", Severity.Error, identity = Present(identity)),
               identity.module
             )
             .isSuccess

@@ -11,7 +11,7 @@ case class LintFinding(
     line: Int,
     rule: String,
     message: String,
-    severity = Severity.Error,
+    severity: Severity = Severity.Error,
     module: String = "",
     semanticIdentity: Maybe[fbrgates.rules.SemanticIdentity] = Absent,
     isSuppressed: Boolean = false,
