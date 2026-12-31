@@ -71,6 +71,251 @@ class LedgerCensusSuite extends munit.FunSuite:
   ): CensusAssessment =
     CensusAssessment.assess(results, plan, baselinePresent, baseline, JavaLintKeyProviders.capabilities)
 
+  private def assessWithTerms(
+      results: List[(EngineId, EngineScanResult)],
+      plan: ProjectPlan,
+      baselinePresent: Boolean,
+      baseline: IdentitySet,
+      enrollTerms: List[EnrollTerm]
+  ): CensusAssessment =
+    CensusAssessment.assess(
+      results,
+      plan,
+      baselinePresent,
+      baseline,
+      JavaLintKeyProviders.capabilities ++ ShapeIdentityAdapter.capabilities,
+      enrollTerms
+    )
+
+  private def containerIdentity(subcheck: String, variable: String): SemanticIdentity =
+    SemanticIdentity(
+      EngineId.JavaLint,
+      "container-type-postfix-naming",
+      ":adhoc",
+      List(KeyComponent("subcheck", subcheck), KeyComponent("variable", variable))
+    )
+
+  private def rawViewIdentity(typeName: String): SemanticIdentity =
+    SemanticIdentity(
+      EngineId.AstGrep,
+      "shape-webservice-forbid-raw-view-message-body",
+      "backend/probe-interface",
+      List(KeyComponent("position", "return"), KeyComponent("type", typeName))
+    )
+
+  test("enrollment terms parse engine rule and optional subcheck segments"):
+    EnrollTerm.parseAll(
+      List(
+        "java-lint:container-type-postfix-naming:optional",
+        "ast-grep:shape-webservice-must-be-under-api-package",
+        "java-lint:webservice-shared-response-declaration",
+        "java-lint:container-type-postfix-naming:optional"
+      )
+    ) match
+      case Result.Success(terms) =>
+        assertEquals(terms.size, 4)
+        assertEquals(terms.head.subcheck, Present("optional"))
+        assertEquals(terms(1).subcheck, Absent)
+        assertEquals(terms(2).ruleId, "webservice-shared-response-declaration")
+        assertEquals(terms(3).subcheck, Present("optional"))
+      case Result.Failure(error) => fail(error.message)
+
+  test("invalid enrollment terms are rejected naming the term"):
+    val invalid = List(
+      "bogus:rule",
+      "java-lint:",
+      "java-lint:rule:",
+      "java-lint:rule:optional:extra",
+      "java-lint"
+    )
+    invalid.foreach { term =>
+      EnrollTerm.parseTerm(term) match
+        case Result.Failure(error) =>
+          assert(error.message.contains(term), s"term $term must be named: ${error.message}")
+        case Result.Success(_) => fail(s"term '$term' must be rejected")
+    }
+
+  test("ledger run rejects an invalid --enroll term with exit 2 before any scan"):
+    val outcome = TestRuntime.runAsync(LedgerCommand.run(List("census", "--enroll", "bogus:rule")))
+    assertEquals(outcome.exitCode, ExitCodes.Usage)
+    assert(outcome.stderr.head.contains("bogus:rule"), outcome.stderr.mkString("; "))
+    val inline = TestRuntime.runAsync(LedgerCommand.run(List("census", "--enroll=java-lint:")))
+    assertEquals(inline.exitCode, ExitCodes.Usage)
+    assert(inline.stderr.head.contains("java-lint:"), inline.stderr.mkString("; "))
+
+  test("absent --enroll keeps every stable identity enrollable (default behavior unchanged)"):
+    val optional = containerIdentity("optional", "cacheOpt")
+    val map      = containerIdentity("map", "errorsMap")
+    val service  = jlIdentity("OrderWorker")
+    val rawView  = rawViewIdentity("OrderView")
+    val assessment = assessWithTerms(
+      List(
+        (EngineId.AstGrep, completed(List(finding(rawView)))),
+        (
+          EngineId.JavaLint,
+          completed(List(finding(optional), finding(map), finding(service)))
+        ),
+        (EngineId.ErrorProne, completed(Nil))
+      ),
+      planWithServiceEnabled(true),
+      baselinePresent = false,
+      baseline = IdentitySet.empty,
+      enrollTerms = Nil
+    )
+    assert(assessment.isComplete, assessment.reasons.mkString("; "))
+    assertEquals(assessment.censusIdentities.entries.size, 4)
+
+  test("allowlist terms keep only matching engine rule and subcheck identities"):
+    val optional   = containerIdentity("optional", "cacheOpt")
+    val map        = containerIdentity("map", "errorsMap")
+    val collection = containerIdentity("collection", "values")
+    val service    = jlIdentity("OrderWorker")
+    val rawView    = rawViewIdentity("OrderView")
+    val terms = EnrollTerm
+      .parseAll(
+        List(
+          "java-lint:container-type-postfix-naming:optional",
+          "java-lint:container-type-postfix-naming:map",
+          "java-lint:webservice-shared-response-declaration",
+          "ast-grep:shape-webservice-forbid-raw-view-message-body"
+        )
+      )
+      .getOrElse(fail("terms must parse"))
+    val assessment = assessWithTerms(
+      List(
+        (EngineId.AstGrep, completed(List(finding(rawView)))),
+        (
+          EngineId.JavaLint,
+          completed(List(finding(optional), finding(map), finding(collection), finding(service)))
+        ),
+        (EngineId.ErrorProne, completed(Nil))
+      ),
+      planWithServiceEnabled(true),
+      baselinePresent = false,
+      baseline = IdentitySet.empty,
+      enrollTerms = terms
+    )
+    assert(assessment.isComplete, assessment.reasons.mkString("; "))
+    assertEquals(assessment.censusIdentities.entries, List(rawView, map, optional))
+
+  test("a subcheck term does not admit other subchecks of the same rule"):
+    val optional   = containerIdentity("optional", "cacheOpt")
+    val collection = containerIdentity("collection", "values")
+    val terms = EnrollTerm
+      .parseAll(List("java-lint:container-type-postfix-naming:optional"))
+      .getOrElse(fail("terms must parse"))
+    val assessment = assessWithTerms(
+      List(
+        (EngineId.AstGrep, completed(Nil)),
+        (EngineId.JavaLint, completed(List(finding(optional), finding(collection)))),
+        (EngineId.ErrorProne, completed(Nil))
+      ),
+      planWithServiceEnabled(true),
+      baselinePresent = false,
+      baseline = IdentitySet.empty,
+      enrollTerms = terms
+    )
+    assertEquals(assessment.censusIdentities.entries, List(optional))
+
+  test("a rule term without subcheck admits every subcheck of that rule"):
+    val optional   = containerIdentity("optional", "cacheOpt")
+    val map        = containerIdentity("map", "errorsMap")
+    val collection = containerIdentity("collection", "values")
+    val terms = EnrollTerm
+      .parseAll(List("java-lint:container-type-postfix-naming"))
+      .getOrElse(fail("terms must parse"))
+    val assessment = assessWithTerms(
+      List(
+        (EngineId.AstGrep, completed(Nil)),
+        (
+          EngineId.JavaLint,
+          completed(List(finding(optional), finding(map), finding(collection)))
+        ),
+        (EngineId.ErrorProne, completed(Nil))
+      ),
+      planWithServiceEnabled(true),
+      baselinePresent = false,
+      baseline = IdentitySet.empty,
+      enrollTerms = terms
+    )
+    assertEquals(assessment.censusIdentities.entries.size, 3)
+
+  test("subcheck terms match only identities that carry a subcheck component"):
+    val withoutSubcheck = SemanticIdentity(
+      EngineId.JavaLint,
+      "container-type-postfix-naming",
+      ":adhoc",
+      List(KeyComponent("variable", "bare"))
+    )
+    val optional = containerIdentity("optional", "cacheOpt")
+    val terms = EnrollTerm
+      .parseAll(List("java-lint:container-type-postfix-naming:optional"))
+      .getOrElse(fail("terms must parse"))
+    val assessment = assessWithTerms(
+      List(
+        (EngineId.AstGrep, completed(Nil)),
+        (EngineId.JavaLint, completed(List(finding(withoutSubcheck), finding(optional)))),
+        (EngineId.ErrorProne, completed(Nil))
+      ),
+      planWithServiceEnabled(true),
+      baselinePresent = false,
+      baseline = IdentitySet.empty,
+      enrollTerms = terms
+    )
+    assertEquals(assessment.censusIdentities.entries, List(optional))
+
+  test("filtered exclusion does not create completeness reasons or weaken error-prone gating"):
+    val collection = containerIdentity("collection", "values")
+    val service    = jlIdentity("OrderWorker")
+    val terms = EnrollTerm
+      .parseAll(List("java-lint:container-type-postfix-naming:optional"))
+      .getOrElse(fail("terms must parse"))
+    val assessment = assessWithTerms(
+      List(
+        (EngineId.AstGrep, completed(Nil)),
+        (EngineId.JavaLint, completed(List(finding(collection), finding(service)))),
+        (EngineId.ErrorProne, completed(List(finding(epHeuristicIdentity))))
+      ),
+      planWithServiceEnabled(true),
+      baselinePresent = false,
+      baseline = IdentitySet.empty,
+      enrollTerms = terms
+    )
+    assert(!assessment.isComplete)
+    assertEquals(assessment.censusIdentities.entries, Nil)
+    assertEquals(assessment.gated, List(epHeuristicIdentity))
+    assert(assessment.reasons.exists(_.contains("enrollment-gated")))
+    assert(!assessment.reasons.exists(_.contains("service-owner")))
+
+  test("first enrollment with terms enrolls exactly the filtered set"):
+    val optional = containerIdentity("optional", "cacheOpt")
+    val filtered = IdentitySet.withSorted(List(optional))
+    val proposal = LedgerProposal.proposal(false, IdentitySet.empty, filtered)
+    assertEquals(proposal.entries, List(optional))
+    assertEquals(LedgerProposal.diff(IdentitySet.empty, filtered, proposal).added, List(optional))
+
+  test("with-baseline proposal remains prune-only under a filtered census"):
+    val optional   = containerIdentity("optional", "cacheOpt")
+    val collection = containerIdentity("collection", "values")
+    val baseline   = IdentitySet.withSorted(List(optional, collection))
+    val filtered   = IdentitySet.withSorted(List(optional))
+    val proposal   = LedgerProposal.proposal(true, baseline, filtered)
+    assertEquals(proposal.entries, List(optional))
+    val diff = LedgerProposal.diff(baseline, filtered, proposal)
+    assertEquals(diff.added, Nil)
+    assertEquals(diff.removed, List(collection))
+
+  test("verify with a filtered census treats filtered-out entries as stale"):
+    val optional   = containerIdentity("optional", "cacheOpt")
+    val collection = containerIdentity("collection", "values")
+    val current    = IdentitySet.withSorted(List(optional, collection))
+    val filtered   = IdentitySet.withSorted(List(optional))
+    LedgerProposal.verify(current, current, filtered) match
+      case VerifyVerdict.Violations(additions, stale) =>
+        assertEquals(additions, Nil)
+        assertEquals(stale, List(collection))
+      case other => fail(s"expected violations, got $other")
+
   private val identityB: SemanticIdentity = jlIdentity("BravoWorker")
   private val identityC: SemanticIdentity = jlIdentity("CharlieWorker")
   private val setB: IdentitySet           = IdentitySet.withSorted(List(identityB))

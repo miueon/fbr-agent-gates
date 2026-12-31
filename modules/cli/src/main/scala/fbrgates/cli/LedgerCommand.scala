@@ -34,6 +34,21 @@ object CensusAssessment:
       baseline: IdentitySet,
       capabilities: Map[(EngineId, String), KeyCapability]
   ): CensusAssessment =
+    assess(results, plan, baselinePresent, baseline, capabilities, Nil)
+
+  /** Enrollment allowlist (issue 063): with no terms every stable census identity stays enrollable (the pre-063
+    * behavior); with terms an identity enrolls only when some term matches its engine, rule and, when the term carries
+    * a subcheck, its `subcheck` component exactly. Excluded identities are simply outside enrollment scope - they never
+    * become gated or unenrollable completeness reasons.
+    */
+  def assess(
+      results: List[(EngineId, EngineScanResult)],
+      plan: ProjectPlan,
+      baselinePresent: Boolean,
+      baseline: IdentitySet,
+      capabilities: Map[(EngineId, String), KeyCapability],
+      enrollTerms: List[EnrollTerm]
+  ): CensusAssessment =
     val reasons = scala.collection.mutable.ListBuffer.empty[String]
     results.foreach { case (engine, result) =>
       result.outcomeClass match
@@ -71,7 +86,12 @@ object CensusAssessment:
     CensusAssessment(
       isComplete = reasons.isEmpty,
       reasons = reasons.toList,
-      censusIdentities = IdentitySet.withSorted(identities.filterNot(gated.contains).filterNot(unenrollable.contains)),
+      censusIdentities = IdentitySet.withSorted(
+        identities
+          .filterNot(gated.contains)
+          .filterNot(unenrollable.contains)
+          .filter(identity => enrollTerms.isEmpty || enrollTerms.exists(_.matches(identity)))
+      ),
       unenrollable = unenrollable,
       gated = gated
     )
@@ -263,7 +283,55 @@ enum LedgerPriorError derives CanEqual:
 enum LedgerVerb derives CanEqual:
   case Census, Apply, Verify
 
-final case class LedgerArgs(verb: LedgerVerb, format: FormatOption, prior: Maybe[Path])
+final case class LedgerArgs(verb: LedgerVerb, format: FormatOption, prior: Maybe[Path], enroll: List[EnrollTerm])
+
+enum EnrollTermError derives CanEqual:
+  case Invalid(term: String, detail: String)
+
+  def message: String = this match
+    case EnrollTermError.Invalid(term, detail) =>
+      s"invalid --enroll term '$term' ($detail); expected <engine>:<rule>[:<subcheck>] with engine " +
+        s"ast-grep|java-lint|error-prone and an exact rule id"
+
+final case class EnrollTerm(engine: EngineId, ruleId: String, subcheck: Maybe[String]):
+  def matches(identity: SemanticIdentity): Boolean =
+    identity.engine == engine && identity.ruleId == ruleId && subcheck
+      .map(expected =>
+        identity.components.exists(component => component.name == "subcheck" && component.value == expected)
+      )
+      .getOrElse(true)
+
+object EnrollTerm:
+
+  def parseTerm(term: String): Result[EnrollTermError, EnrollTerm] =
+    val segments = term.split(":", -1).toList
+    segments match
+      case engineText :: ruleId :: subcheckText :: Nil =>
+        parseEngine(engineText, term) match
+          case Result.Failure(error) => Result.fail(error)
+          case Result.Success(engine) =>
+            if ruleId.trim.isEmpty then Result.fail(EnrollTermError.Invalid(term, "empty rule id"))
+            else if subcheckText.trim.isEmpty then Result.fail(EnrollTermError.Invalid(term, "empty subcheck segment"))
+            else Result.succeed(EnrollTerm(engine, ruleId, Present(subcheckText)))
+      case engineText :: ruleId :: Nil =>
+        parseEngine(engineText, term) match
+          case Result.Failure(error) => Result.fail(error)
+          case Result.Success(engine) =>
+            if ruleId.trim.isEmpty then Result.fail(EnrollTermError.Invalid(term, "empty rule id"))
+            else Result.succeed(EnrollTerm(engine, ruleId, Absent))
+      case _ =>
+        Result.fail(EnrollTermError.Invalid(term, "expected one or two colons"))
+
+  def parseAll(terms: List[String]): Result[EnrollTermError, List[EnrollTerm]] =
+    terms.foldLeft[Result[EnrollTermError, List[EnrollTerm]]](Result.succeed(Nil)) { (accumulated, term) =>
+      accumulated.flatMap(parsed => parseTerm(term).map(parsed :+ _))
+    }
+
+  private def parseEngine(engineText: String, term: String): Result[EnrollTermError, EngineId] =
+    EngineId.fromRender(engineText) match
+      case Present(engine) => Result.succeed(engine)
+      case Absent          => Result.fail(EnrollTermError.Invalid(term, s"unknown engine '$engineText'"))
+end EnrollTerm
 
 final case class EngineCensusWire(engine: String, outcome: String, findings: Int, withIdentity: Int) derives kyo.Schema
 
@@ -290,9 +358,9 @@ object LedgerCommand:
 
   def usageLines: List[String] =
     List(
-      "Usage: fbr-gates ledger census [--format human|json]",
-      "       fbr-gates ledger apply [--format human|json]",
-      "       fbr-gates ledger verify --prior <ledger-file> [--format human|json]",
+      "Usage: fbr-gates ledger census [--enroll <engine>:<rule>[:<subcheck>]] [--format human|json]",
+      "       fbr-gates ledger apply [--enroll <engine>:<rule>[:<subcheck>]] [--format human|json]",
+      "       fbr-gates ledger verify --prior <ledger-file> [--enroll <engine>:<rule>[:<subcheck>]] [--format human|json]",
       "",
       "The ratchet ledger lifecycle. Ordinary scans (shape, java-lint, error-prone, all) are",
       "read-only against .fbr-gates.project-ledger; these commands are the only writers.",
@@ -317,11 +385,23 @@ object LedgerCommand:
       "        stale until pruned. A missing or malformed prior, or an incomplete census,",
       "        reports unavailable (exit 3) and never passes.",
       "",
+      "--enroll <engine>:<rule>[:<subcheck>] is a repeatable enrollment allowlist term",
+      "        (engine tokens ast-grep|java-lint|error-prone, exact rule ids, optional",
+      "        subcheck matched against the identity's subcheck component). Without any",
+      "        --enroll term every stable census identity is enrollable; with one or more",
+      "        terms only matching identities enroll while non-matching ones are simply",
+      "        outside enrollment scope - they are not gated or unenrollable reasons and",
+      "        the error-prone gating law is unchanged. census, apply and verify share the",
+      "        same effective set: pass identical terms to each. Baseline-prune semantics",
+      "        are preserved (a filtered census can only prune, never add). Invalid terms",
+      "        fail usage naming the term.",
+      "",
       "Error Prone semantic identities come from a method-regex/ordinal/filename heuristic",
       "that cannot establish Stable capability (issue 051 tracker gate); census rejects that enrollment explicitly while the findings stay enforceable by ordinary scans.",
       "",
       "Examples:",
       "  ./lint.sh ledger census",
+      "  ./lint.sh ledger census --enroll java-lint:container-type-postfix-naming:optional --enroll ast-grep:shape-webservice-must-be-under-api-package",
       "  ./lint.sh ledger apply",
       "  git show HEAD:.fbr-gates.project-ledger > /tmp/prior-ledger",
       "  ./lint.sh ledger verify --prior /tmp/prior-ledger",
@@ -358,6 +438,7 @@ object LedgerCommand:
   private def parseOptions(verb: LedgerVerb, args: List[String]): Result[CliOutcome, LedgerArgs] =
     var format: FormatOption       = FormatOption.Human
     var prior: Maybe[Path]         = Absent
+    var enrollTerms: List[String]  = Nil
     var rest                       = args
     var failure: Maybe[CliOutcome] = Absent
     while rest.nonEmpty && failure.isEmpty do
@@ -380,6 +461,13 @@ object LedgerCommand:
       else if head.startsWith("--prior=") then
         prior = Present(java.nio.file.Paths.get(head.substring("--prior=".length)).toAbsolutePath)
         rest = rest.tail
+      else if head == "--enroll" then
+        Maybe.fromOption(rest.drop(1).headOption) match
+          case Present(value) => enrollTerms = enrollTerms :+ value; rest = rest.drop(2)
+          case Absent         => failure = Present(CliArgs.usageOutcome("--enroll requires a value")); rest = Nil
+      else if head.startsWith("--enroll=") then
+        enrollTerms = enrollTerms :+ head.substring("--enroll=".length)
+        rest = rest.tail
       else
         failure = Present(CliArgs.usageOutcome(s"unknown ledger argument $head"))
         rest = Nil
@@ -392,7 +480,10 @@ object LedgerCommand:
           Result.fail(CliArgs.usageOutcome("ledger verify requires --prior <ledger-file> (explicit trusted revision)"))
         else if verb != LedgerVerb.Verify && prior.isDefined then
           Result.fail(CliArgs.usageOutcome("--prior only applies to ledger verify"))
-        else Result.succeed(LedgerArgs(verb, format, prior))
+        else
+          EnrollTerm.parseAll(enrollTerms) match
+            case Result.Failure(error)       => Result.fail(CliArgs.usageOutcome(error.message))
+            case Result.Success(parsedTerms) => Result.succeed(LedgerArgs(verb, format, prior, parsedTerms))
   end parseOptions
 
   private def execute(parsed: LedgerArgs, resolved: ResolvedPipeline)(using Frame): CliOutcome < Async =
@@ -408,7 +499,8 @@ object LedgerCommand:
             resolved.plan,
             baselinePresent,
             resolved.baseline,
-            com.mylocal.linter.JavaLintKeyProviders.capabilities ++ ShapeIdentityAdapter.capabilities
+            com.mylocal.linter.JavaLintKeyProviders.capabilities ++ ShapeIdentityAdapter.capabilities,
+            parsed.enroll
           )
         val proposal = LedgerProposal.proposal(baselinePresent, resolved.baseline, assessment.censusIdentities)
         val diff     = LedgerProposal.diff(resolved.baseline, assessment.censusIdentities, proposal)
