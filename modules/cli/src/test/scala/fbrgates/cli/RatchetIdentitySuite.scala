@@ -18,6 +18,43 @@ import kyo.{Absent, Present, Result}
 
 class RatchetIdentitySuite extends munit.FunSuite:
 
+  private def endpointIdentityFromSource(source: String): SemanticIdentity =
+    val lines = source.split("\n", -1).toList
+    val iface = lines
+      .flatMap(line => "interface\\s+(\\w+)".r.findFirstMatchIn(line).map(_.group(1)))
+      .headOption
+      .getOrElse(fail("fixture source declares no interface"))
+    val methodLine = lines.find(_.contains("@GetMapping"))
+    val method =
+      kyo.Maybe
+        .fromOption(methodLine)
+        .flatMap(line =>
+          kyo.Maybe.fromOption(raw"@GetMapping\(\"([^\"]+)\"\)".r.findFirstMatchIn(line).map(_.group(1)))
+        ) match
+        case Present(route) => route
+        case Absent         => fail("fixture source declares no @GetMapping route")
+    val returnLine = lines.find(_.contains("ResponseEntity<"))
+    val response =
+      kyo.Maybe
+        .fromOption(returnLine)
+        .flatMap(line =>
+          kyo.Maybe.fromOption("ResponseEntity<([A-Za-z0-9_]+)>".r.findFirstMatchIn(line).map(_.group(1)))
+        ) match
+        case Present(name) => name
+        case Absent        => fail("fixture source declares no ResponseEntity return")
+    SemanticIdentity(
+      engine = EngineId.JavaLint,
+      ruleId = responseRule,
+      module = "orders-interface",
+      components = List(
+        KeyComponent("interface", iface),
+        KeyComponent("method", "GET"),
+        KeyComponent("route", method),
+        KeyComponent("response", response)
+      )
+    )
+  end endpointIdentityFromSource
+
   private val responseRule = "shared-response-declaration"
 
   private def endpointIdentity(
@@ -41,6 +78,7 @@ class RatchetIdentitySuite extends munit.FunSuite:
   private val identityA = endpointIdentity("OrderApi", "GET", "/orders/{id}", "OrderResponse")
   private val identityB = endpointIdentity("BillingApi", "GET", "/invoices/{id}", "OrderResponse")
   private val identityC = endpointIdentity("ShippingApi", "GET", "/shipments/{id}", "OrderResponse")
+  private val identityD = endpointIdentity("TrackingApi", "GET", "/tracking/{id}", "OrderResponse")
 
   private def setOf(entries: List[SemanticIdentity]): IdentitySet =
     IdentitySet.fromList(entries) match
@@ -58,13 +96,45 @@ class RatchetIdentitySuite extends munit.FunSuite:
     // canonical order is BillingApi < OrderApi < ShippingApi by interface component
     assert(!IdentityEnrollment.allowsNew(comparison))
 
-  test("S2: line movement preserves identity"):
-    val moved      = endpointIdentity("OrderApi", "GET", "/orders/{id}", "OrderResponse")
-    val baseline   = setOf(List(moved))
-    val current    = setOf(List(moved))
+  test("S1-multi: B={A,B}, C={A,C,D} reports exactly C and D as new"):
+    val baseline   = setOf(List(identityA, identityB))
+    val current    = setOf(List(identityA, identityC, identityD))
+    val comparison = RatchetComparison.compare(current, baseline, CensusCompleteness.Complete)
+    assertEquals(comparison.newIdentities, List(identityC, identityD))
+    assertEquals(comparison.retained, List(identityA))
+    assertEquals(comparison.resolvedCandidates, List(identityB))
+    assert(!IdentityEnrollment.allowsNew(comparison))
+
+  test("S2: line movement preserves identity (independent source texts)"):
+    val beforeMove =
+      """package app.api;
+
+public interface OrderApi {
+    @GetMapping("/orders/{id}")
+    ResponseEntity<OrderResponse> getOrder(long id);
+}
+"""
+    val afterMove =
+      """package app.api;
+
+// Orders read API.
+// The construct below moved down; its semantic identity must not.
+
+public interface OrderApi {
+
+    // Returns one order.
+    @GetMapping("/orders/{id}")
+    ResponseEntity<OrderResponse> getOrder(long id);
+}
+"""
+    val baselineIdentity = endpointIdentityFromSource(beforeMove)
+    val currentIdentity  = endpointIdentityFromSource(afterMove)
+    assertEquals(currentIdentity, baselineIdentity)
+    val baseline   = setOf(List(baselineIdentity))
+    val current    = setOf(List(currentIdentity))
     val comparison = RatchetComparison.compare(current, baseline, CensusCompleteness.Complete)
     assertEquals(comparison.newIdentities, Nil)
-    assertEquals(comparison.retained, List(moved))
+    assertEquals(comparison.retained, List(baselineIdentity))
     assertEquals(comparison.resolvedCandidates, Nil)
     assert(IdentityEnrollment.allowsNew(comparison))
 
@@ -137,18 +207,51 @@ class RatchetIdentitySuite extends munit.FunSuite:
   test("S5: shadowing collision and duplicate identity rejected"):
     val duplicate = IdentitySet.fromList(List(identityA, identityA))
     assertEquals(duplicate, Result.fail(EnrollmentError.DuplicateIdentity(identityA)))
+    val mismatched = identityB.copy(module = "other")
     val shadowed = IdentityEnrollment.enroll(
       EnrollableFinding(
         EngineId.JavaLint,
         responseRule,
         "orders-interface",
-        Present(identityB.copy(module = "other"))
+        Present(mismatched)
       ),
       Map((EngineId.JavaLint, responseRule) -> KeyCapability.Stable)
     )
-    shadowed match
-      case Result.Failure(_) => ()
-      case other             => fail(s"expected Failure, got $other")
+    assertEquals(shadowed, Result.fail(EnrollmentError.AmbiguousIdentity(mismatched)))
+
+  test("lexical scope: same-named variable in distinct scopes enrolls distinctly"):
+    val variableRule = "no-single-letter-semantic-local"
+    def variableIdentity(owner: String): SemanticIdentity =
+      SemanticIdentity(
+        EngineId.JavaLint,
+        variableRule,
+        "app",
+        List(KeyComponent("owner", owner), KeyComponent("variable", "x"))
+      )
+    val methodA = variableIdentity("OrderService#load")
+    val methodB = variableIdentity("OrderService#save")
+    assertNotEquals(methodA, methodB)
+    val capabilities = Map((EngineId.JavaLint, variableRule) -> KeyCapability.Stable)
+    val enrolled = IdentityEnrollment.enrollAll(
+      List(
+        EnrollableFinding(EngineId.JavaLint, variableRule, "app", Present(methodA)),
+        EnrollableFinding(EngineId.JavaLint, variableRule, "app", Present(methodB))
+      ),
+      capabilities
+    )
+    enrolled match
+      case Result.Success(set) =>
+        assertEquals(set.entries.toSet, Set(methodA, methodB))
+        assertEquals(set.entries.size, 2)
+      case other => fail(s"expected Success, got $other")
+    val colliding = IdentityEnrollment.enrollAll(
+      List(
+        EnrollableFinding(EngineId.JavaLint, variableRule, "app", Present(methodA)),
+        EnrollableFinding(EngineId.JavaLint, variableRule, "app", Present(methodA))
+      ),
+      capabilities
+    )
+    assertEquals(colliding, Result.fail(EnrollmentError.AmbiguousIdentity(methodA)))
 
   test("S6: detector without stable provider is unenrollable"):
     val unstable = IdentityEnrollment.enroll(
