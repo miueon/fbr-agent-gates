@@ -157,24 +157,29 @@ object ErrorProneScan:
       case Result.Panic(t) =>
         throw t
 
+  val catalogRuleIds: Set[String] = ruleCatalog.map(_.displayId).toSet
+
   private def childPlan: Result[ErrorProneChildPolicyError, ErrorProneChildPlan] =
     val encoded = java.lang.System.getenv(ErrorProneChildPolicy.environmentVariable)
-    if encoded == null then Result.succeed(ErrorProneChildPlan(Nil))
+    if encoded == null || encoded.trim.isEmpty then Result.fail(ErrorProneChildPolicyError.MissingPayload)
     else
       val decoded = Result
         .catching[Throwable](java.util.Base64.getDecoder.decode(encoded.trim))
         .toMaybe
         .map(bytes => new String(bytes, StandardCharsets.UTF_8))
       decoded match
-        case Present(text) => ErrorProneChildPolicy.decode(text)
+        case Present(text) => ErrorProneChildPolicy.decode(text, catalogRuleIds)
         case Absent =>
           Result.fail(ErrorProneChildPolicyError.MalformedPayload("plan payload is not valid base64"))
 
   private def effectiveRules(plan: ErrorProneChildPlan, options: ScanCliOptions): List[ErrorProneRuleDef] =
     val byRuleId = plan.rules.map(rule => rule.ruleId -> rule).toMap
     ruleCatalog.filter { defn =>
-      val child   = byRuleId.get(defn.displayId).orElse(byRuleId.get(defn.bugPatternName))
-      val enabled = child.forall(_.isEnabled)
+      val child =
+        Maybe.fromOption(byRuleId.get(defn.displayId)).orElse(Maybe.fromOption(byRuleId.get(defn.bugPatternName)))
+      val enabled = child match
+        case Present(c) => c.isEnabled
+        case Absent     => false
       enabled && RuleFilter.accepts(defn.displayId, defn.aliases + defn.bugPatternName, options.normalizedRuleFilter)
     }.toList
 
@@ -229,7 +234,8 @@ object ErrorProneScan:
   ): Result[List[String], ScanReport] =
     val plan = planResult match
       case Result.Success(p) => p
-      case _                 => ErrorProneChildPlan(Nil)
+      case Result.Failure(error) =>
+        return Result.fail(List(s"${error.code}: ${error.message}"))
     partition.groups match
       case Seq(single) if partition.unresolvedFiles.isEmpty =>
         runCompiler(root, single, snapshot, selectedRules, plan)
@@ -494,10 +500,17 @@ object ErrorProneScan:
     val message    = diagnostic.getMessage(Locale.ENGLISH)
     Maybe.fromOption(selectedRules.find(rule => message.contains(rule.bugPatternName))) match
       case Present(rule) =>
-        val child    = childRules.get(rule.displayId).orElse(childRules.get(rule.bugPatternName))
-        val severity = child.map(_.severity).getOrElse(Severity.Warning)
-        val enabled  = child.forall(_.isEnabled)
-        val scoped   = child.forall(c => ErrorProneChildPolicy.inScope(c, sourcePath))
+        val child =
+          Maybe.fromOption(childRules.get(rule.displayId)).orElse(Maybe.fromOption(childRules.get(rule.bugPatternName)))
+        val severity = child match
+          case Present(c) => c.severity
+          case Absent     => Severity.Warning
+        val enabled = child match
+          case Present(c) => c.isEnabled
+          case Absent     => false
+        val scoped = child match
+          case Present(c) => ErrorProneChildPolicy.inScope(c, sourcePath)
+          case Absent     => false
         if !enabled || !scoped then
           Result.succeed(
             LintFinding(
@@ -506,6 +519,7 @@ object ErrorProneScan:
               rule = rule.displayId,
               message = message,
               severity = severity,
+              module = modulePath,
               isSuppressed = true
             )
           )

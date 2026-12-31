@@ -1,6 +1,13 @@
 package fbrgates.cli
 
-import com.mylocal.errorprone.{ErrorProneChildPlan, ErrorProneChildPolicy, ErrorProneChildRule, ErrorProneSemanticKey}
+import com.mylocal.errorprone.{
+  ErrorProneChildPlan,
+  ErrorProneChildPolicy,
+  ErrorProneChildPolicyError,
+  ErrorProneChildRule,
+  ErrorProneScan,
+  ErrorProneSemanticKey
+}
 import fbrgates.rules.{EngineId, KeyComponent, RatchetComparison, SemanticIdentity, Severity}
 import kyo.{Absent, Result}
 
@@ -30,19 +37,71 @@ class ErrorPronePolicySuite extends munit.FunSuite:
     val message = b64("[NO_IMPERATIVE_FOR_LOOPS] loop")
     s"FBRGATES_EP_FINDING ${b64(file)} $line ${b64(rule)} $severity $message"
 
+  private def fullPlan(): ErrorProneChildPlan =
+    ErrorProneChildPlan(
+      ErrorProneScan.catalogRuleIds.toList.sorted.map(rule =>
+        if rule == ruleId then childRule(severity = Severity.Info, include = List("src/**"))
+        else ErrorProneChildRule(rule, isEnabled = true, Severity.Warning, Nil, Nil)
+      )
+    )
+
+  private def decodeExpectingFailure(text: String): ErrorProneChildPolicyError =
+    ErrorProneChildPolicy.decode(text, ErrorProneScan.catalogRuleIds) match
+      case Result.Failure(error) => error
+      case other                 => fail(s"expected decode failure, got $other")
+
+  private def b64Of(value: String): String =
+    Base64.getEncoder.encodeToString(value.getBytes(StandardCharsets.UTF_8))
+
+  private def rowFor(ruleRuleId: String, enabled: String, severity: String): String =
+    List(b64Of(ruleRuleId), enabled, severity, "", "").mkString(" ")
+
   test("E5/codec: child plan round-trips and rejects malformed/version-mismatched payloads"):
-    val plan      = ErrorProneChildPlan(List(childRule(severity = Severity.Info, include = List("src/**"))))
+    val plan      = fullPlan()
     val encoded   = ErrorProneChildPolicy.encode(plan)
-    val roundTrip = ErrorProneChildPolicy.decode(encoded)
+    val roundTrip = ErrorProneChildPolicy.decode(encoded, ErrorProneScan.catalogRuleIds)
     assertEquals(roundTrip, Result.succeed(plan))
-    val versioned = ErrorProneChildPolicy.decode("ep-child/v1\nx")
-    versioned match
-      case Result.Failure(error) => assertEquals(error.code, "EP_CHILD_PLAN_UNSUPPORTED_VERSION")
-      case other                 => fail(s"expected unsupported version, got $other")
-    val malformed = ErrorProneChildPolicy.decode("ep-child/v2\nnot-a-rule")
-    malformed match
-      case Result.Failure(error) => assertEquals(error.code, "EP_CHILD_PLAN_MALFORMED")
-      case other                 => fail(s"expected malformed, got $other")
+    assertEquals(decodeExpectingFailure("ep-child/v1\nx").code, "EP_CHILD_PLAN_UNSUPPORTED_VERSION")
+    assertEquals(decodeExpectingFailure("ep-child/v2\nnot-a-rule").code, "EP_CHILD_PLAN_MALFORMED")
+    assertEquals(decodeExpectingFailure("").code, "EP_CHILD_PLAN_MALFORMED")
+    assertEquals(decodeExpectingFailure("ep-child/v2").code, "EP_CHILD_PLAN_INCOMPLETE_RULE_SET")
+
+  test("E5/codec-strict: bad enabled token, unknown/duplicate/incomplete rules, bad severity, truncated row"):
+    val rows = ErrorProneScan.catalogRuleIds.toList.sorted.map(rule => rowFor(rule, "1", "warning"))
+    val tamperedEnabled = rows.map { row =>
+      if row.startsWith(b64Of(ruleId) + " ") then rowFor(ruleId, "X", "warning") else row
+    }
+    assertEquals(
+      decodeExpectingFailure(ErrorProneChildPolicy.version + "\n" + tamperedEnabled.mkString("\n")).code,
+      "EP_CHILD_PLAN_MALFORMED"
+    )
+    val unknownRows = rowFor("NO_SUCH_RULE", "1", "warning") :: rows.tail
+    assertEquals(
+      decodeExpectingFailure(ErrorProneChildPolicy.version + "\n" + unknownRows.mkString("\n")).code,
+      "EP_CHILD_PLAN_UNKNOWN_RULE"
+    )
+    val duplicateRows = rows.head :: rows
+    assertEquals(
+      decodeExpectingFailure(ErrorProneChildPolicy.version + "\n" + duplicateRows.mkString("\n")).code,
+      "EP_CHILD_PLAN_DUPLICATE_RULE"
+    )
+    val incompleteRows = rows.tail
+    val incomplete     = decodeExpectingFailure(ErrorProneChildPolicy.version + "\n" + incompleteRows.mkString("\n"))
+    assertEquals(incomplete.code, "EP_CHILD_PLAN_INCOMPLETE_RULE_SET")
+    val badSeverity = rows.map { row =>
+      if row.startsWith(b64Of(ruleId) + " ") then rowFor(ruleId, "1", "fatal") else row
+    }
+    assertEquals(
+      decodeExpectingFailure(ErrorProneChildPolicy.version + "\n" + badSeverity.mkString("\n")).code,
+      "EP_CHILD_PLAN_MALFORMED"
+    )
+    val truncatedRows = rows.map { row =>
+      if row.startsWith(b64Of(ruleId) + " ") then b64Of(ruleId) + " 1 warning" else row
+    }
+    assertEquals(
+      decodeExpectingFailure(ErrorProneChildPolicy.version + "\n" + truncatedRows.mkString("\n")).code,
+      "EP_CHILD_PLAN_MALFORMED"
+    )
 
   test("E-scope: include/exclude glob gating"):
     val rule = childRule(include = List("src/**"), exclude = List("**/Legacy.java"))
@@ -62,7 +121,7 @@ class ErrorPronePolicySuite extends munit.FunSuite:
     assert(demoted.stdout.head.contains("(info, error-prone)"), demoted.stdout.mkString("\n"))
     val promoted = TestRuntime.runSync(
       ErrorProneCommand.outcomeFromWorker(
-        0,
+        1,
         List("FBRGATES_EP/1 completed pid=1", findingWith("error")),
         Nil
       )
@@ -99,6 +158,31 @@ class ErrorPronePolicySuite extends munit.FunSuite:
     )
     assertEquals(outcome.exitCode, ExitCodes.Usage)
     assert(outcome.stderr.head.contains("EP_CHILD_PLAN_MALFORMED"), outcome.stderr.mkString("\n"))
+
+  test("E2/exit-consistency: forged exit 0 with error findings is engine-unavailable, never Clean"):
+    val forged = TestRuntime.runSync(
+      ErrorProneCommand.outcomeFromWorker(0, List("FBRGATES_EP/1 completed pid=1", findingWith("error")), Nil)
+    )
+    assertEquals(forged.exitCode, ExitCodes.EngineUnavailable)
+    val rejectedButZero = TestRuntime.runSync(
+      ErrorProneCommand.outcomeFromWorker(
+        0,
+        List(
+          "FBRGATES_EP/1 policy-rejected pid=1",
+          "EP_CHILD_PLAN_MISSING: error-prone child plan payload is missing (lost parent plan); refusing to scan"
+        ),
+        Nil
+      )
+    )
+    assertEquals(rejectedButZero.exitCode, ExitCodes.EngineUnavailable)
+    val usageButZero = TestRuntime.runSync(
+      ErrorProneCommand.outcomeFromWorker(0, List("FBRGATES_EP/1 usage pid=1"), Nil)
+    )
+    assertEquals(usageButZero.exitCode, ExitCodes.EngineUnavailable)
+    val incompleteButZero = TestRuntime.runSync(
+      ErrorProneCommand.outcomeFromWorker(0, List("FBRGATES_EP/1 incomplete pid=1"), Nil)
+    )
+    assertEquals(incompleteButZero.exitCode, ExitCodes.EngineUnavailable)
 
   test("E5/provider: identity survives line movement between two source texts"):
     val before =

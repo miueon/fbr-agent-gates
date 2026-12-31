@@ -1,6 +1,6 @@
 package fbrgates.cli
 
-import com.mylocal.errorprone.{ErrorProneChildPlan, ErrorProneChildPolicy, ErrorProneChildRule}
+import com.mylocal.errorprone.{ErrorProneChildPlan, ErrorProneChildPolicy, ErrorProneChildRule, ErrorProneScan}
 import fbrgates.rules.{EngineId, Severity}
 import kyo.*
 
@@ -85,11 +85,37 @@ object ErrorProneCommand:
         )
       )
     else
-      val rules = plan.rules.toSeq.collect { case ((EngineId.ErrorProne, ruleId), resolved) =>
-        ruleId -> ErrorProneChildRule(ruleId, resolved.isEnabled, resolved.severity, resolved.include, resolved.exclude)
-      }
-      Result.succeed(ErrorProneChildPolicy.fromResolvedRules(rules))
+      val childPlan = childPlanFromResolvedRules(plan)
+      if childPlan.rules.map(_.ruleId).toSet == ErrorProneScan.catalogRuleIds then Result.succeed(childPlan)
+      else
+        val missing = ErrorProneScan.catalogRuleIds.diff(childPlan.rules.map(_.ruleId).toSet).toList.sorted
+        val extra   = childPlan.rules.map(_.ruleId).filterNot(ErrorProneScan.catalogRuleIds.contains).distinct.sorted
+        val detail = (if missing.nonEmpty then s"missing rules: ${missing.mkString(", ")}" else "") +
+          (if extra.nonEmpty then s" unknown rules: ${extra.mkString(", ")}" else "")
+        val file = plan.configFile.getOrElse(java.nio.file.Paths.get(ProjectPolicy.configFileName))
+        Result.fail(
+          ProjectPolicyError(
+            file,
+            "rules.error-prone",
+            s"incomplete error-prone child plan; $detail"
+          )
+        )
+      end if
+    end if
   end childPlanFromProjectPlan
+
+  private def childPlanFromResolvedRules(plan: ProjectPlan): ErrorProneChildPlan =
+    val byRuleId = plan.rules.collect { case ((EngineId.ErrorProne, ruleId), resolved) =>
+      ruleId -> ErrorProneChildRule(ruleId, resolved.isEnabled, resolved.severity, resolved.include, resolved.exclude)
+    }
+    val rows = ErrorProneScan.catalogRuleIds.toList.sorted.map { ruleId =>
+      Maybe.fromOption(byRuleId.get(ruleId)) match
+        case Present(rule) => rule
+        case Absent =>
+          ErrorProneChildRule(ruleId, isEnabled = false, Severity.Warning, Nil, Nil)
+    }
+    ErrorProneChildPolicy.fromResolvedRules(rows.map(rule => rule.ruleId -> rule))
+  end childPlanFromResolvedRules
 
   private def encodeChildPlan(plan: ErrorProneChildPlan): String =
     java.util.Base64.getEncoder.encodeToString(ErrorProneChildPolicy.encode(plan).getBytes(StandardCharsets.UTF_8))
@@ -168,19 +194,36 @@ object ErrorProneCommand:
         case header :: payload if header.startsWith(protocolPrefix) =>
           val kind = header.stripPrefix(protocolPrefix).split(" ").headOption.getOrElse("")
           kind match
-            case "help"  => EngineScanResult(Nil, payload, ScanOutcomeClass.Help, ExitCodes.Clean)
-            case "usage" => EngineScanResult(Nil, payload ++ stderrLines, ScanOutcomeClass.Usage, ExitCodes.Usage)
+            case "help" =>
+              if childExitCode == ExitCodes.Clean then
+                EngineScanResult(Nil, payload, ScanOutcomeClass.Help, ExitCodes.Clean)
+              else flagRejectionResult(childExitCode, stderrLines, jdk)
+            case "usage" =>
+              if childExitCode == ExitCodes.Usage then
+                EngineScanResult(Nil, payload ++ stderrLines, ScanOutcomeClass.Usage, ExitCodes.Usage)
+              else flagRejectionResult(childExitCode, stderrLines, jdk)
             case "incomplete" =>
-              EngineScanResult(
-                Nil,
-                payload ++ stderrLines,
-                ScanOutcomeClass.EngineUnavailable,
-                ExitCodes.EngineUnavailable
+              if childExitCode == ExitCodes.EngineUnavailable then
+                EngineScanResult(
+                  Nil,
+                  payload ++ stderrLines,
+                  ScanOutcomeClass.EngineUnavailable,
+                  ExitCodes.EngineUnavailable
+                )
+              else flagRejectionResult(childExitCode, stderrLines, jdk)
+            case "completed" =>
+              val expected = ScanPipeline.contribution(
+                scanCompleted(payload, stderrLines),
+                Set.empty[fbrgates.rules.SemanticIdentity]
               )
-            case "completed" => scanCompleted(payload, stderrLines)
+              if expected == childExitCode then scanCompleted(payload, stderrLines)
+              else flagRejectionResult(childExitCode, stderrLines, jdk)
             case "policy-rejected" =>
-              EngineScanResult(Nil, payload ++ stderrLines, ScanOutcomeClass.Usage, ExitCodes.Usage)
+              if childExitCode == ExitCodes.Usage then
+                EngineScanResult(Nil, payload ++ stderrLines, ScanOutcomeClass.Usage, ExitCodes.Usage)
+              else flagRejectionResult(childExitCode, stderrLines, jdk)
             case _ => flagRejectionResult(childExitCode, stderrLines, jdk)
+          end match
         case _ => flagRejectionResult(childExitCode, stderrLines, jdk)
     }
 

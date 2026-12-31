@@ -19,18 +19,35 @@ final case class ErrorProneChildPlan(
 )
 
 enum ErrorProneChildPolicyError derives CanEqual:
+  case MissingPayload
   case MalformedPayload(detail: String)
   case UnsupportedVersion(found: String)
+  case IncompleteRuleSet(missing: List[String])
+  case UnknownRuleId(ruleId: String)
+  case DuplicateRuleId(ruleId: String)
 
   def code: String = this match
+    case ErrorProneChildPolicyError.MissingPayload        => "EP_CHILD_PLAN_MISSING"
     case ErrorProneChildPolicyError.MalformedPayload(_)   => "EP_CHILD_PLAN_MALFORMED"
     case ErrorProneChildPolicyError.UnsupportedVersion(_) => "EP_CHILD_PLAN_UNSUPPORTED_VERSION"
+    case ErrorProneChildPolicyError.IncompleteRuleSet(_)  => "EP_CHILD_PLAN_INCOMPLETE_RULE_SET"
+    case ErrorProneChildPolicyError.UnknownRuleId(_)      => "EP_CHILD_PLAN_UNKNOWN_RULE"
+    case ErrorProneChildPolicyError.DuplicateRuleId(_)    => "EP_CHILD_PLAN_DUPLICATE_RULE"
 
   def message: String = this match
+    case ErrorProneChildPolicyError.MissingPayload =>
+      "error-prone child plan payload is missing (lost parent plan); refusing to scan"
     case ErrorProneChildPolicyError.MalformedPayload(detail) =>
       s"malformed error-prone child plan payload: $detail"
     case ErrorProneChildPolicyError.UnsupportedVersion(found) =>
       s"unsupported error-prone child plan version: $found"
+    case ErrorProneChildPolicyError.IncompleteRuleSet(missing) =>
+      s"error-prone child plan is incomplete; missing rules: ${missing.mkString(", ")}"
+    case ErrorProneChildPolicyError.UnknownRuleId(ruleId) =>
+      s"error-prone child plan names unknown rule id: $ruleId"
+    case ErrorProneChildPolicyError.DuplicateRuleId(ruleId) =>
+      s"error-prone child plan repeats rule id: $ruleId"
+end ErrorProneChildPolicyError
 
 object ErrorProneChildPolicy:
 
@@ -55,38 +72,81 @@ object ErrorProneChildPolicy:
     }
     (version :: ruleLines).mkString("\n")
 
-  def decode(text: String): Result[ErrorProneChildPolicyError, ErrorProneChildPlan] =
-    val lines = text.split("\n", -1).toList
-    lines match
-      case Nil =>
-        Result.fail(ErrorProneChildPolicyError.MalformedPayload("empty payload"))
-      case first :: _ if first != version =>
-        Result.fail(ErrorProneChildPolicyError.UnsupportedVersion(first))
-      case _ :: rest =>
-        var failure: Maybe[String] = Absent
-        val rules                  = scala.collection.mutable.ListBuffer.empty[ErrorProneChildRule]
-        rest.foreach { line =>
-          if failure.isEmpty then
-            line.split(" ", -1).toList match
-              case List(ruleIdB64, enabled, severity, include, exclude) =>
-                val parsed =
-                  for
-                    ruleId <- unbase64(ruleIdB64)
-                    sev    <- Severity.fromRender(severity)
-                    inc    <- sequence(include)
-                    exc    <- sequence(exclude)
-                  yield ErrorProneChildRule(ruleId, enabled == "1", sev, inc, exc)
-                parsed match
-                  case Present(rule) => rules += rule
-                  case Absent        => failure = Present(s"malformed error-prone child policy rule: $line")
-              case _ =>
-                failure = Present(s"malformed error-prone child policy rule: $line")
-        }
-        failure match
-          case Present(message) => Result.fail(ErrorProneChildPolicyError.MalformedPayload(message))
-          case Absent           => Result.succeed(ErrorProneChildPlan(rules.toList))
-    end match
+  def decode(
+      text: String,
+      catalogRuleIds: Set[String]
+  ): Result[ErrorProneChildPolicyError, ErrorProneChildPlan] =
+    if text.trim.isEmpty then Result.fail(ErrorProneChildPolicyError.MalformedPayload("empty payload"))
+    else
+      val lines = text.split("\n", -1).toList
+      lines match
+        case Nil =>
+          Result.fail(ErrorProneChildPolicyError.MalformedPayload("empty payload"))
+        case first :: _ if first != version =>
+          Result.fail(ErrorProneChildPolicyError.UnsupportedVersion(first))
+        case _ :: rest =>
+          if rest.isEmpty then Result.fail(ErrorProneChildPolicyError.IncompleteRuleSet(catalogRuleIds.toList.sorted))
+          else decodeRows(rest, catalogRuleIds)
+      end match
   end decode
+
+  private def decodeRows(
+      lines: List[String],
+      catalogRuleIds: Set[String]
+  ): Result[ErrorProneChildPolicyError, ErrorProneChildPlan] =
+    var failure: Maybe[ErrorProneChildPolicyError] = Absent
+    val rules                                      = scala.collection.mutable.ListBuffer.empty[ErrorProneChildRule]
+    lines.foreach { line =>
+      if failure.isEmpty then
+        val parsed = parseRow(line, catalogRuleIds)
+        parsed match
+          case Result.Success(rule) =>
+            if rules.exists(_.ruleId == rule.ruleId) then
+              failure = Present(ErrorProneChildPolicyError.DuplicateRuleId(rule.ruleId))
+            else rules += rule
+          case Result.Failure(error) => failure = Present(error)
+      end if
+    }
+    failure match
+      case Present(error) => Result.fail(error)
+      case Absent =>
+        val present = rules.map(_.ruleId).toSet
+        val missing = catalogRuleIds.diff(present).toList.sorted
+        if missing.isEmpty then Result.succeed(ErrorProneChildPlan(rules.toList))
+        else Result.fail(ErrorProneChildPolicyError.IncompleteRuleSet(missing))
+    end match
+  end decodeRows
+
+  private def parseRow(
+      line: String,
+      catalogRuleIds: Set[String]
+  ): Result[ErrorProneChildPolicyError, ErrorProneChildRule] =
+    line.split(" ", -1).toList match
+      case List(ruleIdB64, enabled, severity, include, exclude) =>
+        val fields =
+          for
+            ruleId <- unbase64(ruleIdB64)
+            sev    <- Severity.fromRender(severity)
+            inc    <- sequence(include)
+            exc    <- sequence(exclude)
+          yield (ruleId, sev, inc, exc)
+        fields match
+          case Absent =>
+            Result.fail(ErrorProneChildPolicyError.MalformedPayload(s"malformed row: $line"))
+          case Present((ruleId, sev, inc, exc)) =>
+            if enabled == "0" || enabled == "1" then
+              if catalogRuleIds.contains(ruleId) then
+                Result.succeed(ErrorProneChildRule(ruleId, enabled == "1", sev, inc, exc))
+              else Result.fail(ErrorProneChildPolicyError.UnknownRuleId(ruleId))
+            else
+              Result.fail(
+                ErrorProneChildPolicyError.MalformedPayload(
+                  s"enabled token must be exactly 0 or 1, got '$enabled' in row: $line"
+                )
+              )
+      case _ =>
+        Result.fail(ErrorProneChildPolicyError.MalformedPayload(s"malformed row: $line"))
+  end parseRow
 
   def globMatches(pattern: String, value: String): Boolean =
     val segments = pattern.split("/", -1).toList
