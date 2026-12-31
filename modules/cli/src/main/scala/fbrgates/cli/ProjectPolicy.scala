@@ -1,0 +1,218 @@
+package fbrgates.cli
+
+import fbrgates.rules.{EngineId, LedgerStatus, RuleLedger, Severity}
+import kyo.{Absent, Maybe, Present, Result, Structure}
+
+import java.nio.file.{Files, Path}
+import scala.collection.mutable.ListBuffer
+
+enum RuleSelection:
+  case Enabled, Disabled, Omitted
+
+final case class ResolvedRule(
+    engine: EngineId,
+    ruleId: String,
+    isEnabled: Boolean,
+    severity: Severity,
+    include: List[String],
+    exclude: List[String]
+)
+
+final case class ProjectPlan(
+    configFile: Maybe[Path],
+    rules: Map[(EngineId, String), ResolvedRule]
+)
+
+final case class ProjectPolicyError(file: Path, key: String, message: String):
+  def render: String = s"fbr-gates: invalid project policy in $file [${key}]: $message"
+
+object ProjectPolicy:
+
+  val configFileName: String = ".fbr-gates.json"
+
+  def discoverRoot(start: Path): Path =
+    var current = start.toAbsolutePath.normalize()
+    var found   = Absent: Maybe[Path]
+    while found.isEmpty && current != null do
+      val candidate = current.resolve(configFileName)
+      if Files.isRegularFile(candidate) then found = Present(candidate)
+      else current = current.getParent
+    found match
+      case Present(file) => file.getParent
+      case Absent        => start.toAbsolutePath.normalize()
+
+  def resolve(start: Path): Result[ProjectPolicyError, ProjectPlan] =
+    val root     = discoverRoot(start)
+    val file     = root.resolve(configFileName)
+    val packaged = packagedResolvedRules()
+    if !Files.isRegularFile(file) then Result.succeed(ProjectPlan(Absent, packaged))
+    else
+      val text = new String(Files.readAllBytes(file), java.nio.charset.StandardCharsets.UTF_8)
+      decode(file, text) match
+        case Result.Failure(error) => Result.fail(error)
+        case Result.Success(wire) =>
+          merge(file, wire, packaged) match
+            case Result.Failure(error) => Result.fail(error)
+            case Result.Success(plan)  => Result.succeed(plan.copy(configFile = Present(file)))
+
+  def selectionFor(plan: ProjectPlan, engine: EngineId, ruleId: String): RuleSelection =
+    Maybe.fromOption(plan.rules.get((engine, ruleId))) match
+      case Present(resolved) if resolved.isEnabled => RuleSelection.Enabled
+      case Present(_)                              => RuleSelection.Disabled
+      case Absent                                  => RuleSelection.Omitted
+
+  def intersectSelection(plan: ProjectPlan, engine: EngineId, selected: Set[String]): Set[String] =
+    if selected.isEmpty then plan.rules.collect { case ((e, id), r) if e == engine && r.isEnabled => id }.toSet
+    else selected.filter(id => selectionFor(plan, engine, id) != RuleSelection.Disabled)
+
+  private def packagedResolvedRules(): Map[(EngineId, String), ResolvedRule] =
+    RuleLedger.packagedRows() match
+      case Present(rows) =>
+        rows
+          .filter(_.status == LedgerStatus.Live)
+          .map(row => (row.engine, row.ruleId) -> ResolvedRule(row.engine, row.ruleId, true, row.severity, Nil, Nil))
+          .toMap
+      case Absent => Map.empty
+
+  private def merge(
+      file: Path,
+      wire: ProjectPolicyWire,
+      packaged: Map[(EngineId, String), ResolvedRule]
+  ): Result[ProjectPolicyError, ProjectPlan] =
+    val problems = ListBuffer.empty[ProjectPolicyError]
+    val resolved = scala.collection.mutable.Map.empty[(EngineId, String), ResolvedRule].addAll(packaged)
+    wire.rules.toSeq.sortBy(_._1).foreach { case (engineName, byRule) =>
+      EngineId.fromRender(engineName) match
+        case Absent =>
+          problems += ProjectPolicyError(file, s"rules.$engineName", s"unknown engine '$engineName'")
+        case Present(engine) =>
+          byRule.toSeq.sortBy(_._1).foreach { case (ruleId, overrideWire) =>
+            val key = s"rules.$engineName.$ruleId"
+            Maybe.fromOption(packaged.get((engine, ruleId))) match
+              case Absent =>
+                val retired = retiredRuleIds(engine, ruleId)
+                val message =
+                  if retired then s"rule '$ruleId' is retired in engine $engineName and cannot be configured"
+                  else s"unknown rule '$ruleId' in engine $engineName"
+                problems += ProjectPolicyError(file, key, message)
+              case Present(base) =>
+                val validated = validateOverride(file, key, engine, ruleId, overrideWire)
+                validated match
+                  case Result.Failure(error) => problems += error
+                  case Result.Success(next)  => resolved((engine, ruleId)) = next(base)
+          }
+    }
+    if problems.nonEmpty then Result.fail(problems.head)
+    else Result.succeed(ProjectPlan(Absent, resolved.toMap))
+  end merge
+
+  private def retiredRuleIds(engine: EngineId, ruleId: String): Boolean =
+    RuleLedger.packagedRows() match
+      case Present(rows) =>
+        rows.exists(row => row.engine == engine && row.ruleId == ruleId && row.status == LedgerStatus.Retired)
+      case Absent => false
+
+  private def validateOverride(
+      file: Path,
+      key: String,
+      engine: EngineId,
+      ruleId: String,
+      wire: RuleOverrideWire
+  ): Result[ProjectPolicyError, ResolvedRule => ResolvedRule] =
+    val enabledValue: Maybe[Boolean]      = wire.enabled
+    val severityValue: Maybe[String]      = wire.severity
+    val includeValue: Maybe[List[String]] = wire.include
+    val excludeValue: Maybe[List[String]] = wire.exclude
+    severityValue match
+      case Present(raw) if Severity.fromRender(raw).isEmpty =>
+        Result.fail(
+          ProjectPolicyError(file, s"$key.severity", s"invalid severity '$raw' (expected error|warning|info|hint)")
+        )
+      case _ =>
+        val badInclude = includeValue.flatMap(list => Maybe.fromOption(list.find(glob => !globValid(glob))))
+        val badExclude = excludeValue.flatMap(list => Maybe.fromOption(list.find(glob => !globValid(glob))))
+        if badInclude.isDefined then
+          Result.fail(ProjectPolicyError(file, s"$key.include", s"invalid include glob '${badInclude.get}'"))
+        else if badExclude.isDefined then
+          Result.fail(ProjectPolicyError(file, s"$key.exclude", s"invalid exclude glob '${badExclude.get}'"))
+        else if listedKeys(wire).exists(k => !supportedOptionKeys(engine).contains(k)) then
+          val unsupported = listedKeys(wire).diff(supportedOptionKeys(engine)).head
+          Result.fail(
+            ProjectPolicyError(
+              file,
+              s"$key.$unsupported",
+              s"option '$unsupported' is not supported for engine ${engine.render}"
+            )
+          )
+        else
+          Result.succeed { base =>
+            base.copy(
+              isEnabled = enabledValue.getOrElse(base.isEnabled),
+              severity = severityValue.flatMap(Severity.fromRender).getOrElse(base.severity),
+              include = includeValue.getOrElse(base.include),
+              exclude = excludeValue.getOrElse(base.exclude)
+            )
+          }
+        end if
+    end match
+  end validateOverride
+
+  private def listedKeys(wire: RuleOverrideWire): Set[String] =
+    val keys = scala.collection.mutable.Set.empty[String]
+    if wire.enabled.isDefined then keys += "enabled"
+    if wire.severity.isDefined then keys += "severity"
+    if wire.include.isDefined then keys += "include"
+    if wire.exclude.isDefined then keys += "exclude"
+    wire.options.foreach { opts =>
+      normalisedOptionKeys(opts).foreach(k => keys += k)
+    }
+    keys.toSet
+
+  private def normalisedOptionKeys(opts: Map[String, Structure.Value]): Set[String] =
+    opts.keys.map(_.trim.toLowerCase).toSet
+
+  private def supportedOptionKeys(engine: EngineId): Set[String] =
+    engine match
+      case EngineId.AstGrep    => Set("enabled", "severity", "include", "exclude")
+      case EngineId.JavaLint   => Set("enabled", "severity", "include", "exclude")
+      case EngineId.ErrorProne => Set("enabled", "severity", "include", "exclude")
+
+  private def globValid(glob: String): Boolean =
+    glob.trim.nonEmpty && !glob.contains("\\") && !glob
+      .split("/")
+      .exists(segment => segment == ".." || segment.contains("**") && segment != "**")
+
+  private def decode(file: Path, text: String): Result[ProjectPolicyError, ProjectPolicyWire] =
+    JsonSupport.rejectDuplicateKeys(file, text) match
+      case Result.Failure(error) => Result.fail(error)
+      case Result.Success(_) =>
+        JsonSupport.rejectUnknownFields(file, text) match
+          case Result.Failure(error) => Result.fail(error)
+          case Result.Success(_)     => decodeWire(file, text)
+
+  private def decodeWire(file: Path, text: String): Result[ProjectPolicyError, ProjectPolicyWire] =
+    val trimmed = text.trim
+    if trimmed.isEmpty then
+      Result.fail(
+        ProjectPolicyError(file, "<file>", "config file is empty (malformed JSON); use {} or remove the file")
+      )
+    else if trimmed == "{}" || trimmed == "{ }" then Result.succeed(ProjectPolicyWire(Map.empty))
+    else
+      kyo.Json.decode[ProjectPolicyWire](text, maxDepth = 16) match
+        case kyo.Result.Success(wire) => Result.succeed(wire)
+        case kyo.Result.Failure(ex) =>
+          val detail = ex.getMessage
+          if detail != null && detail.contains("Unknown field") then
+            val keyHint = unknownFieldKey(detail)
+            Result.fail(ProjectPolicyError(file, keyHint, s"unknown field: ${detail}"))
+          else Result.fail(ProjectPolicyError(file, "<file>", s"malformed JSON: ${detail}"))
+        case kyo.Result.Panic(t) => throw t
+
+  private def unknownFieldKey(detail: String): String =
+    val marker = "'"
+    val start  = detail.indexOf(marker)
+    if start >= 0 then
+      val end = detail.indexOf(marker, start + 1)
+      if end > start then detail.substring(start + 1, end) else "<file>"
+    else "<file>"
+end ProjectPolicy

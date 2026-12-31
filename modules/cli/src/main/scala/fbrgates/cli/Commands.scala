@@ -42,7 +42,10 @@ object Commands:
   val doctor: Command =
     Command("doctor", "report platform, engine and corpus health", Absent, args => DoctorCommand.run(args))
 
-  val registry: List[Command] = List(version, shape, javaLint, errorProne, all, rules, doctor)
+  val policy: Command =
+    Command("policy", "resolve the project policy for this repository root", Absent, args => PolicyCommand.run(args))
+
+  val registry: List[Command] = List(version, shape, javaLint, errorProne, all, rules, doctor, policy)
 
   def find(name: String): Maybe[Command] = Maybe.fromOption(registry.find(_.name == name))
 end Commands
