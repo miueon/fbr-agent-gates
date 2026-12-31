@@ -51,6 +51,11 @@ class ErrorPronePolicySuite extends munit.FunSuite:
       case Result.Failure(error) => error
       case other                 => fail(s"expected decode failure, got $other")
 
+  private def decodeExpectingSuccess(text: String) =
+    ErrorProneChildPolicy.decode(text, ErrorProneScan.catalogRuleIds) match
+      case Result.Success(plan) => plan
+      case other                => fail(s"expected decode success, got $other")
+
   private def b64Of(value: String): String =
     Base64.getEncoder.encodeToString(value.getBytes(StandardCharsets.UTF_8))
 
@@ -324,12 +329,41 @@ public class LoopProbe {
 }
 """
     Files.writeString(probeDir.resolve("LoopProbe.java"), loopProbe)
-    // Complete legal ep-child/v2 payload that ONLY flips NO_IMPERATIVE_FOR_LOOPS enabled 1->0.
-    val rows =
-      ErrorProneScan.catalogRuleIds.toList.sorted.map(rule =>
-        if rule == ruleId then rowFor(rule, "0", "info") else rowFor(rule, "1", "warning")
-      )
-    val legacyBypass = b64Of(ErrorProneChildPolicy.version + "\n" + rows.mkString("\n"))
+    // Baseline = the real effective plan for this fixture+config, derived the same way production
+    // does: packaged defaults from the ledger (every EP rule enabled at warning, no include/exclude;
+    // cf. rules/rule-ledger.csv and ProjectPolicy.packagedResolvedRules) with the project config
+    // promotion NO_IMPERATIVE_FOR_LOOPS severity=error applied. Constructed explicitly here (no
+    // fullPlan() reuse: that helper demotes the loop rule to Info, which would drift the baseline).
+    val baselineRows =
+      ErrorProneScan.catalogRuleIds.toList.sorted.map { rule =>
+        val severity = if rule == ruleId then "error" else "warning"
+        rowFor(rule, "1", severity)
+      }
+    val baselineText = ErrorProneChildPolicy.version + "\n" + baselineRows.mkString("\n")
+    val baselinePlan = decodeExpectingSuccess(baselineText)
+    val loopBaseline = baselinePlan.rules.find(_.ruleId == ruleId).getOrElse(fail("baseline missing loop rule"))
+    assert(loopBaseline.isEnabled && loopBaseline.severity == Severity.Error, "baseline loop rule: " + loopBaseline)
+    assert(loopBaseline.include.isEmpty && loopBaseline.exclude.isEmpty, "baseline loop scopes: " + loopBaseline)
+    // Bypass payload = baseline with ONLY the NO_IMPERATIVE_FOR_LOOPS enabled token changed 1->0.
+    // Severity stays "error"; include/exclude and every other row stay byte-identical.
+    val bypassRows = baselineRows.map { row =>
+      if row.startsWith(b64Of(ruleId) + " ") then rowFor(ruleId, "0", loopBaseline.severity.render) else row
+    }
+    val bypassText  = ErrorProneChildPolicy.version + "\n" + bypassRows.mkString("\n")
+    val baselineDec = decodeExpectingSuccess(baselineText)
+    val bypassDec   = decodeExpectingSuccess(bypassText)
+    assertEquals(bypassDec.rules.size, baselineDec.rules.size, "bypass row count")
+    val baselineById = baselineDec.rules.map(r => r.ruleId -> r).toMap
+    val bypassById   = bypassDec.rules.map(r => r.ruleId -> r).toMap
+    baselineById.foreach { case (id, base) =>
+      val bypass = bypassById.getOrElse(id, fail("bypass missing rule " + id))
+      if id == ruleId then assert(!bypass.isEnabled && base.isEnabled, "loop enabled flip: " + base + " -> " + bypass)
+      else assertEquals(bypass, base, "non-loop row drifted: " + id)
+    }
+    assertEquals(bypassById(ruleId).severity, Severity.Error, "loop severity must stay error")
+    assertEquals(bypassById(ruleId).include, baselineById(ruleId).include, "loop include drifted")
+    assertEquals(bypassById(ruleId).exclude, baselineById(ruleId).exclude, "loop exclude drifted")
+    val legacyBypass = b64Of(bypassText)
     val javaBin      = java.nio.file.Paths.get(java.lang.System.getProperty("java.home"), "bin", "java").toString
     val cliArgs = List(
       javaBin,
