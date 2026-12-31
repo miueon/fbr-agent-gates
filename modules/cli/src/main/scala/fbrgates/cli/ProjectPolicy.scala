@@ -26,6 +26,7 @@ final case class ProjectPlan(
 
 enum TypedOptionValue:
   case Postfixes(words: Set[String])
+  case Directive(value: String)
 
 final case class ProjectPolicyError(file: Path, key: String, message: String):
   def render: String = s"fbr-gates: invalid project policy in $file [${key}]: $message"
@@ -196,6 +197,10 @@ object ProjectPolicy:
     end match
   end typedOptions
 
+  private val containerNamingRuleId                = "container-type-postfix-naming"
+  private val dtoPluralDriftRuleId                 = "no-dto-plural-list-operation-drift"
+  private val severityDirectiveValues: Set[String] = Set("error", "warning", "off")
+
   private def typedOption(
       file: Path,
       key: String,
@@ -204,9 +209,120 @@ object ProjectPolicy:
       rawKey: String,
       value: Structure.Value
   ): Result[ProjectPolicyError, TypedOptionValue] =
-    if rawKey.trim.toLowerCase != "staticpostfixes" then
-      Result.fail(ProjectPolicyError(file, key, s"option '$rawKey' has no typed binding for engine ${engine.render}"))
-    else if engine != EngineId.JavaLint then
+    rawKey.trim.toLowerCase match
+      case "staticpostfixes" =>
+        staticPostfixesOption(file, key, engine, ruleId, rawKey, value)
+      case "optionalpostfix" | "mappostfix" =>
+        directiveOption(
+          file,
+          key,
+          engine,
+          ruleId,
+          rawKey,
+          value,
+          containerNamingRuleId,
+          word => word.matches("[A-Za-z][A-Za-z0-9]*"),
+          s"option '$rawKey' must be an identifier-shaped postfix"
+        )
+      case "optionalseverity" | "mapseverity" | "collectionseverity" =>
+        directiveOption(
+          file,
+          key,
+          engine,
+          ruleId,
+          rawKey,
+          value,
+          containerNamingRuleId,
+          word => severityDirectiveValues.contains(word.toLowerCase),
+          s"option '$rawKey' must be one of error, warning, off"
+        )
+      case "methodseverity" | "dtoseverity" | "pathseverity" =>
+        directiveOption(
+          file,
+          key,
+          engine,
+          ruleId,
+          rawKey,
+          value,
+          dtoPluralDriftRuleId,
+          word => severityDirectiveValues.contains(word.toLowerCase),
+          s"option '$rawKey' must be one of error, warning, off"
+        )
+      case "pluralexceptions" =>
+        if ruleId != containerNamingRuleId && ruleId != dtoPluralDriftRuleId then
+          Result.fail(
+            ProjectPolicyError(
+              file,
+              key,
+              s"option '$rawKey' applies only to $containerNamingRuleId and $dtoPluralDriftRuleId"
+            )
+          )
+        else wordListOption(file, key, rawKey, value)
+      case _ =>
+        Result.fail(ProjectPolicyError(file, key, s"option '$rawKey' has no typed binding for engine ${engine.render}"))
+    end match
+  end typedOption
+
+  private def directiveOption(
+      file: Path,
+      key: String,
+      engine: EngineId,
+      ruleId: String,
+      rawKey: String,
+      value: Structure.Value,
+      requiredRuleId: String,
+      isValid: String => Boolean,
+      invalidMessage: String
+  ): Result[ProjectPolicyError, TypedOptionValue] =
+    if engine != EngineId.JavaLint then
+      Result.fail(ProjectPolicyError(file, key, s"option '$rawKey' is not supported for engine ${engine.render}"))
+    else if ruleId != requiredRuleId then
+      Result.fail(ProjectPolicyError(file, key, s"option '$rawKey' applies only to $requiredRuleId"))
+    else
+      value match
+        case Structure.Value.Str(word) if isValid(word) =>
+          Result.succeed(TypedOptionValue.Directive(word))
+        case Structure.Value.Str(_) =>
+          Result.fail(ProjectPolicyError(file, key, invalidMessage))
+        case _ =>
+          Result.fail(ProjectPolicyError(file, key, s"option '$rawKey' must be a string"))
+      end match
+    end if
+  end directiveOption
+
+  private def wordListOption(
+      file: Path,
+      key: String,
+      rawKey: String,
+      value: Structure.Value
+  ): Result[ProjectPolicyError, TypedOptionValue] =
+    value match
+      case Structure.Value.Sequence(elements) =>
+        val words = elements.toList.map {
+          case Structure.Value.Str(word) => Present(word)
+          case _                         => Absent: Maybe[String]
+        }
+        if words.exists(_.isEmpty) then
+          Result.fail(ProjectPolicyError(file, key, s"option '$rawKey' entries must be strings"))
+        else
+          val vocab = words.flatMap(_.toList).toSet
+          if vocab.exists(word => !word.matches("[A-Za-z][A-Za-z0-9]*")) then
+            Result.fail(ProjectPolicyError(file, key, s"option '$rawKey' entries must be identifier-shaped words"))
+          else Result.succeed(TypedOptionValue.Postfixes(vocab))
+      case _ =>
+        Result.fail(ProjectPolicyError(file, key, s"option '$rawKey' must be an array of strings"))
+    end match
+  end wordListOption
+
+  private def staticPostfixesOption(
+      file: Path,
+      key: String,
+      engine: EngineId,
+      ruleId: String,
+      rawKey: String,
+      value: Structure.Value
+  ): Result[ProjectPolicyError, TypedOptionValue] =
+    if engine != EngineId.JavaLint then
       Result.fail(ProjectPolicyError(file, key, s"option '$rawKey' is not supported for engine ${engine.render}"))
     else if ruleId != "service-owner-naming-grammar" then
       Result.fail(
@@ -234,7 +350,7 @@ object ProjectPolicy:
           Result.fail(ProjectPolicyError(file, key, "option 'staticPostfixes' must be an array of strings"))
       end match
     end if
-  end typedOption
+  end staticPostfixesOption
 
   private def listedKeys(wire: RuleOverrideWire): Set[String] =
     val keys = scala.collection.mutable.Set.empty[String]
@@ -252,8 +368,24 @@ object ProjectPolicy:
 
   private def supportedOptionKeys(engine: EngineId): Set[String] =
     engine match
-      case EngineId.AstGrep    => Set("enabled", "severity", "include", "exclude")
-      case EngineId.JavaLint   => Set("enabled", "severity", "include", "exclude", "staticpostfixes")
+      case EngineId.AstGrep => Set("enabled", "severity", "include", "exclude")
+      case EngineId.JavaLint =>
+        Set(
+          "enabled",
+          "severity",
+          "include",
+          "exclude",
+          "staticpostfixes",
+          "optionalpostfix",
+          "mappostfix",
+          "optionalseverity",
+          "mapseverity",
+          "collectionseverity",
+          "methodseverity",
+          "dtoseverity",
+          "pathseverity",
+          "pluralexceptions"
+        )
       case EngineId.ErrorProne => Set("enabled", "severity", "include", "exclude")
 
   private def globValid(glob: String): Boolean =

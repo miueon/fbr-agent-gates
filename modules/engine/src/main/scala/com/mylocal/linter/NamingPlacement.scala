@@ -1,5 +1,5 @@
 package com.mylocal.linter
-import com.github.javaparser.ast.`type`.ClassOrInterfaceType
+import com.github.javaparser.ast.`type`.{ClassOrInterfaceType, Type}
 import com.github.javaparser.ast.body.{
   ClassOrInterfaceDeclaration,
   ConstructorDeclaration,
@@ -21,7 +21,6 @@ import com.github.javaparser.ast.expr.{
   LiteralStringValueExpr,
   MethodCallExpr,
   MethodReferenceExpr,
-  NameExpr,
   ObjectCreationExpr,
   StringLiteralExpr,
   TextBlockLiteralExpr,
@@ -29,8 +28,10 @@ import com.github.javaparser.ast.expr.{
   UnaryExpr,
   VariableDeclarationExpr
 }
-import com.github.javaparser.ast.stmt.{BlockStmt, ExpressionStmt, ReturnStmt, SwitchStmt}
+import com.github.javaparser.ast.stmt.{BlockStmt, ReturnStmt, SwitchStmt}
 import com.github.javaparser.ast.{CompilationUnit, Modifier, Node}
+import com.github.javaparser.resolution.declarations.ResolvedReferenceTypeDeclaration
+import com.github.javaparser.resolution.types.{ResolvedReferenceType, ResolvedType}
 import com.mylocal.tooling.LintFinding
 import fbrgates.rules.{EngineId, KeyComponent, SemanticIdentity, Severity}
 import kyo.{Absent, Maybe, Present, Result}
@@ -48,25 +49,9 @@ final case class ContainerNamingMatch(
     typeDescription: String,
     kind: ContainerNamingKind,
     ownerLabel: String,
-    expectation: String
+    expectation: String,
+    severity: Severity
 )
-
-final case class MapKeyDimension(words: Seq[String]):
-  private def capitalize(word: String): String =
-    if word.isEmpty then word
-    else if word.forall(_.isUpper) then word
-    else s"${word.head.toUpper}${word.tail}"
-
-  def compactName: String =
-    words.map(capitalize).mkString
-
-  def displayName: String =
-    compactName.headOption.map(head => s"${head.toLower}${compactName.tail}").getOrElse(compactName)
-
-val mapKeyDimensionTokens =
-  Set("id", "key", "code", "uuid", "guid", "name", "type", "status", "number", "no", "time", "date")
-
-val accessorLikePrefixes = Seq("get", "find", "load", "list", "fetch", "select")
 
 object NamingPlacementRules:
   val scanDeterministicSchemaStyle: RuleScan = (context, fileIndex, _) =>
@@ -314,7 +299,7 @@ object NamingPlacementRules:
         Maybe
           .when(fieldDeclaration.isPrivate) {
             fieldDeclaration.getVariables.asScala.toSeq
-              .flatMap(variable => containerNamingMatch(variable, "private field"))
+              .flatMap(variable => containerNamingMatch(context, variable, "private field"))
           }
           .getOrElse(Nil)
       }
@@ -323,7 +308,7 @@ object NamingPlacementRules:
       fileIndex.compilationUnit.findAll(classOf[VariableDeclarationExpr]).asScala.toSeq.flatMap {
         variableDeclarationExpr =>
           variableDeclarationExpr.getVariables.asScala.toSeq
-            .flatMap(variable => containerNamingMatch(variable, "local variable"))
+            .flatMap(variable => containerNamingMatch(context, variable, "local variable"))
       }
 
     val parameterMatches =
@@ -343,7 +328,7 @@ object NamingPlacementRules:
             .exists(owner => owner.isInterface && owner.getNameAsString.endsWith("WebService"))
         Maybe
           .when(inMethodOrConstructor && !boundParameter && !inWebServiceInterface) {
-            containerNamingMatchForParameter(parameter, "parameter")
+            containerNamingMatchForParameter(context, parameter, "parameter")
           }
           .flatten
           .toChunk
@@ -565,9 +550,18 @@ object NamingPlacementRules:
 
   val preferStringsFormatApplicable: JavaLintContext => Boolean = context => isPlacementGatePath(context.displayPath)
 
-  private def isPluralLikeName(name: String): Boolean =
-    val normalizedName = name.toLowerCase
-    normalizedName.endsWith("s") || irregularPluralNames.contains(normalizedName)
+  val defaultPluralExceptions: Set[String] = Set("media")
+
+  def isPluralLikeWord(word: String, exceptions: Set[String]): Boolean =
+    val normalizedWord = word.toLowerCase
+    !exceptions.contains(normalizedWord) &&
+    (irregularPluralNames.contains(normalizedWord) ||
+      (normalizedWord.endsWith("s") &&
+        !normalizedWord.endsWith("ss") &&
+        !singularSWordAllowlist.contains(normalizedWord)))
+
+  private def isPluralLikeName(name: String, exceptions: Set[String]): Boolean =
+    camelWords(name).lastOption.exists(word => isPluralLikeWord(word, exceptions))
 
   private def identifierStartsLower(value: String): Boolean =
     value.headOption.exists(_.isLower)
@@ -611,277 +605,91 @@ object NamingPlacementRules:
   private def isMethodReferenceScopeType(node: Node): Boolean =
     node.getParentNode.toMaybe.exists(_.getParentNode.toMaybe.exists(_.isInstanceOf[MethodReferenceExpr]))
 
-  private def containerNamingKind(typeDescription: String): Maybe[ContainerNamingKind] =
-    rawTypeName(typeDescription) match
-      case rawType if rawType.endsWith("Optional") => Present(ContainerNamingKind.Optional)
-      case rawType if rawType.endsWith("Map")      => Present(ContainerNamingKind.Map)
-      case rawType if rawType.endsWith("List") || rawType.endsWith("Set") || rawType.endsWith("Collection") =>
-        Present(ContainerNamingKind.Collection)
+  private def containerKindOfResolved(resolved: ResolvedType): Maybe[ContainerNamingKind] =
+    resolved match
+      case referenceType: ResolvedReferenceType =>
+        referenceType.getTypeDeclaration.toMaybe.flatMap(containerKindOfDeclaration)
       case _ =>
         Absent
 
-  private def normalizedCamelWords(value: String): Seq[String] =
-    camelWords(value).map(word =>
-      if word.isEmpty then word
-      else if word.forall(_.isUpper) then word
-      else s"${word.head.toUpper}${word.tail}"
-    )
-
-  private def stripKnownAccessorPrefix(name: String): String =
-    Maybe.fromOption(
-      accessorLikePrefixes.find(prefix =>
-        name.startsWith(prefix) && name.length > prefix.length && name(prefix.length).isUpper
-      )
-    ) match
-      case Present(prefix) => name.drop(prefix.length)
-      case Absent          => name
-
-  private def mapNameCoreWords(name: String): Seq[String] =
-    normalizedCamelWords(name.stripSuffix("Map"))
-
-  private def hasByKeyDimension(words: Seq[String]): Boolean =
-    words.indexWhere(_.equalsIgnoreCase("By")) match
-      case index if index >= 0 && index < words.size - 1 => true
-      case _                                             => false
-
-  private def hasExplicitMapKeyDimensionShape(name: String): Boolean =
-    val words = mapNameCoreWords(name)
-    hasByKeyDimension(words) || words.exists(word => mapKeyDimensionTokens.contains(word.toLowerCase))
-
-  private def inferredMapKeyDimension(variable: VariableDeclarator): Maybe[MapKeyDimension] =
-    variable.getInitializer.toMaybe.flatMap(inferMapKeyDimensionFromExpression)
-
-  private def inferMapKeyDimensionFromExpression(expression: Expression): Maybe[MapKeyDimension] =
-    unwrapExpression(expression) match
-      case methodCall: MethodCallExpr =>
-        inferMapKeyDimensionFromMethodName(methodCall.getNameAsString)
-          .orElse(inferMapKeyDimensionFromCollectCall(methodCall))
-      case _ =>
-        Absent
-
-  private def inferMapKeyDimensionFromMethodName(methodName: String): Maybe[MapKeyDimension] =
-    val words = normalizedCamelWords(stripKnownAccessorPrefix(methodName))
-    val wordsWithoutMap =
-      if words.lastOption.contains("Map") then words.dropRight(1)
-      else words
-
-    wordsWithoutMap.indexWhere(_.equalsIgnoreCase("By")) match
-      case index if index >= 0 && index < wordsWithoutMap.size - 1 =>
-        Present(MapKeyDimension(wordsWithoutMap.drop(index + 1)))
-      case _ =>
-        val explicitIndex = wordsWithoutMap.lastIndexWhere(word => mapKeyDimensionTokens.contains(word.toLowerCase))
-        Maybe.when(explicitIndex >= 0) {
-          val startIndex = math.max(0, explicitIndex - 1)
-          MapKeyDimension(wordsWithoutMap.slice(startIndex, explicitIndex + 1))
-        }
-
-  private def inferMapKeyDimensionFromCollectCall(collectCall: MethodCallExpr): Maybe[MapKeyDimension] =
-    Maybe
-      .when(collectCall.getNameAsString == "collect" && collectCall.getArguments.size() == 1) {
-        unwrapExpression(collectCall.getArgument(0))
+  private def containerKindOfDeclaration(
+      declaration: ResolvedReferenceTypeDeclaration
+  ): Maybe[ContainerNamingKind] =
+    val qualifiedNames = Result
+      .catching[Throwable] {
+        declaration.getQualifiedName +: declaration.getAllAncestors.asScala.toSeq
+          .flatMap(ancestor => ancestor.getTypeDeclaration.toMaybe)
+          .map(_.getQualifiedName)
       }
-      .collect {
-        case collectorFactory: MethodCallExpr if isCollectorsMapFactoryCall(collectorFactory) => collectorFactory
-      }
-      .flatMap(collectorFactory =>
-        Maybe
-          .when(collectorFactory.getArguments.size() >= 1)(collectorFactory.getArgument(0))
-          .flatMap(inferMapKeyDimensionFromKeyExtractor)
-      )
-
-  private def isCollectorsMapFactoryCall(methodCall: MethodCallExpr): Boolean =
-    Set("toMap", "groupingBy").contains(methodCall.getNameAsString) &&
-      methodCall.getScope.toMaybe.exists(scope =>
-        scope.toString == "Collectors" || scope.toString.endsWith(".Collectors")
-      )
-
-  private def inferMapKeyDimensionFromKeyExtractor(expression: Expression): Maybe[MapKeyDimension] =
-    unwrapExpression(expression) match
-      case lambdaExpr: LambdaExpr =>
-        lambdaReturnExpression(lambdaExpr).flatMap(inferMapKeyDimensionFromKeyExtractor)
-      case methodReferenceExpr: MethodReferenceExpr =>
-        inferMapKeyDimensionFromMemberName(methodReferenceExpr.getIdentifier)
-      case fieldAccessExpr: FieldAccessExpr =>
-        inferMapKeyDimensionFromMemberName(fieldAccessExpr.getNameAsString)
-      case methodCallExpr: MethodCallExpr =>
-        inferMapKeyDimensionFromMemberName(methodCallExpr.getNameAsString)
-      case nameExpr: NameExpr =>
-        inferMapKeyDimensionFromMemberName(nameExpr.getNameAsString)
-      case _ =>
-        Absent
-
-  private def lambdaReturnExpression(lambdaExpr: LambdaExpr): Maybe[Expression] =
-    lambdaExpr.getBody match
-      case expressionStmt: ExpressionStmt =>
-        Present(expressionStmt.getExpression)
-      case blockStmt: BlockStmt =>
-        blockStmt.getStatements.asScala.toSeq match
-          case Seq(returnStmt: ReturnStmt) => returnStmt.getExpression.toMaybe
-          case _                           => Absent
-      case _ =>
-        Absent
-
-  private def inferMapKeyDimensionFromMemberName(memberName: String): Maybe[MapKeyDimension] =
-    val words = normalizedCamelWords(stripKnownAccessorPrefix(memberName))
-    Maybe.when(words.nonEmpty && words.exists(word => mapKeyDimensionTokens.contains(word.toLowerCase))) {
-      MapKeyDimension(words)
-    }
-
-  private def variableNameContainsMapKeyDimension(variableName: String, keyDimension: MapKeyDimension): Boolean =
-    val normalizedName   = variableName.stripSuffix("Map").toLowerCase
-    val compactDimension = keyDimension.compactName.toLowerCase
-    normalizedName.contains(compactDimension) || normalizedName.contains(s"by$compactDimension")
-
-  private def suggestedMapVariableName(variableName: String, keyDimensionOpt: Maybe[MapKeyDimension]): Maybe[String] =
-    val hasMapSuffix     = variableName.endsWith("Map")
-    val inferredFromName = hasExplicitMapKeyDimensionShape(variableName)
-    keyDimensionOpt match
-      case Present(keyDimension) if !variableNameContainsMapKeyDimension(variableName, keyDimension) =>
-        val baseName         = variableName.stripSuffix("Map")
-        val explicitBaseName = if inferredFromName then baseName else s"$baseName${keyDimension.compactName}"
-        Present(s"${explicitBaseName}Map")
-      case Absent if !hasMapSuffix =>
-        Present(s"${variableName}Map")
-      case _ =>
-        Absent
-
-  private def mapNamingExpectation(variableName: String, keyDimensionOpt: Maybe[MapKeyDimension]): String =
-    val missingMapSuffix = !variableName.endsWith("Map")
-    val missingKeyDimension = !hasExplicitMapKeyDimensionShape(variableName) ||
-      keyDimensionOpt.exists(keyDimension => !variableNameContainsMapKeyDimension(variableName, keyDimension))
-    val guidance = suggestedMapVariableName(variableName, keyDimensionOpt)
-      .map(suggestedName => s"; prefer '$suggestedName'-style naming")
-      .getOrElse("")
-    val dimensionDetail = keyDimensionOpt
-      .filter(keyDimension => !variableNameContainsMapKeyDimension(variableName, keyDimension))
-      .map(keyDimension => s" for the ${keyDimension.displayName} lookup")
-      .getOrElse("")
-
-    (missingMapSuffix, missingKeyDimension) match
-      case (true, true) =>
-        s"rename with a Map suffix and explicit lookup dimension$dimensionDetail$guidance"
-      case (true, false) =>
-        s"rename with a Map suffix$guidance"
-      case (false, true) =>
-        s"rename with an explicit lookup dimension$dimensionDetail$guidance"
-      case (false, false) =>
-        "rename with a Map suffix and explicit lookup dimension"
-  end mapNamingExpectation
-
-  private def resolvedTypeDescription(variable: VariableDeclarator): Maybe[String] =
-    Result
-      .catching[Throwable](variable.getType.resolve())
       .toMaybe
-      .map(resolvedType => Result.catching[Throwable](resolvedType.describe()).toMaybe.getOrElse(resolvedType.toString))
+      .getOrElse(Seq(declaration.getQualifiedName))
+    if qualifiedNames.contains("java.util.Optional") then Present(ContainerNamingKind.Optional)
+    else if qualifiedNames.contains("java.util.Map") then Present(ContainerNamingKind.Map)
+    else if qualifiedNames.contains("java.util.Collection") then Present(ContainerNamingKind.Collection)
+    else Absent
 
-  private def containerNamingMatch(variable: VariableDeclarator, ownerLabel: String): Maybe[ContainerNamingMatch] =
-    val variableName = variable.getNameAsString
+  private def containerKindOfDeclaredText(typeText: String): Maybe[ContainerNamingKind] =
+    rawTypeName(typeText) match
+      case "java.util.Optional"   => Present(ContainerNamingKind.Optional)
+      case "java.util.Map"        => Present(ContainerNamingKind.Map)
+      case "java.util.Collection" => Present(ContainerNamingKind.Collection)
+      case _                      => Absent
 
+  private def containerNamingMatch(
+      context: JavaLintContext,
+      variable: VariableDeclarator,
+      ownerLabel: String
+  ): Maybe[ContainerNamingMatch] =
+    containerNamingMatchFor(context, variable, variable.getNameAsString, variable.getType, ownerLabel)
+
+  private def containerNamingMatchFor(
+      context: JavaLintContext,
+      lineNode: Node,
+      variableName: String,
+      declaredType: Type,
+      ownerLabel: String
+  ): Maybe[ContainerNamingMatch] =
+    val binding    = Maybe.fromOption(context.bindings.get("container-type-postfix-naming"))
+    val exceptions = binding.flatMap(_.pluralExceptions).getOrElse(defaultPluralExceptions)
     Maybe
       .when(!isAllCapsConstant(variableName)) {
-        resolvedTypeDescription(variable)
-          .flatMap(typeDescription =>
-            containerNamingKind(typeDescription).flatMap { kind =>
-              kind match
-                case ContainerNamingKind.Optional =>
-                  Maybe.when(!variableName.endsWith("Opt")) {
-                    ContainerNamingMatch(
-                      variable,
-                      variableName,
-                      typeDescription,
-                      kind,
-                      ownerLabel,
-                      "rename with an Opt suffix"
-                    )
-                  }
-                case ContainerNamingKind.Map =>
-                  val keyDimensionOpt = inferredMapKeyDimension(variable)
-                  val conforms = variableName.endsWith("Map") &&
-                    hasExplicitMapKeyDimensionShape(variableName) &&
-                    keyDimensionOpt
-                      .forall(keyDimension => variableNameContainsMapKeyDimension(variableName, keyDimension))
-
-                  Maybe.when(!conforms) {
-                    ContainerNamingMatch(
-                      variable,
-                      variableName,
-                      typeDescription,
-                      kind,
-                      ownerLabel,
-                      mapNamingExpectation(variableName, keyDimensionOpt)
-                    )
-                  }
-                case ContainerNamingKind.Collection =>
-                  Maybe.when(!isPluralLikeName(variableName)) {
-                    ContainerNamingMatch(
-                      variable,
-                      variableName,
-                      typeDescription,
-                      kind,
-                      ownerLabel,
-                      "rename to a plural-like collection name"
-                    )
-                  }
+        val resolved = Result.catching[Throwable](declaredType.resolve()).toMaybe
+        val kind = resolved
+          .flatMap(containerKindOfResolved)
+          .orElse(containerKindOfDeclaredText(declaredType.asString))
+        val typeDescription = resolved
+          .flatMap(resolvedType => Result.catching[Throwable](resolvedType.describe()).toMaybe)
+          .getOrElse(declaredType.asString)
+        kind.flatMap { kind =>
+          val (subcheck, defaultSeverity) = kind match
+            case ContainerNamingKind.Optional   => ("optional", ConfiguredSeverity.Error)
+            case ContainerNamingKind.Map        => ("map", ConfiguredSeverity.Error)
+            case ContainerNamingKind.Collection => ("collection", ConfiguredSeverity.Warning)
+          subcheckSeverityOf(context, "container-type-postfix-naming", subcheck, defaultSeverity).flatMap { severity =>
+            val (conforms, expectation) = kind match
+              case ContainerNamingKind.Optional =>
+                val postfix = binding.flatMap(_.containerOptionalPostfix).getOrElse("Opt")
+                (variableName.endsWith(postfix), s"rename with an $postfix suffix")
+              case ContainerNamingKind.Map =>
+                val postfix = binding.flatMap(_.containerMapPostfix).getOrElse("Map")
+                (variableName.endsWith(postfix), s"rename with a $postfix suffix")
+              case ContainerNamingKind.Collection =>
+                (isPluralLikeName(variableName, exceptions), "rename to a plural-like collection name")
+            Maybe.when(!conforms) {
+              ContainerNamingMatch(lineNode, variableName, typeDescription, kind, ownerLabel, expectation, severity)
             }
-          )
+          }
+        }
       }
       .flatten
-  end containerNamingMatch
+  end containerNamingMatchFor
 
   private def containerNamingMatchForParameter(
+      context: JavaLintContext,
       parameter: Parameter,
       ownerLabel: String
   ): Maybe[ContainerNamingMatch] =
-    val variableName = parameter.getNameAsString
-
-    Maybe
-      .when(!isAllCapsConstant(variableName)) {
-        val typeDescription = Result
-          .catching[Throwable](parameter.getType.resolve())
-          .toMaybe
-          .map(resolvedType =>
-            Result.catching[Throwable](resolvedType.describe()).toMaybe.getOrElse(resolvedType.toString)
-          )
-          .getOrElse(parameter.getType.asString)
-        containerNamingKind(typeDescription).flatMap { kind =>
-          kind match
-            case ContainerNamingKind.Optional =>
-              Maybe.when(!variableName.endsWith("Opt")) {
-                ContainerNamingMatch(
-                  parameter,
-                  variableName,
-                  typeDescription,
-                  kind,
-                  ownerLabel,
-                  "rename with an Opt suffix"
-                )
-              }
-            case ContainerNamingKind.Map =>
-              val conforms = variableName.endsWith("Map") && hasExplicitMapKeyDimensionShape(variableName)
-              Maybe.when(!conforms) {
-                ContainerNamingMatch(
-                  parameter,
-                  variableName,
-                  typeDescription,
-                  kind,
-                  ownerLabel,
-                  mapNamingExpectation(variableName, Absent)
-                )
-              }
-            case ContainerNamingKind.Collection =>
-              Maybe.when(!isPluralLikeName(variableName)) {
-                ContainerNamingMatch(
-                  parameter,
-                  variableName,
-                  typeDescription,
-                  kind,
-                  ownerLabel,
-                  "rename to a plural-like collection name"
-                )
-              }
-        }
-      }
-      .flatten
+    containerNamingMatchFor(context, parameter, parameter.getNameAsString, parameter.getType, ownerLabel)
   end containerNamingMatchForParameter
 
   private def returnsNameCall(methodDeclaration: MethodDeclaration): Boolean =
@@ -912,6 +720,7 @@ object NamingPlacementRules:
       rule = "container-type-postfix-naming",
       message =
         s"${matchResult.ownerLabel} '${matchResult.variableName}' has type '${matchResult.typeDescription}'; ${matchResult.expectation}",
+      severity = matchResult.severity,
       identity = identity
     )
 

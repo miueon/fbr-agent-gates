@@ -78,7 +78,9 @@ java-lint,CatchReturnNullPositive.java,positive,catch-return-null,10;18;27,
 java-lint,CollectorsToListNegative.java,negative,NO_COLLECTORS_TO_LIST,-,
 java-lint,CollectorsToListPositive.java,positive,NO_COLLECTORS_TO_LIST,10,
 java-lint,ContainerTypePostfixNamingNegative.java,negative,container-type-postfix-naming,-,
-java-lint,ContainerTypePostfixNamingPositive.java,positive,container-type-postfix-naming,9;10;12,
+java-lint,ContainerResolvedTypePositive.java,positive,container-type-postfix-naming,9;10;11,054: Registry extends Map and NamedCollection extends Collection resolve by inheritance; Optional var without Opt suffix
+java-lint,ContainerResolvedTypeNegative.java,negative,container-type-postfix-naming,-,054: unrelated FooMap type stays silent by resolved type; Registry var with Map suffix and Optional var with Opt suffix conform
+java-lint,ContainerTypePostfixNamingPositive.java,positive,container-type-postfix-naming,12,054 ruling: lines 9 and 10 carry the Map suffix and no longer fire for key dimension (02-C guidance is advisory outside lint; 02-D removes initializer inference); line 12 lacks the Map suffix
 java-lint,DbPrimaryKeyNoNotNullNearMissNegative.java,negative,db-primary-key-no-not-null,-,
 java-lint,DbPrimaryKeyNoNotNullNegative.java,negative,db-primary-key-no-not-null,-,
 java-lint,DbPrimaryKeyNoNotNullPositive.java,positive,db-primary-key-no-not-null,6,
@@ -113,6 +115,7 @@ java-lint,DtoNoInlineDefaultForOptionalObjectPositive.java,positive,dto-no-inlin
 java-lint,DtoPluralListOperationDriftPathPositive.java,positive,no-dto-plural-list-operation-drift,1;6,PRD-12 #056 WAPI-L02: plural resource segment beyond /list now flags on get paths too
 java-lint,DtoPluralListOperationDriftNegative.java,negative,no-dto-plural-list-operation-drift,-,
 java-lint,DtoPluralListOperationDriftPositive.java,positive,no-dto-plural-list-operation-drift,1;1;6;6,041 multiplicity: class-name and path messages share line 1; method-name and path messages share line 6 True
+java-lint,DtoPluralListByPositive.java,positive,no-dto-plural-list-operation-drift,5,054: listProductsByIds warns at warning because the resource before the By token is plural
 java-lint,DtoRequestResponsePublicFieldsOnlyNearMissNegative.java,negative,dto-request-response-public-fields-only,-,
 java-lint,DtoRequestResponsePublicFieldsOnlyNegative.java,negative,dto-request-response-public-fields-only,-,
 java-lint,DtoRequestResponsePublicFieldsOnlyPositive.java,positive,dto-request-response-public-fields-only,2;4;8,
@@ -387,6 +390,8 @@ java-lint,ListDtoSingularNounPositive.java,positive,no-dto-plural-list-operation
 java-lint,ListDtoSingularNounNegative.java,negative,no-dto-plural-list-operation-drift,-,PRD-12 #056 singular ending in s allowlist
 java-lint,PluralPathResourcePositive.java,positive,no-dto-plural-list-operation-drift,6,PRD-12 #056 WAPI-L02 singular path noun beyond /list
 java-lint,PluralPathResourceNegative.java,negative,no-dto-plural-list-operation-drift,-,PRD-12 #056 singular resource and action segments and status allowlist
+java-lint,PluralPathSegmentsPositive.java,positive,no-dto-plural-list-operation-drift,7;11;15,054 06-C: every plural resource segment warns including detail endpoint /users/:id and nested /user/orders and /api/v1/orders at warning
+java-lint,PluralPathSegmentsNegative.java,negative,no-dto-plural-list-operation-drift,-,054: Media packaged exception; singular nested segments; listByIds By-token exclusion; listMedia Media exception
 java-lint,ServiceListMethodSingularPositive.java,positive,no-dto-plural-list-operation-drift,4;8,PRD-12 #056 WDOM-L12 extended to service methods
 java-lint,ServiceListMethodSingularNegative.java,negative,no-dto-plural-list-operation-drift,-,PRD-12 #056 singular service list methods allowed
 java-lint,ContainerParameterPostfixPositive.java,positive,container-type-postfix-naming,6;9;12,PRD-12 #056 WDOM-L18 container postfix on parameters
@@ -482,6 +487,8 @@ java-lint,ContainerParameterPostfixNegative.java,collateral,webservice-method-re
 java-lint,ContainerParameterPostfixPositive.java,collateral,top-level-type-two-consumers,5,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
 java-lint,ContainerTypePostfixNamingNegative.java,collateral,top-level-type-two-consumers,8,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
 java-lint,ContainerTypePostfixNamingPositive.java,collateral,top-level-type-two-consumers,7,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
+java-lint,ContainerResolvedTypePositive.java,collateral,top-level-type-two-consumers,7;24;27,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
+java-lint,ContainerResolvedTypeNegative.java,collateral,top-level-type-two-consumers,5;16;25,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
 java-lint,DbPrimaryKeyNoNotNullNearMissNegative.java,collateral,top-level-type-two-consumers,4,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
 java-lint,DbPrimaryKeyNoNotNullNegative.java,collateral,top-level-type-two-consumers,4,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
 java-lint,DbPrimaryKeyNoNotNullPositive.java,collateral,top-level-type-two-consumers,5,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
@@ -655,7 +662,6 @@ java-lint,PreferCollectionUtilSafeListNegative.java,collateral,container-type-po
 java-lint,PreferCollectionUtilSafeListNegative.java,collateral,top-level-type-two-consumers,3,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
 java-lint,PreferCollectionUtilSafeListPositive.java,collateral,container-type-postfix-naming,11,collateral 041 blind-spot adjudicated: error (ledger error) Optional/container params in fixtures for other rules lack Opt suffix; True
 java-lint,PreferCollectionUtilSafeListPositive.java,collateral,top-level-type-two-consumers,4,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
-java-lint,PreferCorengCollectionsNegative.java,collateral,container-type-postfix-naming,6,collateral 041 blind-spot adjudicated: error (ledger error) Optional/container params in fixtures for other rules lack Opt suffix; True
 java-lint,PreferCorengCollectionsNegative.java,collateral,top-level-type-two-consumers,5,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
 java-lint,PreferCorengCollectionsPositive.java,collateral,top-level-type-two-consumers,6,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
 java-lint,PreferEntityOwnedEnumGenericEntity.java,collateral,top-level-type-two-consumers,3,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
@@ -725,14 +731,11 @@ java-lint,ServiceNamingUnapprovedPostfixPositive.java,collateral,service-capabil
 java-lint,ServiceNamingUnapprovedPostfixPositive.java,collateral,top-level-type-two-consumers,3,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
 java-lint,ServiceValueTypeFactoryNegative.java,collateral,top-level-type-two-consumers,3,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
 java-lint,SingleDocWriteInLoopBatchNegative.java,collateral,top-level-type-two-consumers,5,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
-java-lint,SingleDocWriteInLoopBatchPositive.java,collateral,container-type-postfix-naming,7,collateral 041 blind-spot adjudicated: error (ledger error) Optional/container params in fixtures for other rules lack Opt suffix; True
 java-lint,SingleDocWriteInLoopBatchPositive.java,collateral,top-level-type-two-consumers,5,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
-java-lint,SingleDocWriteInLoopCandidate.java,collateral,container-type-postfix-naming,7,collateral 041 blind-spot adjudicated: error (ledger error) Optional/container params in fixtures for other rules lack Opt suffix; True
 java-lint,SingleDocWriteInLoopCandidate.java,collateral,private-helper-locality,64,collateral 041 blind-spot adjudicated: warning (ledger warning) private helpers separated from their entrypoint group in other-rule fixtures; True
 java-lint,SingleDocWriteInLoopCandidate.java,collateral,top-level-type-two-consumers,5,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
-java-lint,SingleDocWriteInLoopNegative.java,collateral,container-type-postfix-naming,8,collateral 041 blind-spot adjudicated: error (ledger error) Optional/container params in fixtures for other rules lack Opt suffix; True
 java-lint,SingleDocWriteInLoopNegative.java,collateral,top-level-type-two-consumers,6,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
-java-lint,SingleDocWriteInLoopPositive.java,collateral,container-type-postfix-naming,8;24,collateral 041 blind-spot adjudicated: error (ledger error) Optional/container params in fixtures for other rules lack Opt suffix; True
+java-lint,SingleDocWriteInLoopPositive.java,collateral,container-type-postfix-naming,24,collateral 041 blind-spot adjudicated: collection plural heuristic at warning per 054 (line 24 pending param); former line 8 name-suffix Collection type no longer fires by resolved type
 java-lint,SingleDocWriteInLoopPositive.java,collateral,top-level-type-two-consumers,6,collateral 041 blind-spot adjudicated: warning (ledger warning) fires on every top-level fixture type with 0 consumers; corpus-wide placement diagnostic True
 java-lint,SqlMultiTableViaRepositoryNegative.java,collateral,dto-field-requires-property-or-queryparam,15,collateral 041 blind-spot adjudicated: error (ledger error) DTO/API fields in fixtures for other rules lack @Property/@QueryParam; True
 java-lint,SqlMultiTableViaRepositoryNegative.java,collateral,no-fully-qualified-names-in-code,19;20;25;26,collateral 041 blind-spot adjudicated: error (ledger error) fires on FQN in fixtures authored for other rules; True for those lines

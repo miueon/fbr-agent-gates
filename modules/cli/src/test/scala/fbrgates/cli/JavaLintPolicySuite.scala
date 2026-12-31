@@ -49,6 +49,9 @@ class JavaLintPolicySuite extends munit.FunSuite:
   private def scanFindings(root: Path, rel: String): EngineScanResult =
     TestRuntime.runAsync(JavaLintCommand.scanIn(List("--rules", serviceRule, rel), root))
 
+  private def scanRule(root: Path, rel: String, rule: String): EngineScanResult =
+    TestRuntime.runAsync(JavaLintCommand.scanIn(List("--rules", rule, rel), root))
+
   test("J1 two vocabularies through the real command change only the intended diagnostic"):
     withRepo { rootA =>
       writeFile(rootA, workerRel, workerSource)
@@ -224,6 +227,131 @@ class JavaLintPolicySuite extends munit.FunSuite:
       }
       val shifted = localIdentities("\n\n\n" + src)
       assertEquals(shifted.toSet, first.toSet)
+    }
+
+  test("054 container kinds resolve by inheritance and options toggle independently"):
+    val containerRule = "container-type-postfix-naming"
+    val rel           = "backend/src/main/java/app/fixture/container/ContainerProbe.java"
+    def probeSource(optionalName: String) =
+      s"""package app.fixture.container;
+         |
+         |import java.util.ArrayList;
+         |import java.util.HashMap;
+         |import java.util.List;
+         |import java.util.Map;
+         |import java.util.Optional;
+         |
+         |public class ContainerProbe {
+         |    void validate() {
+         |        Registry entries = new RegistryImpl();
+         |        Optional $optionalName = Optional.empty();
+         |        List current = new ArrayList();
+         |        FooMap foo = new FooMap();
+         |        entries.size();
+         |        $optionalName.isPresent();
+         |        current.size();
+         |        foo.size();
+         |    }
+         |}
+         |
+         |interface Registry extends Map {
+         |}
+         |
+         |class RegistryImpl extends HashMap implements Registry {
+         |}
+         |
+         |class FooMap {
+         |    int size() {
+         |        return 0;
+         |    }
+         |}
+         |""".stripMargin
+    withRepo { root =>
+      writeFile(root, rel, probeSource("location"))
+      val findings = scanRule(root, rel, containerRule).findings.filter(_.rule == containerRule)
+      assertEquals(findings.size, 3)
+      assert(findings.exists(f => f.message.contains("'entries'") && f.severity == Severity.Error))
+      assert(findings.exists(f => f.message.contains("'location'") && f.severity == Severity.Error))
+      assert(findings.exists(f => f.message.contains("'current'") && f.severity == Severity.Warning))
+      assert(!findings.exists(_.message.contains("'foo'")))
+    }
+    withRepo { root =>
+      writeFile(root, rel, probeSource("locationMaybe"))
+      Files.writeString(
+        root.resolve(".fbr-gates.json"),
+        "{\"rules\":{\"java-lint\":{\"container-type-postfix-naming\":{\"options\":{\"optionalPostfix\":\"Maybe\",\"mapSeverity\":\"off\",\"collectionSeverity\":\"error\"}}}}}"
+      )
+      val findings = scanRule(root, rel, containerRule).findings.filter(_.rule == containerRule)
+      assertEquals(findings.size, 1)
+      assert(findings.head.message.contains("'current'"))
+      assertEquals(findings.head.severity, Severity.Error)
+    }
+
+  test("054 drift By and Media exclusions with independent method and path severities"):
+    val driftRule = "no-dto-plural-list-operation-drift"
+    val rel       = "backend/src/main/java/app/fixture/api/DriftProbeWebService.java"
+    val source =
+      """package app.fixture.api;
+        |
+        |import core.framework.api.web.service.GET;
+        |import core.framework.api.web.service.Path;
+        |
+        |public interface DriftProbeWebService {
+        |    @GET
+        |    @Path("/product/list")
+        |    ProductResponse listProductsByIds();
+        |
+        |    @GET
+        |    @Path("/product/by-ids")
+        |    ProductResponse listByIds();
+        |
+        |    @GET
+        |    @Path("/media/list")
+        |    MediaResponse listMedia();
+        |
+        |    @GET
+        |    @Path("/users/:id")
+        |    UserResponse getUser();
+        |}
+        |
+        |class ProductResponse {
+        |}
+        |
+        |class MediaResponse {
+        |}
+        |
+        |class UserResponse {
+        |}
+        |""".stripMargin
+    withRepo { root =>
+      writeFile(root, rel, source)
+      val findings = scanRule(root, rel, driftRule).findings.filter(_.rule == driftRule)
+      assertEquals(findings.size, 2)
+      assert(
+        findings.exists(f => f.message.contains("listProductsByIds") && f.severity == Severity.Warning)
+      )
+      assert(findings.exists(f => f.message.contains("'/users/:id'") && f.severity == Severity.Warning))
+    }
+    withRepo { root =>
+      writeFile(root, rel, source)
+      Files.writeString(
+        root.resolve(".fbr-gates.json"),
+        "{\"rules\":{\"java-lint\":{\"no-dto-plural-list-operation-drift\":{\"options\":{\"pathSeverity\":\"off\",\"methodSeverity\":\"error\"}}}}}"
+      )
+      val findings = scanRule(root, rel, driftRule).findings.filter(_.rule == driftRule)
+      assertEquals(findings.size, 1)
+      assert(findings.head.message.contains("listProductsByIds"))
+      assertEquals(findings.head.severity, Severity.Error)
+    }
+    withRepo { root =>
+      writeFile(root, rel, source)
+      Files.writeString(
+        root.resolve(".fbr-gates.json"),
+        "{\"rules\":{\"java-lint\":{\"no-dto-plural-list-operation-drift\":{\"options\":{\"pluralExceptions\":[\"children\"]}}}}}"
+      )
+      val findings = scanRule(root, rel, driftRule).findings.filter(_.rule == driftRule)
+      assert(findings.exists(_.message.contains("listMedia")))
+      assert(findings.exists(_.message.contains("'/media/list'")))
     }
 
   private def runEngine(root: Path, rel: String): List[com.mylocal.tooling.LintFinding] =

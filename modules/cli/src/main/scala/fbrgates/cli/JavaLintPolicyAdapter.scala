@@ -1,8 +1,8 @@
 package fbrgates.cli
 
-import com.mylocal.linter.JavaLintRuleBinding
-import fbrgates.rules.EngineId
-import kyo.{Maybe, Present}
+import com.mylocal.linter.{ConfiguredSeverity, JavaLintRuleBinding}
+import fbrgates.rules.{EngineId, Severity}
+import kyo.{Absent, Maybe, Present}
 
 object JavaLintPolicyAdapter:
 
@@ -13,7 +13,11 @@ object JavaLintPolicyAdapter:
         severity = Present(resolved.severity),
         include = resolved.include,
         exclude = resolved.exclude,
-        staticPostfixes = staticPostfixesOf(resolved)
+        staticPostfixes = staticPostfixesOf(resolved),
+        containerOptionalPostfix = directiveOf(resolved, "optionalpostfix"),
+        containerMapPostfix = directiveOf(resolved, "mappostfix"),
+        pluralExceptions = pluralExceptionsOf(resolved),
+        subcheckSeverities = subcheckSeveritiesOf(ruleId, resolved)
       )
     }.toMap
   end bindingsFor
@@ -21,7 +25,62 @@ object JavaLintPolicyAdapter:
   private def staticPostfixesOf(resolved: ResolvedRule): Maybe[Set[String]] =
     Maybe
       .fromOption(resolved.options.get("staticpostfixes"))
-      .flatMap { case TypedOptionValue.Postfixes(words) =>
-        Present(words)
+      .flatMap {
+        case TypedOptionValue.Postfixes(words) => Present(words)
+        case TypedOptionValue.Directive(_)     => Absent
       }
+
+  private def directiveOf(resolved: ResolvedRule, key: String): Maybe[String] =
+    Maybe
+      .fromOption(resolved.options.get(key))
+      .flatMap {
+        case TypedOptionValue.Directive(value) => Present(value)
+        case TypedOptionValue.Postfixes(_)     => Absent
+      }
+
+  private def pluralExceptionsOf(resolved: ResolvedRule): Maybe[Set[String]] =
+    Maybe
+      .fromOption(resolved.options.get("pluralexceptions"))
+      .flatMap {
+        case TypedOptionValue.Postfixes(words) => Present(words.map(_.toLowerCase))
+        case TypedOptionValue.Directive(_)     => Absent
+      }
+
+  private def configuredSeverityOf(severity: Severity): ConfiguredSeverity =
+    severity match
+      case Severity.Error   => ConfiguredSeverity.Error
+      case Severity.Warning => ConfiguredSeverity.Warning
+      case Severity.Info    => ConfiguredSeverity.Warning
+      case Severity.Hint    => ConfiguredSeverity.Warning
+
+  private def configuredSeverityOption(resolved: ResolvedRule, key: String): Maybe[ConfiguredSeverity] =
+    directiveOf(resolved, key).flatMap { value =>
+      value.toLowerCase match
+        case "error"   => Present(ConfiguredSeverity.Error)
+        case "warning" => Present(ConfiguredSeverity.Warning)
+        case "off"     => Present(ConfiguredSeverity.Off)
+        case _         => Absent
+    }
+
+  private def subcheckSeveritiesOf(ruleId: String, resolved: ResolvedRule): Map[String, ConfiguredSeverity] =
+    val ruleSeverity = configuredSeverityOf(resolved.severity)
+    val entries: List[(String, String, ConfiguredSeverity)] = ruleId match
+      case "container-type-postfix-naming" =>
+        List(
+          ("optional", "optionalseverity", ruleSeverity),
+          ("map", "mapseverity", ruleSeverity),
+          ("collection", "collectionseverity", ConfiguredSeverity.Warning)
+        )
+      case "no-dto-plural-list-operation-drift" =>
+        List(
+          ("method", "methodseverity", ruleSeverity),
+          ("dto", "dtoseverity", ruleSeverity),
+          ("path", "pathseverity", ruleSeverity)
+        )
+      case _ =>
+        Nil
+    entries.map { case (subcheck, key, default) =>
+      subcheck -> configuredSeverityOption(resolved, key).getOrElse(default)
+    }.toMap
+  end subcheckSeveritiesOf
 end JavaLintPolicyAdapter

@@ -401,9 +401,13 @@ object JavaLint:
   ): Seq[LintFinding] =
     rules.flatMap(rule =>
       val raw = rule.scan(context, fileIndex, semanticMemoOpt)
-      Maybe.fromOption(context.bindings.get(rule.id)).flatMap(_.severity) match
-        case Absent            => raw
-        case Present(severity) => raw.map(finding => finding.copy(severity = severity))
+      val keepsOwnSeverities =
+        context.bindings.get(rule.id).exists(_.subcheckSeverities.nonEmpty)
+      if keepsOwnSeverities then raw
+      else
+        Maybe.fromOption(context.bindings.get(rule.id)).flatMap(_.severity) match
+          case Absent            => raw
+          case Present(severity) => raw.map(finding => finding.copy(severity = severity))
     )
 
   private def resolveModule(

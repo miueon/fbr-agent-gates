@@ -216,7 +216,7 @@ class RulesTest {
     Suite suite = new Suite("java-lint");
     List<String> catalog = javaLintCatalogIds(root);
     List<Expectation> expectations = expectations("java-lint", root, suite);
-    Map<String, String> ledgerSeverity = ledgerSeverity(root, suite);
+    Map<String, Set<String>> ledgerSeverity = ledgerSeverity(root, suite);
     Path stage = stageFixtureRoot(root, "java-lint", "java-lint");
     List<String> files = fixtureFiles(stage, "java-lint");
     List<Diagnostic> actual = new ArrayList<>();
@@ -239,7 +239,7 @@ class RulesTest {
     List<String> catalog = catalogIds(root.resolve("modules/engine/src/main/scala/com/mylocal/errorprone/ErrorProneLocal.scala"),
         Pattern.compile("displayId = \"([^\"]+)\""));
     List<Expectation> expectations = expectations("error-prone", root, suite);
-    Map<String, String> ledgerSeverity = ledgerSeverity(root, suite);
+    Map<String, Set<String>> ledgerSeverity = ledgerSeverity(root, suite);
     Path stage = stageFixtureRoot(root, "error-prone", "error-prone");
     stageStubs(stage);
     List<String> files = fixtureFiles(stage, "error-prone");
@@ -388,16 +388,17 @@ class RulesTest {
     return rows;
   }
 
-  static Map<String, String> ledgerSeverity(Path root, Suite suite) throws IOException {
-    Map<String, String> severity = new TreeMap<>();
+  static Map<String, Set<String>> ledgerSeverity(Path root, Suite suite) throws IOException {
+    Map<String, Set<String>> severity = new TreeMap<>();
     List<String> lines = Files.readString(root.resolve("rules/rule-ledger.csv")).lines().toList();
     for (int i = 1; i < lines.size(); i++) {
       String line = lines.get(i);
       if (line.isBlank()) continue;
       String[] f = line.split(",", 6);
       if (f.length != 6 || !f[3].equals("live")) continue;
-      String prev = severity.putIfAbsent(f[1] + "|" + f[0], f[2]);
-      if (prev != null && !prev.equals(f[2])) {
+      Set<String> allowed = Set.of(f[2].split("\\|"));
+      Set<String> prev = severity.putIfAbsent(f[1] + "|" + f[0], allowed);
+      if (prev != null && !prev.equals(allowed)) {
         suite.fail("rule-ledger: conflicting severities for " + f[1] + " rule " + f[0]);
       }
     }
@@ -405,7 +406,7 @@ class RulesTest {
   }
 
   static void parseDiagnostics(String engine, Proc proc, Pattern finding, List<String> catalog,
-      Map<String, String> ledgerSeverity, int fixtureCount, List<Diagnostic> actual, Suite suite) {
+      Map<String, Set<String>> ledgerSeverity, int fixtureCount, List<Diagnostic> actual, Suite suite) {
     String stdout = proc.stdout();
     List<String> outLines = stdout.isEmpty() ? List.of() : List.of(stdout.split("\\n", -1));
     int unparsed = 0;
@@ -421,12 +422,12 @@ class RulesTest {
           suite.fail(engine + ": unmapped diagnostic rule " + rule + " in " + m.group(1) + ":" + m.group(2));
           continue;
         }
-        String ledger = ledgerSeverity.get(engine + "|" + rule);
+        Set<String> ledger = ledgerSeverity.get(engine + "|" + rule);
         if (ledger == null) {
           suite.fail(engine + ": diagnostic rule " + rule + " has no live ledger severity");
-        } else if (!ledger.equals(severity)) {
+        } else if (!ledger.contains(severity)) {
           suite.fail(engine + ": severity mismatch for " + rule + " in " + m.group(1) + ":" + m.group(2)
-              + " expected " + ledger + " but found " + severity);
+              + " expected one of " + ledger + " but found " + severity);
         }
         actual.add(new Diagnostic(m.group(1), lineNo, rule, severity));
       } else {

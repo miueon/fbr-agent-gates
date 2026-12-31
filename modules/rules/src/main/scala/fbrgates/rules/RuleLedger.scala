@@ -21,8 +21,11 @@ final case class LedgerRow(
     ruleId: String,
     engine: EngineId,
     severity: Severity,
-    status: LedgerStatus
-)
+    status: LedgerStatus,
+    severities: Set[Severity] = Set.empty
+):
+  def allowedSeverities: Set[Severity] =
+    if severities.isEmpty then Set(severity) else severities
 
 object RuleLedger:
 
@@ -48,10 +51,13 @@ object RuleLedger:
                   case Present(parsed) =>
                     EngineId.fromRender(fields(1)) match
                       case Present(engine) =>
-                        Severity.fromRender(fields(2)) match
-                          case Present(severity) =>
-                            rows += LedgerRow(fields(0), engine, severity, parsed)
-                          case Absent =>
+                        val severityParts    = fields(2).split("\\|").toList
+                        val parsedSeverities = severityParts.map(Severity.fromRender)
+                        severityParts.nonEmpty && parsedSeverities.forall(_.isDefined) match
+                          case true =>
+                            val severities = parsedSeverities.flatMap(_.toList)
+                            rows += LedgerRow(fields(0), engine, severities.head, parsed, severities.toSet)
+                          case false =>
                             failure =
                               Present(s"fbr-gates: rule-ledger row for ${fields(0)} has unknown severity ${fields(2)}")
                       case Absent =>

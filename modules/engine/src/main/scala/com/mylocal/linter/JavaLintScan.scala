@@ -8,7 +8,7 @@ import com.github.javaparser.ast.stmt.ReturnStmt
 import com.github.javaparser.symbolsolver.resolution.typesolvers.CombinedTypeSolver
 import com.mylocal.tooling.{LintFinding, RepoModule}
 import fbrgates.rules.Severity
-import kyo.Maybe
+import kyo.{Absent, Maybe, Present}
 
 import java.nio.file.Path
 
@@ -28,13 +28,38 @@ final case class JavaLintContext(
     bindings: Map[String, JavaLintRuleBinding] = Map.empty
 )
 
+enum ConfiguredSeverity:
+  case Error, Warning, Off
+
+  def severity: Maybe[Severity] = this match
+    case ConfiguredSeverity.Error   => Present(Severity.Error)
+    case ConfiguredSeverity.Warning => Present(Severity.Warning)
+    case ConfiguredSeverity.Off     => Absent
+
 final case class JavaLintRuleBinding(
     isEnabled: Boolean,
     severity: Maybe[Severity],
     include: List[String],
     exclude: List[String],
-    staticPostfixes: Maybe[Set[String]]
-)
+    staticPostfixes: Maybe[Set[String]],
+    containerOptionalPostfix: Maybe[String] = Absent,
+    containerMapPostfix: Maybe[String] = Absent,
+    pluralExceptions: Maybe[Set[String]] = Absent,
+    subcheckSeverities: Map[String, ConfiguredSeverity] = Map.empty
+):
+  def subcheckSeverity(subcheck: String, default: ConfiguredSeverity): Maybe[Severity] =
+    subcheckSeverities.get(subcheck).getOrElse(default).severity
+end JavaLintRuleBinding
+
+def subcheckSeverityOf(
+    context: JavaLintContext,
+    ruleId: String,
+    subcheck: String,
+    default: ConfiguredSeverity
+): Maybe[Severity] =
+  Maybe.fromOption(context.bindings.get(ruleId)) match
+    case Present(binding) => binding.subcheckSeverity(subcheck, default)
+    case Absent           => default.severity
 
 object PolicyGlob:
 

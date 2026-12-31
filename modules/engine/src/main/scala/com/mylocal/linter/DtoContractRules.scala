@@ -310,59 +310,75 @@ object DtoContractRules:
     isApiContractPath(context.displayPath)
 
   val scanDtoPluralListOperationDrift: RuleScan = (context, fileIndex, _) =>
+    val ruleId = "no-dto-plural-list-operation-drift"
+    val exceptions = Maybe
+      .fromOption(context.bindings.get(ruleId))
+      .flatMap(_.pluralExceptions)
+      .getOrElse(NamingPlacementRules.defaultPluralExceptions)
     val isApiPath = isApiContractPath(context.displayPath)
-    val methodFindings = fileIndex.methodDeclarations.flatMap { methodDeclaration =>
-      val ownerName = methodDeclaration
-        .findAncestor(classOf[ClassOrInterfaceDeclaration])
-        .toMaybe
-        .map(_.getNameAsString)
-        .getOrElse("")
-      val ownerApplies =
-        ownerName.endsWith("Service") || ownerName.endsWith("WebServiceImpl") || ownerName.endsWith("WebService")
-      Maybe
-        .when(isApiPath || ownerApplies) {
-          singlePluralListMethodResource(methodDeclaration.getNameAsString)
-        }
-        .flatten
-        .map { resource =>
-          LintFinding(
-            file = context.displayPath,
-            line = lineOf(methodDeclaration),
-            rule = "no-dto-plural-list-operation-drift",
-            message =
-              s"method '${methodDeclaration.getNameAsString}' pluralizes list resource '$resource'; prefer list + singular noun"
-          )
-        }
-        .toChunk
-    }
-
-    val classFindings = fileIndex.compilationUnit.findAll(classOf[ClassOrInterfaceDeclaration]).asScala.toSeq.flatMap {
-      classDeclaration =>
-        singlePluralListDtoResource(classDeclaration.getNameAsString).map { resource =>
-          LintFinding(
-            file = context.displayPath,
-            line = lineOf(classDeclaration),
-            rule = "no-dto-plural-list-operation-drift",
-            message =
-              s"class '${classDeclaration.getNameAsString}' pluralizes list resource '$resource'; prefer List + singular resource noun"
-          )
+    val methodFindings = subcheckSeverityOf(context, ruleId, "method", ConfiguredSeverity.Warning).toChunk.flatMap {
+      severity =>
+        fileIndex.methodDeclarations.flatMap { methodDeclaration =>
+          val ownerName = methodDeclaration
+            .findAncestor(classOf[ClassOrInterfaceDeclaration])
+            .toMaybe
+            .map(_.getNameAsString)
+            .getOrElse("")
+          val ownerApplies =
+            ownerName.endsWith("Service") || ownerName.endsWith("WebServiceImpl") || ownerName.endsWith("WebService")
+          Maybe
+            .when(isApiPath || ownerApplies) {
+              singlePluralListMethodResource(methodDeclaration.getNameAsString, exceptions)
+            }
+            .flatten
+            .map { resource =>
+              LintFinding(
+                file = context.displayPath,
+                line = lineOf(methodDeclaration),
+                rule = ruleId,
+                message =
+                  s"method '${methodDeclaration.getNameAsString}' pluralizes list resource '$resource'; prefer list + singular noun",
+                severity = severity
+              )
+            }
+            .toChunk
         }
     }
 
-    val pathFindings =
-      fileIndex.compilationUnit.findAll(classOf[AnnotationExpr]).asScala.toSeq.flatMap { annotationExpr =>
-        pathAnnotationValue(annotationExpr).flatMap { pathValue =>
-          pluralizedListPathResource(pathValue).map { resource =>
-            LintFinding(
-              file = context.displayPath,
-              line = lineOf(annotationExpr),
-              rule = "no-dto-plural-list-operation-drift",
-              message =
-                s"path '$pathValue' pluralizes resource '$resource'; keep the resource path noun singular — the list operation already carries the collection semantics"
-            )
+    val classFindings = subcheckSeverityOf(context, ruleId, "dto", ConfiguredSeverity.Warning).toChunk.flatMap {
+      severity =>
+        fileIndex.compilationUnit.findAll(classOf[ClassOrInterfaceDeclaration]).asScala.toSeq.flatMap {
+          classDeclaration =>
+            singlePluralListDtoResource(classDeclaration.getNameAsString, exceptions).map { resource =>
+              LintFinding(
+                file = context.displayPath,
+                line = lineOf(classDeclaration),
+                rule = ruleId,
+                message =
+                  s"class '${classDeclaration.getNameAsString}' pluralizes list resource '$resource'; prefer List + singular resource noun",
+                severity = severity
+              )
+            }
+        }
+    }
+
+    val pathFindings = subcheckSeverityOf(context, ruleId, "path", ConfiguredSeverity.Warning).toChunk.flatMap {
+      severity =>
+        fileIndex.compilationUnit.findAll(classOf[AnnotationExpr]).asScala.toSeq.flatMap { annotationExpr =>
+          pathAnnotationValue(annotationExpr).toChunk.flatMap { pathValue =>
+            pluralPathResources(pathValue, exceptions).map { resource =>
+              LintFinding(
+                file = context.displayPath,
+                line = lineOf(annotationExpr),
+                rule = ruleId,
+                message =
+                  s"path '$pathValue' pluralizes resource '$resource'; keep the resource path noun singular — the list operation already carries the collection semantics",
+                severity = severity
+              )
+            }
           }
         }
-      }
+    }
 
     methodFindings ++ classFindings ++ pathFindings
 
@@ -518,26 +534,23 @@ object DtoContractRules:
         (returnTypeNames ++ parameterTypeNames).distinct.flatMap(boundaryDtoTypeMatch(methodDeclaration, _, ownerName))
       }
 
-  private def isPluralLikeWord(word: String): Boolean =
-    val normalizedWord = word.toLowerCase
-    irregularPluralNames.contains(normalizedWord) ||
-    (
-      normalizedWord.endsWith("s") &&
-        !normalizedWord.endsWith("ss") &&
-        !singularSWordAllowlist.contains(normalizedWord)
-    )
+  private def isPluralLikeWord(word: String, exceptions: Set[String]): Boolean =
+    NamingPlacementRules.isPluralLikeWord(word, exceptions)
 
-  private def singlePluralListMethodResource(methodName: String): Maybe[String] =
+  private def resourceWordsBeforeBy(resource: String): Seq[String] =
+    camelWords(resource).takeWhile(_ != "By")
+
+  private def singlePluralListMethodResource(methodName: String, exceptions: Set[String]): Maybe[String] =
     Maybe
       .when(
         methodName.startsWith("list") && methodName.length > 4 && methodName.charAt(4).isUpper
       )(methodName.stripPrefix("list"))
       .flatMap { resource =>
-        val resourceWords = camelWords(resource)
-        Maybe.when(resourceWords.nonEmpty && isPluralLikeWord(resourceWords.last))(resourceWords.last)
+        val resourceWords = resourceWordsBeforeBy(resource)
+        Maybe.when(resourceWords.nonEmpty && isPluralLikeWord(resourceWords.last, exceptions))(resourceWords.last)
       }
 
-  private def singlePluralListDtoResource(className: String): Maybe[String] =
+  private def singlePluralListDtoResource(className: String, exceptions: Set[String]): Maybe[String] =
     Maybe
       .fromOption(listContractDtoSuffixes.find(className.endsWith))
       .map(className.stripSuffix)
@@ -547,8 +560,8 @@ object DtoContractRules:
       }
       .filter(_.nonEmpty)
       .flatMap { resource =>
-        val resourceWords = camelWords(resource)
-        Maybe.when(resourceWords.nonEmpty && isPluralLikeWord(resourceWords.last))(resourceWords.last)
+        val resourceWords = resourceWordsBeforeBy(resource)
+        Maybe.when(resourceWords.nonEmpty && isPluralLikeWord(resourceWords.last, exceptions))(resourceWords.last)
       }
 
   private def listInfixIndex(stem: String): Maybe[Int] =
@@ -559,22 +572,14 @@ object DtoContractRules:
         .find(index => index + 4 < stem.length && stem.charAt(index + 4).isUpper)
     )
 
-  private def pluralizedListPathResource(pathValue: String): Maybe[String] =
-    val segments = pathValue
+  private def pluralPathResources(pathValue: String, exceptions: Set[String]): Seq[String] =
+    pathValue
       .split('/')
       .toSeq
       .filter(_.nonEmpty)
       .filterNot(segment => segment.startsWith(":") || (segment.startsWith("{") && segment.endsWith("}")))
-    val resourceSegment =
-      if segments.lastOption.contains("list") && segments.size >= 2 then segments(segments.size - 2)
-      else segments.dropWhile(segment => surfacePathPrefixes.contains(segment.toLowerCase)).headOption.getOrElse("")
-
-    Maybe
-      .when(resourceSegment.nonEmpty)(resourceSegment)
       .filter(segment => segment.forall(ch => ch.isLower || ch.isDigit))
-      .filter(isPluralLikeWord)
-
-  private val surfacePathPrefixes = Set("ajax", "bo", "mobile-app", "mobile", "api")
+      .filter(segment => isPluralLikeWord(segment, exceptions))
 
   private val persistedEnumAnnotationNames = Set("DBEnumValue", "MongoEnumValue")
 
