@@ -1,4 +1,5 @@
 package fbrgates.cli
+import com.mylocal.errorprone.ErrorProneChildPolicy
 import kyo.*
 
 import java.nio.charset.StandardCharsets
@@ -60,11 +61,16 @@ object ErrorProneChildLauncher:
 
   final case class ChildResult(exitCode: Int, stdoutLines: List[String], stderrLines: List[String])
 
-  def launch(args: List[String], jar: kyo.Path, workDir: Maybe[kyo.Path] = Absent)(using
+  def launch(
+      args: List[String],
+      jar: kyo.Path,
+      workDir: Maybe[kyo.Path] = Absent,
+      childPlan: Maybe[String] = Absent
+  )(using
       Frame
   ): Result[String, ChildResult] < (Async & Sync) =
     javaExecutable.flatMap { executable =>
-      Abort.run[CommandException](collectChild(executable, args, jar, workDir)).map {
+      Abort.run[CommandException](collectChild(executable, args, jar, workDir, childPlan)).map {
         case Result.Success(child)          => Result.succeed(child)
         case Result.Failure(error)          => Result.fail(spawnErrorText(error))
         case Result.Panic(error: Exception) => Result.fail(spawnErrorText(error))
@@ -75,11 +81,20 @@ object ErrorProneChildLauncher:
   private def spawnErrorText(error: Throwable): String =
     s"${error.getClass.getSimpleName}: ${Maybe(error.getMessage).getOrElse("")}".trim
 
-  private def collectChild(executable: String, args: List[String], jar: kyo.Path, workDir: Maybe[kyo.Path])(using
+  private def collectChild(
+      executable: String,
+      args: List[String],
+      jar: kyo.Path,
+      workDir: Maybe[kyo.Path],
+      childPlan: Maybe[String]
+  )(using
       Frame
   ): ChildResult < (Async & Abort[CommandException]) =
+    val planEnv = childPlan match
+      case Present(payload) => Map(ErrorProneChildPolicy.environmentVariable -> payload)
+      case Absent           => Map.empty
     val base = Command((List(executable) ++ requiredFlags ++ List("-jar", jar.toString, workerCommand) ++ args)*)
-      .envAppend(Map(markerEnvironmentVariable -> markerValue))
+      .envAppend(Map(markerEnvironmentVariable -> markerValue) ++ planEnv)
     val command = workDir match
       case Present(dir) => base.cwd(dir)
       case Absent       => base
@@ -93,6 +108,7 @@ object ErrorProneChildLauncher:
         errBytes <- errFiber.get
       yield ChildResult(code.toInt, linesOf(outBytes), linesOf(errBytes))
     }
+  end collectChild
 
   private def linesOf(bytes: Chunk[Byte]): List[String] =
     new String(bytes.toArray, StandardCharsets.UTF_8).linesIterator.toList

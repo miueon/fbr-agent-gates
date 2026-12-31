@@ -35,7 +35,11 @@ object ErrorProneWorker:
         CliOutcome(ExitCodes.Usage, header("usage") :: lines, Nil)
       case ErrorProneResult.Completed(report) =>
         val findingLines = report.findings.map { finding =>
-          s"FBRGATES_EP_FINDING ${encode(finding.file)} ${finding.line} ${encode(finding.rule)} ${finding.severity.render} ${encode(finding.message)}"
+          val identity = finding.semanticIdentity match
+            case Present(id) =>
+              fbrgates.rules.RatchetLedgerCodec.encode(fbrgates.rules.IdentitySet.withSorted(List(id)))
+            case Absent => ""
+          s"FBRGATES_EP_FINDING ${encode(finding.file)} ${finding.line} ${encode(finding.rule)} ${finding.severity.render} ${encode(finding.message)} ${encode(identity)}"
         }
         val errorLines = report.errors.map(error => s"FBRGATES_EP_ERROR ${encode(error)}")
         val exitCode =
@@ -45,6 +49,8 @@ object ErrorProneWorker:
         CliOutcome(exitCode, header("completed") :: (findingLines ++ errorLines).toList, Nil)
       case ErrorProneResult.Incomplete(diagnostics) =>
         CliOutcome(ExitCodes.EngineUnavailable, header("incomplete") :: diagnostics, Nil)
+      case ErrorProneResult.PolicyRejected(error) =>
+        CliOutcome(ExitCodes.Usage, header("policy-rejected") :: List(s"${error.code}: ${error.message}"), Nil)
     }
 
   private def header(kind: String): String =

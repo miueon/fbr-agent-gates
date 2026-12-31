@@ -1,5 +1,6 @@
 package fbrgates.cli
 
+import com.mylocal.errorprone.{ErrorProneChildPlan, ErrorProneChildPolicy, ErrorProneChildRule}
 import fbrgates.rules.{EngineId, Severity}
 import kyo.*
 
@@ -55,29 +56,75 @@ object ErrorProneCommand:
   )(using Frame): CliOutcome < Sync =
     scanWorkerResult(childExitCode, stdoutLines, stderrLines).map(result => renderScan(result, format))
 
+  private def childPlanFromProjectPlan(plan: ProjectPlan): Result[ProjectPolicyError, ErrorProneChildPlan] =
+    val unsupported = plan.rules.toSeq.collect {
+      case ((engine, ruleId), resolved) if engine == EngineId.ErrorProne && resolved.options.nonEmpty =>
+        (engine, ruleId, resolved.options.keys.toSeq.sorted.mkString(","))
+    }
+    if unsupported.nonEmpty then
+      val (engine, ruleId, keys) = unsupported.head
+      val file                   = plan.configFile.getOrElse(java.nio.file.Paths.get(ProjectPolicy.configFileName))
+      Result.fail(
+        ProjectPolicyError(
+          file,
+          s"rules.${engine.render}.$ruleId.options",
+          s"unsupported error-prone detector options rejected before execution: $keys"
+        )
+      )
+    else
+      val rules = plan.rules.toSeq.collect { case ((EngineId.ErrorProne, ruleId), resolved) =>
+        ruleId -> ErrorProneChildRule(ruleId, resolved.isEnabled, resolved.severity, resolved.include, resolved.exclude)
+      }
+      Result.succeed(ErrorProneChildPolicy.fromResolvedRules(rules))
+  end childPlanFromProjectPlan
+
+  private def encodeChildPlan(plan: ErrorProneChildPlan): String =
+    java.util.Base64.getEncoder.encodeToString(ErrorProneChildPolicy.encode(plan).getBytes(StandardCharsets.UTF_8))
+
   def scan(args: List[String], workDir: Maybe[kyo.Path] = Absent)(using
       Frame
   ): EngineScanResult < (Async & Sync) =
     for
-      jdk <- ErrorProneChildLauncher.jdkDescription
-      result <- ErrorProneChildLauncher.selfJar.fold(
-        Sync.defer(
-          EngineScanResult(
-            Nil,
-            List(
-              s"fbr-gates: error-prone requires the packaged fbr-gates jar to re-exec itself as a child JVM on $jdk; required flags: ${ErrorProneChildLauncher.requiredFlagsDescription}"
-            ),
-            ScanOutcomeClass.EngineUnavailable,
-            ExitCodes.EngineUnavailable
+      jdk           <- ErrorProneChildLauncher.jdkDescription
+      invocationDir <- Sync.defer(Paths.get("").toAbsolutePath.normalize())
+      policyOutcome <- Sync.defer(ProjectPolicy.resolve(invocationDir))
+      result <- policyOutcome match
+        case Result.Failure(error) =>
+          Sync.defer(
+            EngineScanResult(Nil, List(error.render), ScanOutcomeClass.Usage, ExitCodes.Usage)
           )
-        )
-      )(jar => launchAndScan(args, jar, jdk, workDir))
+        case Result.Success(plan) =>
+          childPlanFromProjectPlan(plan) match
+            case Result.Failure(error) =>
+              Sync.defer(
+                EngineScanResult(Nil, List(error.render), ScanOutcomeClass.Usage, ExitCodes.Usage)
+              )
+            case Result.Success(childPlan) =>
+              val payload = Present(encodeChildPlan(childPlan))
+              ErrorProneChildLauncher.selfJar.fold(
+                Sync.defer(
+                  EngineScanResult(
+                    Nil,
+                    List(
+                      s"fbr-gates: error-prone requires the packaged fbr-gates jar to re-exec itself as a child JVM on $jdk; required flags: ${ErrorProneChildLauncher.requiredFlagsDescription}"
+                    ),
+                    ScanOutcomeClass.EngineUnavailable,
+                    ExitCodes.EngineUnavailable
+                  )
+                )
+              )(jar => launchAndScan(args, jar, jdk, workDir, payload))
     yield result
 
-  private def launchAndScan(args: List[String], jar: kyo.Path, jdk: String, workDir: Maybe[kyo.Path])(using
+  private def launchAndScan(
+      args: List[String],
+      jar: kyo.Path,
+      jdk: String,
+      workDir: Maybe[kyo.Path],
+      childPlanPayload: Maybe[String]
+  )(using
       Frame
   ): EngineScanResult < (Async & Sync) =
-    ErrorProneChildLauncher.launch(args, jar, workDir).flatMap {
+    ErrorProneChildLauncher.launch(args, jar, workDir, childPlanPayload).flatMap {
       case Result.Failure(spawnError) =>
         Sync.defer(
           EngineScanResult(
@@ -112,7 +159,9 @@ object ErrorProneCommand:
                 ExitCodes.EngineUnavailable
               )
             case "completed" => scanCompleted(payload, stderrLines)
-            case _           => flagRejectionResult(childExitCode, stderrLines, jdk)
+            case "policy-rejected" =>
+              EngineScanResult(Nil, payload ++ stderrLines, ScanOutcomeClass.Usage, ExitCodes.Usage)
+            case _ => flagRejectionResult(childExitCode, stderrLines, jdk)
         case _ => flagRejectionResult(childExitCode, stderrLines, jdk)
     }
 
@@ -182,6 +231,14 @@ object ErrorProneCommand:
 
   private def decodeFinding(payload: String): Maybe[Finding] =
     payload.split(" ", -1).toList match
+      case List(encodedFile, lineText, encodedRule, severity, encodedMessage, encodedIdentity) =>
+        for
+          file     <- decodeText(encodedFile)
+          line     <- Maybe.fromOption(lineText.toIntOption)
+          rule     <- decodeText(encodedRule)
+          message  <- decodeText(encodedMessage)
+          identity <- decodeText(encodedIdentity)
+        yield toFinding(file, line, rule, message, severity).copy(semanticIdentity = decodeIdentity(identity))
       case List(encodedFile, lineText, encodedRule, severity, encodedMessage) =>
         for
           file    <- decodeText(encodedFile)
@@ -190,6 +247,13 @@ object ErrorProneCommand:
           message <- decodeText(encodedMessage)
         yield toFinding(file, line, rule, message, severity)
       case _ => Absent
+
+  private def decodeIdentity(text: String): Maybe[fbrgates.rules.SemanticIdentity] =
+    if text.trim.isEmpty then Absent
+    else
+      fbrgates.rules.RatchetLedgerCodec.decode(text) match
+        case kyo.Result.Success(set) => Maybe.fromOption(set.entries.headOption)
+        case _                       => Absent
 
   private def decodeText(encoded: String): Maybe[String] =
     Base64.decode(encoded).toMaybe.map(bytes => new String(bytes.toArray, StandardCharsets.UTF_8))

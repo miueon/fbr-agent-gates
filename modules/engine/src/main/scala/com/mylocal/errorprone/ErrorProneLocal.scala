@@ -52,6 +52,7 @@ enum ErrorProneResult:
   case Usage(lines: List[String])
   case Completed(report: ScanReport)
   case Incomplete(diagnostics: List[String])
+  case PolicyRejected(error: ErrorProneChildPolicyError)
 
 object ErrorProneScan:
 
@@ -141,11 +142,14 @@ object ErrorProneScan:
   def invoke(args: Array[String])(using Frame): ErrorProneResult < Async =
     ScanCliOptions.parse(args) match
       case Result.Success(options) =>
-        scan(options).map {
-          case Result.Success(report)     => ErrorProneResult.Completed(report)
-          case Result.Failure(incomplete) => ErrorProneResult.Incomplete(incomplete)
-          case Result.Panic(t)            => throw t
-        }
+        childPlan match
+          case Result.Failure(error) => Sync.defer(ErrorProneResult.PolicyRejected(error))
+          case Result.Success(plan) =>
+            scan(options, plan).map {
+              case Result.Success(report)     => ErrorProneResult.Completed(report)
+              case Result.Failure(incomplete) => ErrorProneResult.Incomplete(incomplete)
+              case Result.Panic(t)            => throw t
+            }
       case Result.Failure(message) =>
         val lines = usageLines(message)
         if message == ScanCliOptions.helpRequestedMessage then Sync.defer(ErrorProneResult.Help(lines))
@@ -153,7 +157,31 @@ object ErrorProneScan:
       case Result.Panic(t) =>
         throw t
 
-  private def scan(options: ScanCliOptions)(using Frame): Result[List[String], ScanReport] < Async =
+  private def childPlan: Result[ErrorProneChildPolicyError, ErrorProneChildPlan] =
+    val encoded = java.lang.System.getenv(ErrorProneChildPolicy.environmentVariable)
+    if encoded == null then Result.succeed(ErrorProneChildPlan(Nil))
+    else
+      val decoded = Result
+        .catching[Throwable](java.util.Base64.getDecoder.decode(encoded.trim))
+        .toMaybe
+        .map(bytes => new String(bytes, StandardCharsets.UTF_8))
+      decoded match
+        case Present(text) => ErrorProneChildPolicy.decode(text)
+        case Absent =>
+          Result.fail(ErrorProneChildPolicyError.MalformedPayload("plan payload is not valid base64"))
+
+  private def effectiveRules(plan: ErrorProneChildPlan, options: ScanCliOptions): List[ErrorProneRuleDef] =
+    val byRuleId = plan.rules.map(rule => rule.ruleId -> rule).toMap
+    ruleCatalog.filter { defn =>
+      val child   = byRuleId.get(defn.displayId).orElse(byRuleId.get(defn.bugPatternName))
+      val enabled = child.forall(_.isEnabled)
+      enabled && RuleFilter.accepts(defn.displayId, defn.aliases + defn.bugPatternName, options.normalizedRuleFilter)
+    }.toList
+
+  private def scan(
+      options: ScanCliOptions,
+      plan: ErrorProneChildPlan
+  )(using Frame): Result[List[String], ScanReport] < Async =
     Async
       .defer {
         val root = Paths.get("").toAbsolutePath.normalize
@@ -165,18 +193,17 @@ object ErrorProneScan:
           Async.defer(
             Result.succeed(ScanReport(Nil, missingFiles.map(path => s"File not found: ${displayPath(root, path)}")))
           )
-        else scanPartition(root, metadata, absoluteFiles, options)
+        else scanPartition(root, metadata, absoluteFiles, options, effectiveRules(plan, options))
       }
 
   private def scanPartition(
       root: Path,
       metadata: RepoMetadata,
       absoluteFiles: Seq[Path],
-      options: ScanCliOptions
+      options: ScanCliOptions,
+      selectedRules: List[ErrorProneRuleDef]
   )(using Frame): Result[List[String], ScanReport] < Async =
-    val selectedRules = ruleCatalog.filter(rule =>
-      RuleFilter.accepts(rule.displayId, rule.aliases + rule.bugPatternName, options.normalizedRuleFilter)
-    )
+    val _ = options
     if selectedRules.isEmpty then Async.defer(Result.succeed(ScanReport(Nil, Nil)))
     else
       partitionModules(metadata, absoluteFiles, options.moduleOverride) match
@@ -189,7 +216,7 @@ object ErrorProneScan:
               case Result.Failure(diagnostic) =>
                 Result.fail(List(s"incomplete semantic execution: $diagnostic"))
               case Result.Panic(t)          => throw t
-              case Result.Success(snapshot) => compileGroups(root, partition, snapshot, selectedRules)
+              case Result.Success(snapshot) => compileGroups(root, partition, snapshot, selectedRules, childPlan)
           }
   end scanPartition
 
@@ -197,20 +224,25 @@ object ErrorProneScan:
       root: Path,
       partition: ModulePartition,
       snapshot: ClasspathSnapshot,
-      selectedRules: Seq[ErrorProneRuleDef]
+      selectedRules: Seq[ErrorProneRuleDef],
+      planResult: Result[ErrorProneChildPolicyError, ErrorProneChildPlan]
   ): Result[List[String], ScanReport] =
+    val plan = planResult match
+      case Result.Success(p) => p
+      case _                 => ErrorProneChildPlan(Nil)
     partition.groups match
       case Seq(single) if partition.unresolvedFiles.isEmpty =>
-        runCompiler(root, single, snapshot, selectedRules)
+        runCompiler(root, single, snapshot, selectedRules, plan)
       case _ =>
-        val outcomes = partition.groups.map(group => group -> runCompiler(root, group, snapshot, selectedRules))
+        val outcomes = partition.groups.map(group => group -> runCompiler(root, group, snapshot, selectedRules, plan))
         mergeGroupReports(root, partition, outcomes)
 
   private def runCompiler(
       root: Path,
       group: ModuleScanGroup,
       snapshot: ClasspathSnapshot,
-      selectedRules: Seq[ErrorProneRuleDef]
+      selectedRules: Seq[ErrorProneRuleDef],
+      plan: ErrorProneChildPlan
   ): Result[List[String], ScanReport] =
     val module    = group.request.module
     val sourceSet = group.sourceSet
@@ -223,15 +255,17 @@ object ErrorProneScan:
         )
       case Present(externalClasspathEntries) =>
         Result.succeed(
-          runCompilerWithClasspath(root, group, snapshot, selectedRules, externalClasspathEntries)
+          runCompilerWithClasspath(root, group, snapshot, selectedRules, externalClasspathEntries, plan)
         )
+  end runCompiler
 
   private def runCompilerWithClasspath(
       root: Path,
       group: ModuleScanGroup,
       snapshot: ClasspathSnapshot,
       selectedRules: Seq[ErrorProneRuleDef],
-      externalClasspathEntries: Seq[Path]
+      externalClasspathEntries: Seq[Path],
+      plan: ErrorProneChildPlan
   ): ScanReport =
     val module          = group.request.module
     val sourceSet       = group.sourceSet
@@ -275,9 +309,9 @@ object ErrorProneScan:
       val targetFileSet = group.request.files.map(_.normalize).toSet
       val rendered = diagnostics.getDiagnostics.asScala.toSeq
         .filter(shouldRender(_, targetFileSet))
-        .map(renderDiagnostic(root, _, selectedRules))
+        .map(renderDiagnostic(root, _, selectedRules, plan.rules.map(r => r.ruleId -> r).toMap, module.path))
       val findings = rendered
-        .collect { case Result.Success(finding) => finding }
+        .collect { case Result.Success(finding) if !finding.isSuppressed => finding }
         .sortBy(finding => (finding.file, finding.line, finding.rule))
       val errors = rendered.collect { case Result.Failure(error) => error }
       ScanReport(findings, errors)
@@ -448,7 +482,9 @@ object ErrorProneScan:
   private def renderDiagnostic(
       root: Path,
       diagnostic: Diagnostic[? <: JavaFileObject],
-      selectedRules: Seq[ErrorProneRuleDef]
+      selectedRules: Seq[ErrorProneRuleDef],
+      childRules: Map[String, ErrorProneChildRule],
+      modulePath: String = ""
   ): Result[String, LintFinding] =
     val sourcePath =
       Maybe(diagnostic.getSource).map(source => displayPath(root, Paths.get(source.toUri))).getOrElse("<unknown>")
@@ -458,17 +494,50 @@ object ErrorProneScan:
     val message    = diagnostic.getMessage(Locale.ENGLISH)
     Maybe.fromOption(selectedRules.find(rule => message.contains(rule.bugPatternName))) match
       case Present(rule) =>
-        Result.succeed(
-          LintFinding(
-            file = sourcePath,
-            line = line,
-            rule = rule.displayId,
-            message = message,
-            severity = Severity.Warning
+        val child    = childRules.get(rule.displayId).orElse(childRules.get(rule.bugPatternName))
+        val severity = child.map(_.severity).getOrElse(Severity.Warning)
+        val enabled  = child.forall(_.isEnabled)
+        val scoped   = child.forall(c => ErrorProneChildPolicy.inScope(c, sourcePath))
+        if !enabled || !scoped then
+          Result.succeed(
+            LintFinding(
+              file = sourcePath,
+              line = line,
+              rule = rule.displayId,
+              message = message,
+              severity = severity,
+              isSuppressed = true
+            )
           )
-        )
+        else if diagnostic.getKind == Diagnostic.Kind.ERROR && severity == Severity.Warning then
+          Result.succeed(
+            LintFinding(
+              file = sourcePath,
+              line = line,
+              rule = rule.displayId,
+              message = message,
+              severity = Severity.Warning
+            )
+          )
+        else
+          val identity = Maybe(diagnostic.getSource).flatMap(src =>
+            ErrorProneSemanticKey.identityFor(rule.displayId, modulePath, Paths.get(src.toUri), line)
+          )
+          Result.succeed(
+            LintFinding(
+              file = sourcePath,
+              line = line,
+              rule = rule.displayId,
+              message = message,
+              severity = severity,
+              module = modulePath,
+              semanticIdentity = identity
+            )
+          )
+        end if
       case Absent =>
         Result.fail(s"$sourcePath$lineSuffix: $message")
+    end match
   end renderDiagnostic
 
   private def toAbsolutePath(root: Path, rawFilePath: String): Path =

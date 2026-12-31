@@ -13,7 +13,8 @@ final case class Finding(
     severity: Severity,
     engine: EngineId,
     message: String,
-    witness: String
+    witness: String,
+    semanticIdentity: Maybe[fbrgates.rules.SemanticIdentity] = kyo.Absent
 )
 
 object Finding:

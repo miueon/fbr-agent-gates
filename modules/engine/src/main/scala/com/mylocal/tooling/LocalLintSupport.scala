@@ -11,7 +11,10 @@ case class LintFinding(
     line: Int,
     rule: String,
     message: String,
-    severity: Severity = Severity.Error
+    severity: Severity = Severity.Error,
+    module: String = "",
+    semanticIdentity: Maybe[fbrgates.rules.SemanticIdentity] = Absent,
+    isSuppressed: Boolean = false
 ):
   def render: String =
     val location       = if line > 0 then s"$file:$line" else file
