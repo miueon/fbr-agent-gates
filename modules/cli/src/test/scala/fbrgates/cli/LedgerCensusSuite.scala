@@ -291,6 +291,35 @@ class LedgerCensusSuite extends munit.FunSuite:
       )
     }
 
+  test("scope walk excludes the root buildSrc directory as Gradle build logic"):
+    withTempRoot { root =>
+      def put(relative: String): Unit =
+        val target = root.resolve(relative)
+        Files.createDirectories(target.getParent)
+        Files.writeString(target, "class X {}")
+      put("buildSrc/src/main/java/checks/LoggerWarnAndErrorMarkerCheck.java")
+      put("backend/src/main/java/app/A.java")
+      val walked = LedgerScope.walk(root).map(path => root.relativize(path).toString)
+      assertEquals(walked, List("backend/src/main/java/app/A.java"))
+    }
+
+  test(
+    "scope walk keeps java files under nested non-root buildSrc directories because only the Gradle root segment is excluded"
+  ):
+    withTempRoot { root =>
+      def put(relative: String): Unit =
+        val target = root.resolve(relative)
+        Files.createDirectories(target.getParent)
+        Files.writeString(target, "class X {}")
+      put("backend/buildSrc/src/main/java/app/Nested.java")
+      put("backend/src/main/java/app/A.java")
+      val walked = LedgerScope.walk(root).map(path => root.relativize(path).toString)
+      assertEquals(
+        walked,
+        List("backend/buildSrc/src/main/java/app/Nested.java", "backend/src/main/java/app/A.java")
+      )
+    }
+
   private def withTempRoot(body: Path => Unit): Unit =
     val root = Files.createTempDirectory("fbr-gates-ledger-suite")
     try body(root)

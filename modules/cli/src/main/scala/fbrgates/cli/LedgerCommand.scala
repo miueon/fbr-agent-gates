@@ -145,6 +145,9 @@ object LedgerScope:
   val excludedDirectoryNames: Set[String] =
     Set(".git", ".bleep", ".bsp", ".gradle", "target", "build", "dist", "node_modules")
 
+  val rootOnlyExcludedDirectoryNames: Set[String] =
+    Set("buildSrc")
+
   def walk(root: Path): List[Path] =
     val stream = Files.walk(root)
     try
@@ -162,7 +165,9 @@ object LedgerScope:
 
   private def isExcluded(root: Path, path: Path): Boolean =
     val relative = root.relativize(path)
-    var excluded = false
+    val rootSegment = relative.getNameCount > 0 &&
+      rootOnlyExcludedDirectoryNames.contains(relative.getName(0).toString)
+    var excluded = rootSegment
     var index    = 0
     while index < relative.getNameCount && !excluded do
       if excludedDirectoryNames.contains(relative.getName(index).toString) then excluded = true
@@ -251,7 +256,7 @@ object LedgerCommand:
       "",
       "census  Runs every engine over the full declared scope (all .java files under the",
       "        repository root, excluding .git/.bleep/.bsp/.gradle/target/build/dist/",
-      "        node_modules), prints the reviewable diff and the proposed canonical ledger",
+      "        node_modules plus the root buildSrc Gradle build-logic directory), prints the reviewable diff and the proposed canonical ledger",
       "        bytes, and writes nothing. Exit 0 only when the census is complete: every",
       "        engine completed with no error diagnostics, no enrollment-gated or",
       "        unstable identities, and no policy-coverage change since the baseline.",
@@ -395,7 +400,7 @@ object LedgerCommand:
       if assessment.isComplete then "complete"
       else s"incomplete: ${assessment.reasons.mkString("; ")}"
     List(
-      s"ledger census scope: ${census.scopeRoot} (${census.files.size} java files; excluded directories: ${LedgerScope.excludedDirectoryNames.toList.sorted.mkString(", ")})"
+      s"ledger census scope: ${census.scopeRoot} (${census.files.size} java files; excluded directories: ${(LedgerScope.excludedDirectoryNames ++ LedgerScope.rootOnlyExcludedDirectoryNames).toList.sorted.mkString(", ")}; root-only: ${LedgerScope.rootOnlyExcludedDirectoryNames.toList.sorted.mkString(", ")})"
     ) ++ engineWire(census.results).map(wire =>
       s"engine ${wire.engine}: ${wire.outcome} (${wire.findings} findings, ${wire.withIdentity} with identity)"
     ) ++ List(
