@@ -32,7 +32,7 @@ import com.github.javaparser.ast.expr.{
 import com.github.javaparser.ast.stmt.{BlockStmt, ExpressionStmt, ReturnStmt, SwitchStmt}
 import com.github.javaparser.ast.{CompilationUnit, Modifier, Node}
 import com.mylocal.tooling.LintFinding
-import fbrgates.rules.Severity
+import fbrgates.rules.{EngineId, KeyComponent, SemanticIdentity, Severity}
 import kyo.{Absent, Maybe, Present, Result}
 
 import java.nio.file.Files
@@ -391,6 +391,11 @@ object NamingPlacementRules:
   val scanServiceOwnerNamingGrammar: RuleScan = (context, fileIndex, _) =>
     if !ServiceTopologyRules.isServicePackageName(fileIndex.packageName) then Nil
     else
+      val vocabulary =
+        Maybe
+          .fromOption(context.bindings.get("service-owner-naming-grammar"))
+          .flatMap(_.staticPostfixes)
+          .getOrElse(approvedStaticNamespacePostfixes)
       fileIndex.compilationUnit.getTypes.asScala.toSeq
         .collect {
           case classDecl: ClassOrInterfaceDeclaration if !classDecl.isInterface => classDecl
@@ -407,7 +412,9 @@ object NamingPlacementRules:
                     line = lineOf(classDecl),
                     rule = "service-owner-naming-grammar",
                     message =
-                      s"managed core-ng owner '$name' under a service package is proven managed by @Inject/bind evidence but does not end with 'Service'; under service/** the Service postfix is the ownership signal separating managed application objects from static namespaces"
+                      s"managed core-ng owner '$name' under a service package is proven managed by @Inject/bind evidence but does not end with 'Service'; under service/** the Service postfix is the ownership signal separating managed application objects from static namespaces",
+                    identity =
+                      serviceOwnerIdentity(context, fileIndex.packageName, name, "managed-owner-missing-service")
                   )
                 )
               case ServiceTopologyRules.OwnerShape.StaticNamespace if name.endsWith("Service") =>
@@ -417,17 +424,21 @@ object NamingPlacementRules:
                     line = lineOf(classDecl),
                     rule = "service-owner-naming-grammar",
                     message =
-                      s"static-only namespace '$name' under a service package ends with 'Service'; the Service postfix is reserved for managed core-ng application objects, so the name misstates its ownership - rename with an approved semantic postfix (e.g. Parser, Converter, Helper)"
+                      s"static-only namespace '$name' under a service package ends with 'Service'; the Service postfix is reserved for managed core-ng application objects, so the name misstates its ownership - rename with an approved semantic postfix (e.g. Parser, Converter, Helper)",
+                    identity =
+                      serviceOwnerIdentity(context, fileIndex.packageName, name, "static-namespace-service-postfix")
                   )
                 )
-              case ServiceTopologyRules.OwnerShape.StaticNamespace if !hasApprovedNamespacePostfix(name) =>
+              case ServiceTopologyRules.OwnerShape.StaticNamespace if !hasApprovedNamespacePostfix(name, vocabulary) =>
                 Seq(
                   LintFinding(
                     file = context.displayPath,
                     line = lineOf(classDecl),
                     rule = "service-owner-naming-grammar",
                     message =
-                      s"static-only namespace '$name' under a service package lacks an approved semantic postfix; approved vocabulary: ${approvedStaticNamespacePostfixes.toSeq.sorted.mkString(", ")}"
+                      s"static-only namespace '$name' under a service package lacks an approved semantic postfix; approved vocabulary: ${vocabulary.toSeq.sorted.mkString(", ")}",
+                    identity =
+                      serviceOwnerIdentity(context, fileIndex.packageName, name, "static-namespace-missing-postfix")
                   )
                 )
               case _ => Nil
@@ -842,12 +853,21 @@ object NamingPlacementRules:
     }
 
   private def containerNamingFinding(context: JavaLintContext, matchResult: ContainerNamingMatch): LintFinding =
+    val subcheck = matchResult.kind match
+      case ContainerNamingKind.Optional   => "optional"
+      case ContainerNamingKind.Map        => "map"
+      case ContainerNamingKind.Collection => "collection"
+    val identity =
+      if matchResult.ownerLabel == "local variable" then
+        JavaLintKeyProviders.localScopeIdentity(context, matchResult.lineNode, matchResult.variableName, subcheck)
+      else Absent
     LintFinding(
       file = context.displayPath,
       line = lineOf(matchResult.lineNode),
       rule = "container-type-postfix-naming",
       message =
-        s"${matchResult.ownerLabel} '${matchResult.variableName}' has type '${matchResult.typeDescription}'; ${matchResult.expectation}"
+        s"${matchResult.ownerLabel} '${matchResult.variableName}' has type '${matchResult.typeDescription}'; ${matchResult.expectation}",
+      identity = identity
     )
 
   private val narrativeDocStopWords = Set(
@@ -1062,8 +1082,26 @@ object NamingPlacementRules:
     "Utils"
   )
 
-  private def hasApprovedNamespacePostfix(name: String): Boolean =
-    approvedStaticNamespacePostfixes.exists(name.endsWith)
+  private def hasApprovedNamespacePostfix(name: String, vocabulary: Set[String]): Boolean =
+    vocabulary.exists(name.endsWith)
+
+  private def serviceOwnerIdentity(
+      context: JavaLintContext,
+      packageName: String,
+      typeName: String,
+      subcheck: String
+  ): Maybe[SemanticIdentity] = Present(
+    SemanticIdentity(
+      engine = EngineId.JavaLint,
+      ruleId = "service-owner-naming-grammar",
+      module = context.module.path,
+      components = List(
+        KeyComponent("type", typeName),
+        KeyComponent("subcheck", subcheck),
+        KeyComponent("package", packageName)
+      )
+    )
+  )
 
   private def isIntLiteralSized(creation: ObjectCreationExpr): Boolean =
     creation.getArgument(0) match

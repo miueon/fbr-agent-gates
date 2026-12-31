@@ -2,7 +2,7 @@ package fbrgates.cli
 
 import com.mylocal.linter.{JavaLint, JavaLintResult}
 import com.mylocal.tooling.{LintFinding, ScanReport}
-import fbrgates.rules.EngineId
+import fbrgates.rules.{EngineId, Severity}
 import kyo.*
 
 import java.nio.file.{Path, Paths}
@@ -49,10 +49,20 @@ object JavaLintCommand:
       CliOutcome(ExitCodes.EngineUnavailable, Nil, diagnostics)
 
   def scan(args: List[String])(using Frame): EngineScanResult < Async =
-    scanEffect(JavaLint.invoke(args.toArray))
+    val invocationDir = Paths.get("").toAbsolutePath.normalize()
+    withPlan(invocationDir, bindings => JavaLint.invokeIn(args.toArray, invocationDir, bindings))
 
   def scanIn(args: List[String], root: Path)(using Frame): EngineScanResult < Async =
-    scanEffect(JavaLint.invokeIn(args.toArray, root))
+    withPlan(root, bindings => JavaLint.invokeIn(args.toArray, root, bindings))
+
+  private def withPlan(
+      root: Path,
+      effect: Map[String, com.mylocal.linter.JavaLintRuleBinding] => JavaLintResult < Async
+  )(using Frame): EngineScanResult < Async =
+    ProjectPolicy.resolve(root) match
+      case Result.Failure(error) =>
+        Sync.defer(EngineScanResult(Nil, List(error.render), ScanOutcomeClass.Usage, ExitCodes.Usage))
+      case Result.Success(plan) => scanEffect(effect(JavaLintPolicyAdapter.bindingsFor(plan)))
 
   private def scanEffect(effect: JavaLintResult < Async)(using Frame): EngineScanResult < Async =
     Abort.run[Any](effect).map {
@@ -73,7 +83,7 @@ object JavaLintCommand:
         findings = report.findings.map(toFinding).toList,
         diagnostics = report.errors.map(error => s"error: $error").toList,
         outcomeClass = ScanOutcomeClass.Completed,
-        exitFloor = if report.hasFailures then ExitCodes.FindingsAtError else ExitCodes.Clean
+        exitFloor = effectiveExitFloor(report)
       )
 
   private def failedResult(error: Any): EngineScanResult =
@@ -92,11 +102,15 @@ object JavaLintCommand:
   def reportOutcome(report: ScanReport): CliOutcome =
     reportOutcome(report, FormatOption.Human)
 
+  private def effectiveExitFloor(report: ScanReport): Int =
+    if report.errors.nonEmpty || report.findings.exists(_.severity == Severity.Error) then ExitCodes.FindingsAtError
+    else ExitCodes.Clean
+
   def reportOutcome(report: ScanReport, format: FormatOption): CliOutcome =
     val findings = report.findings.map(toFinding).toList
     CliOutcome(
       exitCode = FindingAggregation.exitCode(
-        if report.hasFailures then ExitCodes.FindingsAtError else ExitCodes.Clean,
+        effectiveExitFloor(report),
         findings,
         isEngineFailed = false
       ),

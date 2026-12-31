@@ -139,9 +139,12 @@ object JavaLint:
     invokeIn(args, Paths.get("").toAbsolutePath.normalize())
 
   def invokeIn(args: Array[String], root: Path): JavaLintResult < Async =
+    invokeIn(args, root, Map.empty)
+
+  def invokeIn(args: Array[String], root: Path, bindings: Map[String, JavaLintRuleBinding]): JavaLintResult < Async =
     ScanCliOptions.parse(args) match
       case Result.Success(options) =>
-        scan(options, root).map {
+        scan(options, root, bindings).map {
           case Result.Success(report)     => JavaLintResult.Completed(report)
           case Result.Failure(incomplete) => JavaLintResult.Incomplete(incomplete)
           case Result.Panic(t)            => throw t
@@ -191,10 +194,14 @@ object JavaLint:
     ) ++ rules.map(rule => s"  - ${rule.id.padTo(42, ' ')}${rule.description}").toList
   end usageLines
 
-  private def scan(options: ScanCliOptions, root: Path): Result[List[String], ScanReport] < Async =
+  private def scan(
+      options: ScanCliOptions,
+      root: Path,
+      bindings: Map[String, JavaLintRuleBinding]
+  ): Result[List[String], ScanReport] < Async =
     for
       metadata <- Sync.defer(RepoMetadata.load(root))
-      prepared <- prepareScan(options, root, metadata)
+      prepared <- prepareScan(options, root, metadata, bindings)
       result <-
         if prepared.incompleteSemanticExecution.nonEmpty then
           Sync.defer(Result.fail[List[String], ScanReport](prepared.incompleteSemanticExecution))
@@ -223,9 +230,10 @@ object JavaLint:
   private def prepareScan(
       options: ScanCliOptions,
       root: Path,
-      metadata: RepoMetadata
+      metadata: RepoMetadata,
+      bindings: Map[String, JavaLintRuleBinding]
   ): PreparedScan < Async =
-    Async.defer(collectScanInputs(options, root, metadata)).flatMap { inputs =>
+    Async.defer(collectScanInputs(options, root, metadata, bindings)).flatMap { inputs =>
       val modulePaths = inputs.semanticFileScans.map(_.context.module.path).filterNot(_ == adHocModuleName).distinct
       GradleClasspath.snapshot(root, metadata, modulePaths).map { snapshotOutcome =>
         assembleScan(inputs, snapshotOutcome, metadata)
@@ -235,9 +243,12 @@ object JavaLint:
   private def collectScanInputs(
       options: ScanCliOptions,
       root: Path,
-      metadata: RepoMetadata
+      metadata: RepoMetadata,
+      bindings: Map[String, JavaLintRuleBinding]
   ): ScanInputs =
-    val selectedRules = rules.filter(rule => RuleFilter.accepts(rule.id, rule.aliases, options.normalizedRuleFilter))
+    val selectedRules = rules
+      .filter(rule => RuleFilter.accepts(rule.id, rule.aliases, options.normalizedRuleFilter))
+      .filter(rule => Maybe.fromOption(bindings.get(rule.id)).fold(true)(_.isEnabled))
     val syntaxRules   = selectedRules.filter(_.phase == JavaLintPhase.SyntaxOnly)
     val semanticRules = selectedRules.filter(_.phase == JavaLintPhase.Semantic)
 
@@ -251,7 +262,9 @@ object JavaLint:
         else
           resolveModule(metadata, absolutePath, options.moduleOverride, root) match
             case Result.Success(module) =>
-              Present(JavaLintContext(root, displayPath(root, absolutePath, rawFilePath), absolutePath, module))
+              Present(
+                JavaLintContext(root, displayPath(root, absolutePath, rawFilePath), absolutePath, module, bindings)
+              )
             case Result.Failure(error) =>
               errors += error
               Absent
@@ -309,7 +322,7 @@ object JavaLint:
       context: JavaLintContext,
       candidateRules: Seq[JavaLintRule]
   ): Maybe[PreparedFileScan] =
-    val applicableRules = candidateRules.filter(_.applicable(context))
+    val applicableRules = candidateRules.filter(rule => rule.applicable(context) && bindingAllowsPath(context, rule.id))
     Maybe.when(applicableRules.nonEmpty) {
       PreparedFileScan(
         context = context,
@@ -371,13 +384,27 @@ object JavaLint:
         case Result.Panic(t) => throw t
     }
 
+  private def bindingAllowsPath(context: JavaLintContext, ruleId: String): Boolean =
+    Maybe.fromOption(context.bindings.get(ruleId)) match
+      case Absent => true
+      case Present(binding) =>
+        val included =
+          binding.include.isEmpty || binding.include.exists(p => PolicyGlob.matches(p, context.displayPath))
+        val excluded = binding.exclude.exists(p => PolicyGlob.matches(p, context.displayPath))
+        included && !excluded
+
   private def scanRules(
       context: JavaLintContext,
       rules: Seq[JavaLintRule],
       fileIndex: JavaLintFileIndex,
       semanticMemoOpt: Maybe[JavaLintSemanticMemo]
   ): Seq[LintFinding] =
-    rules.flatMap(rule => rule.scan(context, fileIndex, semanticMemoOpt))
+    rules.flatMap(rule =>
+      val raw = rule.scan(context, fileIndex, semanticMemoOpt)
+      Maybe.fromOption(context.bindings.get(rule.id)).flatMap(_.severity) match
+        case Absent            => raw
+        case Present(severity) => raw.map(finding => finding.copy(severity = severity))
+    )
 
   private def resolveModule(
       metadata: RepoMetadata,

@@ -7,6 +7,7 @@ import com.github.javaparser.ast.expr.{AssignExpr, MethodCallExpr}
 import com.github.javaparser.ast.stmt.ReturnStmt
 import com.github.javaparser.symbolsolver.resolution.typesolvers.CombinedTypeSolver
 import com.mylocal.tooling.{LintFinding, RepoModule}
+import fbrgates.rules.Severity
 import kyo.Maybe
 
 import java.nio.file.Path
@@ -23,8 +24,48 @@ final case class JavaLintContext(
     root: Path,
     displayPath: String,
     absolutePath: Path,
-    module: RepoModule
+    module: RepoModule,
+    bindings: Map[String, JavaLintRuleBinding] = Map.empty
 )
+
+final case class JavaLintRuleBinding(
+    isEnabled: Boolean,
+    severity: Maybe[Severity],
+    include: List[String],
+    exclude: List[String],
+    staticPostfixes: Maybe[Set[String]]
+)
+
+object PolicyGlob:
+
+  def matches(pattern: String, path: String): Boolean =
+    patternToRegex(pattern).matcher(path).matches()
+
+  private def patternToRegex(pattern: String): java.util.regex.Pattern =
+    val out = new StringBuilder
+    var i   = 0
+    while i < pattern.length do
+      pattern.charAt(i) match
+        case '*' =>
+          if i + 1 < pattern.length && pattern.charAt(i + 1) == '*' then
+            if i + 2 < pattern.length && pattern.charAt(i + 2) == '/' then
+              out.append("(?:.*/)?")
+              i += 3
+            else
+              out.append(".*")
+              i += 2
+          else
+            out.append("[^/]*")
+            i += 1
+        case '?' =>
+          out.append("[^/]")
+          i += 1
+        case c =>
+          out.append(java.util.regex.Pattern.quote(c.toString))
+          i += 1
+    java.util.regex.Pattern.compile(out.toString)
+  end patternToRegex
+end PolicyGlob
 
 final case class JavaLintRule(
     id: String,

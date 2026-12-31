@@ -1,0 +1,236 @@
+package fbrgates.cli
+
+import com.mylocal.linter.{JavaLint, JavaLintKeyProviders, JavaLintResult}
+import fbrgates.rules.{EngineId, KeyCapability, Severity}
+import kyo.{Maybe, Present, Result}
+
+import java.nio.file.{Files, Path}
+
+class JavaLintPolicySuite extends munit.FunSuite:
+
+  private val serviceRule = "service-owner-naming-grammar"
+  private val workerRel   = "backend/src/main/java/app/fixture/service/OrderWorker.java"
+  private val parserRel   = "backend/src/main/java/app/fixture/service/OrderParser.java"
+
+  private val workerSource =
+    """package app.fixture.service;
+      |
+      |public class OrderWorker {
+      |    public static boolean ready() {
+      |        return true;
+      |    }
+      |}
+      |""".stripMargin
+
+  private val parserSource =
+    """package app.fixture.service;
+      |
+      |public class OrderParser {
+      |    public static boolean ready() {
+      |        return true;
+      |    }
+      |}
+      |""".stripMargin
+
+  private def withRepo[A](body: Path => A): A =
+    val root = Files.createTempDirectory("fbrgates-jl047-")
+    Files.createDirectory(root.resolve(".git"))
+    try body(root)
+    finally
+      val stream = Files.walk(root)
+      try stream.sorted(java.util.Comparator.reverseOrder()).forEach(p => Files.deleteIfExists(p))
+      finally stream.close()
+
+  private def writeFile(root: Path, rel: String, text: String): Unit =
+    val path = root.resolve(rel)
+    Files.createDirectories(path.getParent)
+    Files.writeString(path, text)
+
+  private def scanFindings(root: Path, rel: String): EngineScanResult =
+    TestRuntime.runAsync(JavaLintCommand.scanIn(List("--rules", serviceRule, rel), root))
+
+  test("J1 two vocabularies through the real command change only the intended diagnostic"):
+    withRepo { rootA =>
+      writeFile(rootA, workerRel, workerSource)
+      writeFile(rootA, parserRel, parserSource)
+      val workerA = scanFindings(rootA, workerRel)
+      val parserA = scanFindings(rootA, parserRel)
+      assertEquals(workerA.findings.map(_.rule), List(serviceRule))
+      assertEquals(workerA.exitFloor, ExitCodes.FindingsAtError)
+      assertEquals(parserA.findings, Nil)
+    }
+    withRepo { rootB =>
+      writeFile(rootB, workerRel, workerSource)
+      writeFile(rootB, parserRel, parserSource)
+      Files.writeString(
+        rootB.resolve(".fbr-gates.json"),
+        "{\"rules\":{\"java-lint\":{\"service-owner-naming-grammar\":{\"options\":{\"staticPostfixes\":[\"Worker\"]}}}}}"
+      )
+      val workerB = scanFindings(rootB, workerRel)
+      val parserB = scanFindings(rootB, parserRel)
+      assertEquals(workerB.findings, Nil)
+      assertEquals(parserB.findings.map(_.rule), List(serviceRule))
+    }
+
+  test("J2 demoted severity removes the error floor while the finding remains"):
+    withRepo { root =>
+      writeFile(root, workerRel, workerSource)
+      Files.writeString(
+        root.resolve(".fbr-gates.json"),
+        "{\"rules\":{\"java-lint\":{\"service-owner-naming-grammar\":{\"severity\":\"warning\"}}}}"
+      )
+      val result = scanFindings(root, workerRel)
+      assertEquals(result.findings.map(_.severity), List(Severity.Warning))
+      assertEquals(result.exitFloor, ExitCodes.Clean)
+      assertEquals(
+        FindingAggregation.exitCode(result.exitFloor, result.findings, isEngineFailed = false),
+        ExitCodes.Clean
+      )
+    }
+
+  test("J3 exclude wins for its rule while the file still scans under other rules"):
+    withRepo { root =>
+      val noisy = workerSource.replace(
+        "        return true;",
+        "        System.out.println(\"x\");\n        return true;"
+      )
+      writeFile(root, workerRel, noisy)
+      Files.writeString(
+        root.resolve(".fbr-gates.json"),
+        "{\"rules\":{\"java-lint\":{\"service-owner-naming-grammar\":{\"exclude\":[\"backend/src/main/java/app/fixture/service/OrderWorker.java\"]}}}}"
+      )
+      val serviceOnly = scanFindings(root, workerRel)
+      assertEquals(serviceOnly.findings, Nil)
+      val allRules = TestRuntime.runAsync(JavaLintCommand.scanIn(List(workerRel), root))
+      assert(allRules.findings.exists(_.rule == "NO_SYSTEM_OUT"), allRules.findings.mkString(","))
+      assert(!allRules.findings.exists(_.rule == serviceRule))
+    }
+
+  test("J4 stable identity survives line movement and distinguishes subchecks; no-provider stays unenrollable"):
+    withRepo { root =>
+      writeFile(root, workerRel, workerSource)
+      val first    = runEngine(root, workerRel)
+      val finding1 = first.find { f => f.rule == serviceRule }.getOrElse(fail("expected service-owner finding"))
+      assert(finding1.identity.isDefined)
+      val identity1 = finding1.identity.getOrElse(fail("identity must be present"))
+      val enrolled1 = JavaLintKeyProviders.enroll(finding1, identity1.module)
+      assert(enrolled1.isSuccess, enrolled1.toString)
+      writeFile(root, workerRel, "// shifted\n\n" + workerSource)
+      val second   = runEngine(root, workerRel)
+      val finding2 = second.find { f => f.rule == serviceRule }.getOrElse(fail("expected shifted finding"))
+      assert(finding2.line > finding1.line)
+      assertEquals(finding2.identity, Present(identity1))
+      val serviceNamed = workerSource.replace("OrderWorker", "OrderService")
+      writeFile(root, workerRel, serviceNamed)
+      val third    = runEngine(root, workerRel)
+      val finding3 = third.find { f => f.rule == serviceRule }.getOrElse(fail("expected static-service finding"))
+      assert(finding3.identity != Present(identity1))
+      val component = (id: fbrgates.rules.SemanticIdentity, name: String) =>
+        Maybe.fromOption(id.components.find(_.name == name)).map(_.value)
+      assertEquals(
+        component(finding3.identity.getOrElse(fail("identity")), "subcheck"),
+        Present("static-namespace-service-postfix")
+      )
+      assertEquals(component(identity1, "subcheck"), Present("static-namespace-missing-postfix"))
+      val noisyOnly = JavaLintKeyProviders.enroll(
+        com.mylocal.tooling.LintFinding(workerRel, 1, "NO_SYSTEM_OUT", "x"),
+        "backend"
+      )
+      assert(noisyOnly.isFailure)
+    }
+
+  test("J5 invalid typed options fail at parse time before any scan, including unselected rules"):
+    withRepo { root =>
+      writeFile(root, workerRel, workerSource)
+      Files.writeString(
+        root.resolve(".fbr-gates.json"),
+        "{\"rules\":{\"java-lint\":{\"NO_SYSTEM_OUT\":{\"options\":{\"staticPostfixes\":[\"Worker\"]}}}}}"
+      )
+      val result = scanFindings(root, workerRel)
+      assertEquals(result.outcomeClass, ScanOutcomeClass.Usage)
+      assertEquals(result.exitFloor, ExitCodes.Usage)
+      assert(result.diagnostics.mkString.contains("NO_SYSTEM_OUT"), result.diagnostics.mkString)
+      assert(result.diagnostics.mkString.contains("staticPostfixes"), result.diagnostics.mkString)
+    }
+    withRepo { root =>
+      writeFile(root, workerRel, workerSource)
+      Files.writeString(
+        root.resolve(".fbr-gates.json"),
+        "{\"rules\":{\"java-lint\":{\"service-owner-naming-grammar\":{\"options\":{\"staticPostfixes\":\"Worker\"}}}}}"
+      )
+      val unselected = TestRuntime.runAsync(JavaLintCommand.scanIn(List("--rules", "NO_SYSTEM_OUT", workerRel), root))
+      assertEquals(unselected.outcomeClass, ScanOutcomeClass.Usage)
+      assertEquals(unselected.exitFloor, ExitCodes.Usage)
+      assert(unselected.diagnostics.mkString.contains("options.staticPostfixes"), unselected.diagnostics.mkString)
+      ProjectPolicy.resolve(root) match
+        case Result.Failure(error) =>
+          assert(error.key.contains("options.staticPostfixes"), error.key)
+        case Result.Success(_) => fail("wrong-typed option must fail at parse time")
+    }
+    withRepo { root =>
+      Files.writeString(
+        root.resolve(".fbr-gates.json"),
+        "{\"rules\":{\"java-lint\":{\"service-owner-naming-grammar\":{\"options\":{\"staticPostfixes\":[\"Worker\"]}}}}}"
+      )
+      val plan     = ProjectPolicy.resolve(root).getOrElse(fail("valid config must resolve"))
+      val resolved = plan.rules((EngineId.JavaLint, serviceRule))
+      assertEquals(
+        Maybe.fromOption(resolved.options.get("staticpostfixes")),
+        Present(TypedOptionValue.Postfixes(Set("Worker")))
+      )
+      assertEquals(JavaLintPolicyAdapter.bindingsFor(plan)(serviceRule).staticPostfixes, Present(Set("Worker")))
+    }
+    assertEquals(JavaLintKeyProviders.capabilities((EngineId.JavaLint, serviceRule)), KeyCapability.Stable)
+    assertEquals(
+      JavaLintKeyProviders.capabilities((EngineId.JavaLint, "container-type-postfix-naming")),
+      KeyCapability.Stable
+    )
+
+  test("J4b same-named locals in if/else branches get distinct stable identities from the production scan"):
+    withRepo { root =>
+      val rel = "backend/src/main/java/app/fixture/BranchLocals.java"
+      val src =
+        """package app.fixture;
+          |import java.util.Map;
+          |public class BranchLocals {
+          |  void validate(boolean flag) {
+          |    if (flag) {
+          |      Map<String, String> counts = Map.of();
+          |    } else {
+          |      Map<String, String> counts = Map.of();
+          |    }
+          |  }
+          |}
+          |""".stripMargin
+      writeFile(root, rel, src)
+      val rule = "container-type-postfix-naming"
+      def localIdentities(text: String) =
+        writeFile(root, rel, text)
+        runEngineArgs(root, Array("--rules", rule, rel))
+          .filter(f => f.rule == rule && f.message.contains("local variable 'counts'"))
+          .flatMap(f => f.identity.toList)
+      val first = localIdentities(src)
+      assertEquals(first.size, 2)
+      assert(first.toSet.size == 2, s"branch identities must differ: $first")
+      first.foreach { identity =>
+        assert(
+          JavaLintKeyProviders
+            .enroll(
+              com.mylocal.tooling.LintFinding(rel, 1, rule, "x", Severity.Error, Present(identity)),
+              identity.module
+            )
+            .isSuccess
+        )
+      }
+      val shifted = localIdentities("\n\n\n" + src)
+      assertEquals(shifted.toSet, first.toSet)
+    }
+
+  private def runEngine(root: Path, rel: String): List[com.mylocal.tooling.LintFinding] =
+    runEngineArgs(root, Array("--rules", serviceRule, rel))
+
+  private def runEngineArgs(root: Path, args: Array[String]): List[com.mylocal.tooling.LintFinding] =
+    TestRuntime.runAsync(JavaLint.invokeIn(args, root)) match
+      case JavaLintResult.Completed(report) => report.findings.toList
+      case other                            => fail(s"engine must complete: $other")
+end JavaLintPolicySuite

@@ -1,7 +1,7 @@
 package com.mylocal.tooling
 
 import caseapp.core.parser.Parser
-import fbrgates.rules.Severity
+import fbrgates.rules.{SemanticIdentity, Severity}
 import kyo.{Absent, Maybe, Present, Result}
 
 import java.nio.file.Path
@@ -11,10 +11,11 @@ case class LintFinding(
     line: Int,
     rule: String,
     message: String,
-    severity: Severity = Severity.Error,
+    severity = Severity.Error,
     module: String = "",
     semanticIdentity: Maybe[fbrgates.rules.SemanticIdentity] = Absent,
-    isSuppressed: Boolean = false
+    isSuppressed: Boolean = false,
+    identity: Maybe[SemanticIdentity] = Absent
 ):
   def render: String =
     val location       = if line > 0 then s"$file:$line" else file

@@ -16,13 +16,16 @@ final case class ResolvedRule(
     severity: Severity,
     include: List[String],
     exclude: List[String],
-    options: Map[String, Structure.Value]
+    options: Map[String, TypedOptionValue]
 )
 
 final case class ProjectPlan(
     configFile: Maybe[Path],
     rules: Map[(EngineId, String), ResolvedRule]
 )
+
+enum TypedOptionValue:
+  case Postfixes(words: Set[String])
 
 final case class ProjectPolicyError(file: Path, key: String, message: String):
   def render: String = s"fbr-gates: invalid project policy in $file [${key}]: $message"
@@ -153,18 +156,85 @@ object ProjectPolicy:
             )
           )
         else
-          Result.succeed { base =>
-            base.copy(
-              isEnabled = enabledValue.getOrElse(base.isEnabled),
-              severity = severityValue.flatMap(Severity.fromRender).getOrElse(base.severity),
-              include = includeValue.getOrElse(base.include),
-              exclude = excludeValue.getOrElse(base.exclude),
-              options = wire.options.getOrElse(base.options)
-            )
-          }
+          typedOptions(file, key, engine, ruleId, wire.options) match
+            case Result.Failure(error) => Result.fail(error)
+            case Result.Success(typed) =>
+              Result.succeed { base =>
+                base.copy(
+                  isEnabled = enabledValue.getOrElse(base.isEnabled),
+                  severity = severityValue.flatMap(Severity.fromRender).getOrElse(base.severity),
+                  include = includeValue.getOrElse(base.include),
+                  exclude = excludeValue.getOrElse(base.exclude),
+                  options = typed.getOrElse(base.options)
+                )
+              }
         end if
     end match
   end validateOverride
+
+  private def typedOptions(
+      file: Path,
+      key: String,
+      engine: EngineId,
+      ruleId: String,
+      options: Maybe[Map[String, Structure.Value]]
+  ): Result[ProjectPolicyError, Maybe[Map[String, TypedOptionValue]]] =
+    options match
+      case Absent => Result.succeed(Absent)
+      case Present(opts) =>
+        val converted                          = scala.collection.mutable.Map.empty[String, TypedOptionValue]
+        var failure: Maybe[ProjectPolicyError] = Absent
+        opts.toSeq.sortBy(_._1).foreach { case (rawKey, value) =>
+          if failure.isEmpty then
+            typedOption(file, s"$key.options.$rawKey", engine, ruleId, rawKey, value) match
+              case Result.Failure(error) => failure = Present(error)
+              case Result.Success(typed) => converted(rawKey.trim.toLowerCase) = typed
+        }
+        failure match
+          case Present(error) => Result.fail(error)
+          case Absent         => Result.succeed(Present(converted.toMap))
+    end match
+  end typedOptions
+
+  private def typedOption(
+      file: Path,
+      key: String,
+      engine: EngineId,
+      ruleId: String,
+      rawKey: String,
+      value: Structure.Value
+  ): Result[ProjectPolicyError, TypedOptionValue] =
+    if rawKey.trim.toLowerCase != "staticpostfixes" then
+      Result.fail(ProjectPolicyError(file, key, s"option '$rawKey' has no typed binding for engine ${engine.render}"))
+    else if engine != EngineId.JavaLint then
+      Result.fail(ProjectPolicyError(file, key, s"option '$rawKey' is not supported for engine ${engine.render}"))
+    else if ruleId != "service-owner-naming-grammar" then
+      Result.fail(
+        ProjectPolicyError(file, key, "option 'staticPostfixes' applies only to service-owner-naming-grammar")
+      )
+    else
+      value match
+        case Structure.Value.Sequence(elements) =>
+          val words = elements.toList.map {
+            case Structure.Value.Str(word) => Present(word)
+            case _                         => Absent: Maybe[String]
+          }
+          if words.exists(_.isEmpty) then
+            Result.fail(ProjectPolicyError(file, key, "option 'staticPostfixes' entries must be strings"))
+          else
+            val vocab = words.flatMap(_.toList).toSet
+            if vocab.isEmpty then
+              Result.fail(ProjectPolicyError(file, key, "option 'staticPostfixes' vocabulary must be non-empty"))
+            else if vocab.exists(word => !word.matches("[A-Za-z][A-Za-z0-9]*")) then
+              Result.fail(
+                ProjectPolicyError(file, key, "option 'staticPostfixes' entries must be identifier-shaped postfixes")
+              )
+            else Result.succeed(TypedOptionValue.Postfixes(vocab))
+        case _ =>
+          Result.fail(ProjectPolicyError(file, key, "option 'staticPostfixes' must be an array of strings"))
+      end match
+    end if
+  end typedOption
 
   private def listedKeys(wire: RuleOverrideWire): Set[String] =
     val keys = scala.collection.mutable.Set.empty[String]
@@ -183,7 +253,7 @@ object ProjectPolicy:
   private def supportedOptionKeys(engine: EngineId): Set[String] =
     engine match
       case EngineId.AstGrep    => Set("enabled", "severity", "include", "exclude")
-      case EngineId.JavaLint   => Set("enabled", "severity", "include", "exclude")
+      case EngineId.JavaLint   => Set("enabled", "severity", "include", "exclude", "staticpostfixes")
       case EngineId.ErrorProne => Set("enabled", "severity", "include", "exclude")
 
   private def globValid(glob: String): Boolean =

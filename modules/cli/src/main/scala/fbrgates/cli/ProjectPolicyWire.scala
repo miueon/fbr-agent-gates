@@ -16,7 +16,7 @@ final case class ProjectPolicyWire(
 
 object ProjectPolicyWire:
   given schema: Schema[ProjectPolicyWire] =
-    Schema.derived[ProjectPolicyWire].omitNone.omitEmptyCollections
+    Schema.derived[ProjectPolicyWire]
 
   given ruleOverrideSchema: Schema[RuleOverrideWire] =
-    Schema.derived[RuleOverrideWire].omitNone.omitEmptyCollections
+    Schema.derived[RuleOverrideWire]
