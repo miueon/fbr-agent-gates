@@ -28,19 +28,28 @@ class tracker {
     static boolean isArchivedPath(Path p) {
         return p != null && p.toString().replace('\\', '/').contains("/archive/");
     }
-    static boolean isClosedDoc(Doc d) {
-        String st = get(d, "status");
-        return "done".equals(st) || "wontfix".equals(st);
-    }
-    static boolean legacyClass(Doc d) {
-        return isArchivedPath(d.file) || isClosedDoc(d);
-    }
+    // Schema classification is by path only: archived documents require the
+    // legacy schema; non-archived documents require herdr.meta/v1 regardless
+    // of status, so a document that closes after migration never needs a
+    // schema rewrite. Closed live herdr docs stay herdr; closed live legacy
+    // docs (pre-migration history at the live path, e.g. PRD-9/#045-052) keep
+    // their recorded schema and are not forced into new-template sections.
     static boolean schemaOk(Doc d) {
         String s = get(d, "schema");
-        return legacyClass(d) ? SCHEMA_LEGACY.equals(s) : SCHEMA_NEW.equals(s);
+        if (isArchivedPath(d.file)) return SCHEMA_LEGACY.equals(s);
+        String st = get(d, "status");
+        boolean closed = "done".equals(st) || "wontfix".equals(st);
+        if (!closed) return SCHEMA_NEW.equals(s);
+        return SCHEMA_NEW.equals(s) || SCHEMA_LEGACY.equals(s);
     }
     static String schemaExpected(Doc d) {
-        return legacyClass(d) ? SCHEMA_LEGACY : SCHEMA_NEW;
+        if (isArchivedPath(d.file)) return SCHEMA_LEGACY;
+        String st = get(d, "status");
+        boolean closed = "done".equals(st) || "wontfix".equals(st);
+        return closed ? (SCHEMA_NEW + " or " + SCHEMA_LEGACY) : SCHEMA_NEW;
+    }
+    static boolean legacyClass(Doc d) {
+        return isArchivedPath(d.file);
     }
 
     static Path cwd;
@@ -308,7 +317,7 @@ class tracker {
             if (n.intValue() == d.number) err(d, "blocked_by self-edge prd:" + n);
             else if (!prdByWave.containsKey(n)) err(d, "blocked_by " + ref + " does not resolve");
         }
-        if (!legacyClass(d)) {
+        if (!legacyClass(d) && !"done".equals(status) && !"wontfix".equals(status)) {
             for (String sec : requiredPrdSections()) {
                 if (!hasSection(d.text, sec)) err(d, "live PRD missing required section ## " + sec);
             }
