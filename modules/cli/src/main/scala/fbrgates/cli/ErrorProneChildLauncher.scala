@@ -12,7 +12,6 @@ object ErrorProneChildLauncher:
   val markerEnvironmentVariable: String       = "FBR_GATES_ERROR_PRONE_WORKER"
   val markerValue: String                     = "1"
   val javaOverrideEnvironmentVariable: String = "FBR_GATES_ERROR_PRONE_JAVA"
-  val planOverrideEnvironmentVariable: String = "FBR_GATES_ERROR_PRONE_PLAN_OVERRIDE"
   val requiredFlags: List[String] = List(
     "--add-exports=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED",
     "--add-exports=jdk.compiler/com.sun.tools.javac.file=ALL-UNNAMED",
@@ -95,23 +94,12 @@ object ErrorProneChildLauncher:
     val planEnv = childPlan match
       case Present(payload) => Map(ErrorProneChildPolicy.environmentVariable -> payload)
       case Absent           => Map.empty
-    val rawOverride = java.lang.System.getenv(planOverrideEnvironmentVariable)
-    val overrideEnv =
-      if rawOverride == null then Map.empty[String, String]
-      else if rawOverride.trim == "__ABSENT__" then Map.empty[String, String]
-      else Map(ErrorProneChildPolicy.environmentVariable -> rawOverride)
-    val planForChild =
-      if rawOverride == null then planEnv
-      else if rawOverride.trim == "__ABSENT__" then Map.empty[String, String]
-      else overrideEnv
     val parentEnv = java.lang.System
       .getenv()
       .asScala
       .toMap
-      .removedAll(
-        List(ErrorProneChildPolicy.environmentVariable, planOverrideEnvironmentVariable)
-      )
-    val childEnv = parentEnv ++ Map(markerEnvironmentVariable -> markerValue) ++ planForChild
+      .removed(ErrorProneChildPolicy.environmentVariable)
+    val childEnv = parentEnv ++ Map(markerEnvironmentVariable -> markerValue) ++ planEnv
     val base = Command((List(executable) ++ requiredFlags ++ List("-jar", jar.toString, workerCommand) ++ args)*)
       .envReplace(childEnv)
     val command = workDir match

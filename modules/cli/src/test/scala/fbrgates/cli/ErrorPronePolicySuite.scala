@@ -9,7 +9,7 @@ import com.mylocal.errorprone.{
   ErrorProneSemanticKey
 }
 import fbrgates.rules.{EngineId, KeyComponent, RatchetComparison, SemanticIdentity, Severity}
-import kyo.{Absent, Result}
+import kyo.{Absent, Present, Result}
 
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
@@ -212,6 +212,90 @@ class ErrorPronePolicySuite extends munit.FunSuite:
     assertEquals(afterId, beforeId)
     val other = ErrorProneSemanticKey.identityFor("NO_SYSTEM_OUT_IN_PRODUCTION", "app", afterP, 6)
     assertEquals(other, Absent)
+
+  private def packagedJarForTests(): kyo.Path =
+    def fromFile(candidate: java.nio.file.Path): kyo.Maybe[kyo.Path] =
+      if Files.isRegularFile(candidate) then Present(kyo.Path(candidate.toString)) else Absent
+    ErrorProneChildLauncher.selfJar match
+      case Present(p) => p
+      case Absent =>
+        val moduleDir = java.nio.file.Paths.get("").toAbsolutePath.normalize()
+        val candidates = List(
+          moduleDir.resolve("modules/cli/target/fbr-gates-0.4.2.jar"),
+          moduleDir.resolve("target/fbr-gates-0.4.2.jar"),
+          moduleDir.getParent.resolve("modules/cli/target/fbr-gates-0.4.2.jar")
+        )
+        candidates.foldLeft[kyo.Maybe[kyo.Path]](Absent) { (acc, candidate) =>
+          acc match
+            case Present(_) => acc
+            case Absent     => fromFile(candidate)
+        } match
+          case Present(p) => p
+          case Absent     => fail("test requires the packaged jar (just package)")
+  end packagedJarForTests
+
+  test("E2/real-child-JVM: tampered payloads are rejected fail-closed in the real child"):
+    val jar  = packagedJarForTests()
+    val args = List("LoopProbe.java")
+    val rows = ErrorProneScan.catalogRuleIds.toList.sorted.map(rule => rowFor(rule, "1", "warning"))
+    def faultPayload(rowsIn: List[String], version: String = ErrorProneChildPolicy.version): String =
+      b64Of(version + "\n" + rowsIn.mkString("\n"))
+    val enabledX = rows.map { row =>
+      if row.startsWith(b64Of(ruleId) + " ") then rowFor(ruleId, "X", "warning") else row
+    }
+    val unknown    = rowFor("NO_SUCH_RULE", "1", "warning") :: rows.tail
+    val duplicate  = rows.head :: rows
+    val incomplete = rows.tail
+    val badSeverity = rows.map { row =>
+      if row.startsWith(b64Of(ruleId) + " ") then rowFor(ruleId, "1", "fatal") else row
+    }
+    val truncated = rows.map { row =>
+      if row.startsWith(b64Of(ruleId) + " ") then b64Of(ruleId) + " 1 warning" else row
+    }
+    val wrongFields = rows.map { row =>
+      if row.startsWith(b64Of(ruleId) + " ") then row + " extra" else row
+    }
+    val arms: List[(String, kyo.Maybe[String], String)] = List(
+      ("missing", Absent, "EP_CHILD_PLAN_MISSING"),
+      ("empty", Present(""), "EP_CHILD_PLAN_MISSING"),
+      ("invalid-base64", Present("!!!not-base64!!!"), "EP_CHILD_PLAN_MALFORMED"),
+      ("wrong-version", Present(faultPayload(rows, "ep-child/v1")), "EP_CHILD_PLAN_UNSUPPORTED_VERSION"),
+      ("header-only", Present(b64Of(ErrorProneChildPolicy.version)), "EP_CHILD_PLAN_INCOMPLETE_RULE_SET"),
+      ("truncated", Present(faultPayload(truncated)), "EP_CHILD_PLAN_MALFORMED"),
+      ("wrong-field-count", Present(faultPayload(wrongFields)), "EP_CHILD_PLAN_MALFORMED"),
+      ("enabled-X", Present(faultPayload(enabledX)), "EP_CHILD_PLAN_MALFORMED"),
+      ("invalid-severity", Present(faultPayload(badSeverity)), "EP_CHILD_PLAN_MALFORMED"),
+      ("unknown-rule", Present(faultPayload(unknown)), "EP_CHILD_PLAN_UNKNOWN_RULE"),
+      ("duplicate-rule", Present(faultPayload(duplicate)), "EP_CHILD_PLAN_DUPLICATE_RULE"),
+      ("incomplete-set", Present(faultPayload(incomplete)), "EP_CHILD_PLAN_INCOMPLETE_RULE_SET")
+    )
+    arms.foreach { case (name, payload, code) =>
+      val child = TestRuntime.runAsync(ErrorProneChildLauncher.launch(args, jar, Absent, payload))
+      child match
+        case Result.Success(result) =>
+          val header = result.stdoutLines.headOption.getOrElse("")
+          assertEquals(result.exitCode, ExitCodes.Usage, "arm " + name + ": " + header)
+          assert(
+            result.stdoutLines.exists(_.contains(code)),
+            "arm " + name + " missing " + code + ": " + result.stdoutLines.mkString(" | ")
+          )
+          val outcome = TestRuntime.runSync(
+            ErrorProneCommand.outcomeFromWorker(result.exitCode, result.stdoutLines, result.stderrLines)
+          )
+          assertEquals(outcome.exitCode, ExitCodes.Usage, "arm " + name + " parent outcome")
+        case other => fail("arm " + name + ": unexpected child result " + other)
+    }
+    // positive control: a complete legal payload reaches the child and is accepted
+    val valid   = b64Of(ErrorProneChildPolicy.encode(fullPlan()))
+    val okChild = TestRuntime.runAsync(ErrorProneChildLauncher.launch(args, jar, Absent, Present(valid)))
+    okChild match
+      case Result.Success(result) =>
+        assert(
+          !result.stdoutLines.headOption.getOrElse("").contains("policy-rejected"),
+          result.stdoutLines.mkString("\n")
+        )
+      case other => fail(s"positive control: unexpected child result $other")
+    end match
 
   test("E3/twins: same rule id under ErrorProne never matches JavaLint identity"):
     val ep = SemanticIdentity(
