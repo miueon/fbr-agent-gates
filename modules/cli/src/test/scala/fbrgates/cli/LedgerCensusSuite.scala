@@ -1,5 +1,6 @@
 package fbrgates.cli
 
+import com.mylocal.errorprone.ErrorProneSemanticKey
 import com.mylocal.linter.JavaLintKeyProviders
 import com.mylocal.tooling.RepoMetadata
 import fbrgates.cli.LedgerScopeError
@@ -83,7 +84,7 @@ class LedgerCensusSuite extends munit.FunSuite:
       plan,
       baselinePresent,
       baseline,
-      JavaLintKeyProviders.capabilities ++ ShapeIdentityAdapter.capabilities,
+      JavaLintKeyProviders.capabilities ++ ShapeIdentityAdapter.capabilities ++ ErrorProneSemanticKey.capability,
       enrollTerms
     )
 
@@ -426,6 +427,49 @@ class LedgerCensusSuite extends munit.FunSuite:
     assertEquals(assessment.censusIdentities.entries, Nil)
     assertEquals(assessment.gated, List(epHeuristicIdentity))
     assertEquals(assessment.reasons, Nil)
+
+  private val epPlacementIdentity: SemanticIdentity =
+    SemanticIdentity(
+      EngineId.ErrorProne,
+      "no-misplaced-owned-exception",
+      ":backend:fixtures",
+      List(KeyComponent("type", "app.probe.TopLevelException"), KeyComponent("obligation", "placement"))
+    )
+
+  private val epErrorCodeIdentity: SemanticIdentity =
+    SemanticIdentity(
+      EngineId.ErrorProne,
+      "no-owned-exception-without-errorcode",
+      ":backend:fixtures",
+      List(KeyComponent("type", "app.probe.TopLevelException"), KeyComponent("obligation", "errorcode"))
+    )
+
+  test("owned-exception identities enroll with Stable capability while heuristic stays gated"):
+    val terms = EnrollTerm
+      .parseAll(
+        List(
+          "error-prone:no-misplaced-owned-exception",
+          "error-prone:no-owned-exception-without-errorcode",
+          "error-prone:NO_IMPERATIVE_FOR_LOOPS"
+        )
+      )
+      .getOrElse(fail("terms must parse"))
+    val results = List(
+      (EngineId.AstGrep, completed(Nil)),
+      (
+        EngineId.ErrorProne,
+        completed(List(finding(epPlacementIdentity), finding(epErrorCodeIdentity), finding(epHeuristicIdentity)))
+      )
+    )
+    val assessment = assessWithTerms(results, planWithServiceEnabled(true), false, IdentitySet.empty, terms)
+    assert(assessment.isComplete, assessment.reasons.mkString("; "))
+    assertEquals(assessment.censusIdentities.entries.toSet, Set(epPlacementIdentity, epErrorCodeIdentity))
+    assertEquals(assessment.gated, List(epHeuristicIdentity))
+    assertEquals(assessment.unenrollable, Nil)
+    assertEquals(assessment.reasons, Nil)
+    val defaultTerms = assessWithTerms(results, planWithServiceEnabled(true), false, IdentitySet.empty, Nil)
+    assertEquals(defaultTerms.censusIdentities.entries.toSet, Set(epPlacementIdentity, epErrorCodeIdentity))
+    assertEquals(defaultTerms.gated, List(epHeuristicIdentity))
 
   test("warning-kind diagnostics do not block completeness while error-kind diagnostics do"):
     val warningOnly = assess(

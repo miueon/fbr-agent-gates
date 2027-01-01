@@ -7,6 +7,7 @@ import com.google.errorprone.{BugPattern, VisitorState}
 import com.sun.source.tree.ClassTree
 import kyo.{Maybe, Present}
 
+import java.nio.file.Paths
 import javax.lang.model.`type`.DeclaredType
 import javax.lang.model.element.{Element, ElementKind, Modifier, PackageElement, TypeElement}
 import scala.collection.mutable
@@ -86,6 +87,24 @@ object OwnedException:
       !isPrivateNested(element) &&
       !isForeignModule(state) &&
       isThrowableSubtype(element)
+
+  def recordExceptionIdentity(state: VisitorState, element: Element, checkName: String): Unit =
+    try
+      element match
+        case null => ()
+        case typeElement: TypeElement =>
+          val qualified = typeElement.getQualifiedName.toString
+          if qualified.nonEmpty && !qualified.contains("<") then
+            val sourcePath =
+              Paths
+                .get(state.getPath.getCompilationUnit.getSourceFile.toUri)
+                .toAbsolutePath
+                .normalize
+                .toString
+                .replace('\\', '/')
+            ErrorProneSemanticKey.recordExceptionType(sourcePath, checkName, qualified)
+        case _ => ()
+    catch case _: Throwable => ()
 end OwnedException
 
 @BugPattern(
@@ -103,6 +122,7 @@ class NoMisplacedOwnedException extends BugChecker with BugChecker.ClassTreeMatc
   override def matchClass(tree: ClassTree, state: VisitorState): Description =
     val exceptionClass: Element = ASTHelpers.getSymbol(tree)
     if OwnedException.isOwnedException(exceptionClass, state) && !OwnedException.inExceptionPackage(exceptionClass) then
+      OwnedException.recordExceptionIdentity(state, exceptionClass, ErrorProneSemanticKey.placementCheckName)
       buildDescription(tree)
         .setMessage(
           s"owned exception '${exceptionClass.getSimpleName}' lives in package " +
@@ -130,6 +150,7 @@ class NoOwnedExceptionWithoutErrorCode extends BugChecker with BugChecker.ClassT
     val exceptionClass: Element = ASTHelpers.getSymbol(tree)
     if OwnedException.isOwnedException(exceptionClass, state) && !OwnedException.implementsErrorCode(exceptionClass)
     then
+      OwnedException.recordExceptionIdentity(state, exceptionClass, ErrorProneSemanticKey.errorCodeCheckName)
       buildDescription(tree)
         .setMessage(
           s"owned exception '${exceptionClass.getSimpleName}' does not implement core.framework.log.ErrorCode; " +

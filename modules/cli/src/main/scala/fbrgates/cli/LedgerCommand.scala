@@ -64,12 +64,12 @@ object CensusAssessment:
         reasons += s"engine ${engine.render} reported ${errorLines.size} error diagnostic(s), first: ${errorLines.head}"
     }
     val identities = results.flatMap(_._2.findings).flatMap(_.semanticIdentity.toList).distinct
-    val gated      = identities.filter(_.engine == EngineId.ErrorProne)
-    val unenrollable = identities.filterNot(gated.contains).filter { identity =>
+    def hasStableCapability(identity: SemanticIdentity): Boolean =
       Maybe.fromOption(capabilities.get((identity.engine, identity.ruleId))) match
-        case Present(KeyCapability.Stable) => false
-        case _                             => true
-    }
+        case Present(KeyCapability.Stable) => true
+        case _                             => false
+    val gated = identities.filter(identity => identity.engine == EngineId.ErrorProne && !hasStableCapability(identity))
+    val unenrollable = identities.filterNot(gated.contains).filter(identity => !hasStableCapability(identity))
     if unenrollable.nonEmpty then
       reasons += s"${unenrollable.size} provider identit(ies) have no stable capability registration and cannot be enrolled"
     if baselinePresent then
@@ -403,10 +403,11 @@ object LedgerCommand:
       "        are preserved (a filtered census can only prune, never add). Invalid terms",
       "        fail usage naming the term.",
       "",
-      "Error Prone semantic identities come from a method-regex/ordinal/filename heuristic",
-      "        that cannot establish Stable capability (issue 051 tracker gate); census",
-      "        rejects that enrollment explicitly while the findings stay enforceable by",
-      "        ordinary scans, and gated presence alone never blocks completeness.",
+      "Error Prone NO_IMPERATIVE_FOR_LOOPS identities come from a heuristic that cannot",
+      "        establish Stable capability (issue 051 tracker gate); they stay gated and",
+      "        never enroll while the findings stay enforceable by ordinary scans, and",
+      "        gated presence alone never blocks completeness. Owned-exception identities",
+      "        (placement and ErrorCode obligations) are Stable and enroll normally.",
       "",
       "Examples:",
       "  ./lint.sh ledger census",
@@ -508,7 +509,7 @@ object LedgerCommand:
             resolved.plan,
             baselinePresent,
             resolved.baseline,
-            com.mylocal.linter.JavaLintKeyProviders.capabilities ++ ShapeIdentityAdapter.capabilities,
+            com.mylocal.linter.JavaLintKeyProviders.capabilities ++ ShapeIdentityAdapter.capabilities ++ com.mylocal.errorprone.ErrorProneSemanticKey.capability,
             parsed.enroll
           )
         val proposal = LedgerProposal.proposal(baselinePresent, resolved.baseline, assessment.censusIdentities)

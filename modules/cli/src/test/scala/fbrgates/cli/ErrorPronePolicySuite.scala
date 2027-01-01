@@ -219,6 +219,19 @@ class ErrorPronePolicySuite extends munit.FunSuite:
     val other = ErrorProneSemanticKey.identityFor("NO_SYSTEM_OUT_IN_PRODUCTION", "app", afterP, 6)
     assertEquals(other, Absent)
 
+  test("exception identity is Absent when no resolved declaration was recorded"):
+    val dir    = Files.createTempDirectory("ep-exception-ambiguous")
+    val source = dir.resolve("TopLevelException.java")
+    assertEquals(
+      ErrorProneSemanticKey.exceptionIdentityFor("no-misplaced-owned-exception", ":backend:fixtures", source),
+      Absent
+    )
+    assertEquals(ErrorProneSemanticKey.exceptionIdentityFor("no-misplaced-owned-exception", " ", source), Absent)
+    assertEquals(
+      ErrorProneSemanticKey.exceptionIdentityFor("NO_IMPERATIVE_FOR_LOOPS", ":backend:fixtures", source),
+      Absent
+    )
+
   private def packagedJarForTests(): kyo.Path =
     def fromFile(candidate: java.nio.file.Path): kyo.Maybe[kyo.Path] =
       if Files.isRegularFile(candidate) then Present(kyo.Path(candidate.toString)) else Absent
@@ -417,4 +430,88 @@ public class LoopProbe {
     assertEquals(comparison.newIdentities, List(jl))
     assertEquals(comparison.retained, Nil)
     assertEquals(comparison.resolvedCandidates, List(ep))
+
+  test("exception identity binds resolved types through the real child JVM"):
+    val jar = packagedJarForTests()
+    val dir = Files.createTempDirectory("ep-exception-identity")
+    def write(relative: String, content: String): Unit =
+      val path = dir.resolve(relative)
+      Files.createDirectories(path.getParent)
+      Files.writeString(path, content)
+      ()
+    write("settings.gradle.kts", "rootProject.name = \"exception-identity-probe\"\ninclude(\"backend:fixtures\")\n")
+    write("build.gradle.kts", "// probe\n")
+    write(
+      "backend/fixtures/src/main/java/core/framework/log/ErrorCode.java",
+      "package core.framework.log;\npublic interface ErrorCode { String errorCode(); }\n"
+    )
+    write(
+      "backend/fixtures/src/main/java/app/probe/TopLevelException.java",
+      "package app.probe;\npublic class TopLevelException extends RuntimeException {\n  public TopLevelException(String message) { super(message); }\n}\n"
+    )
+    write(
+      "backend/fixtures/src/main/java/app/probe/NestedProbe.java",
+      "package app.probe;\npublic class NestedProbe {\n  static class VisibleFailure extends RuntimeException {\n    VisibleFailure(String message) { super(message); }\n  }\n}\n"
+    )
+    write(
+      "backend/fixtures/src/main/java/app/probe/NestedPrivateProbe.java",
+      "package app.probe;\npublic class NestedPrivateProbe {\n  private static class HiddenFailure extends RuntimeException {\n    HiddenFailure(String message) { super(message); }\n  }\n}\n"
+    )
+    write(
+      "backend/fixtures/src/main/java/app/probe/exception/GoodException.java",
+      "package app.probe.exception;\nimport core.framework.log.ErrorCode;\npublic class GoodException extends RuntimeException implements ErrorCode {\n  public GoodException(String message) { super(message); }\n  @Override public String errorCode() { return \"GOOD\"; }\n}\n"
+    )
+    val exceptionRules = Set("no-misplaced-owned-exception", "no-owned-exception-without-errorcode")
+    val plan = ErrorProneChildPlan(
+      ErrorProneScan.catalogRuleIds.toList.sorted.map(rule =>
+        ErrorProneChildRule(
+          rule,
+          isEnabled = true,
+          if exceptionRules.contains(rule) then Severity.Error else Severity.Warning,
+          Nil,
+          Nil
+        )
+      )
+    )
+    val payload = Present(b64Of(ErrorProneChildPolicy.encode(plan)))
+    val main    = "backend/fixtures/src/main/java"
+    val args = List(
+      s"$main/core/framework/log/ErrorCode.java",
+      s"$main/app/probe/TopLevelException.java",
+      s"$main/app/probe/NestedProbe.java",
+      s"$main/app/probe/NestedPrivateProbe.java",
+      s"$main/app/probe/exception/GoodException.java"
+    )
+    val child =
+      TestRuntime.runAsync(ErrorProneChildLauncher.launch(args, jar, Present(kyo.Path(dir.toString)), payload))
+    child match
+      case Result.Success(result) =>
+        assertEquals(
+          result.exitCode,
+          ExitCodes.FindingsAtError,
+          result.stdoutLines.mkString("\n") + result.stderrLines.mkString("\n")
+        )
+        val scan = TestRuntime.runSync(
+          ErrorProneCommand.scanWorkerResult(result.exitCode, result.stdoutLines, result.stderrLines)
+        )
+        def exceptionIdentity(rule: String, qualifiedType: String, obligation: String): SemanticIdentity =
+          SemanticIdentity(
+            EngineId.ErrorProne,
+            rule,
+            ":backend:fixtures",
+            List(KeyComponent("type", qualifiedType), KeyComponent("obligation", obligation))
+          )
+        val expected = Set(
+          exceptionIdentity("no-misplaced-owned-exception", "app.probe.TopLevelException", "placement"),
+          exceptionIdentity("no-owned-exception-without-errorcode", "app.probe.TopLevelException", "errorcode"),
+          exceptionIdentity("no-misplaced-owned-exception", "app.probe.NestedProbe.VisibleFailure", "placement"),
+          exceptionIdentity("no-owned-exception-without-errorcode", "app.probe.NestedProbe.VisibleFailure", "errorcode")
+        )
+        val identities = scan.findings.flatMap(_.semanticIdentity.toList).toSet
+        val rendered   = scan.findings.map(finding => s"${finding.file}:${finding.line} ${finding.rule}").mkString("\n")
+        assertEquals(identities, expected, rendered)
+        assert(!scan.findings.exists(_.file.contains("NestedPrivateProbe")), rendered)
+        assert(!scan.findings.exists(_.file.contains("GoodException")), rendered)
+      case other => fail(s"unexpected child result $other")
+    end match
 end ErrorPronePolicySuite

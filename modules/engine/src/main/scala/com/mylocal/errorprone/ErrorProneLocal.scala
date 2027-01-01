@@ -273,6 +273,7 @@ object ErrorProneScan:
       externalClasspathEntries: Seq[Path],
       plan: ErrorProneChildPlan
   ): ScanReport =
+    ErrorProneSemanticKey.clearRecordedExceptionTypes()
     val module          = group.request.module
     val sourceSet       = group.sourceSet
     val scannerSupplier = ScannerSupplier.fromBugCheckerClasses(selectedRules.map(_.checkerClass)*)
@@ -530,6 +531,16 @@ object ErrorProneScan:
         val scoped = child match
           case Present(c) => ErrorProneChildPolicy.inScope(c, sourcePath)
           case Absent     => false
+        val identity =
+          if rule.displayId == ErrorProneSemanticKey.placementRuleId || rule.displayId == ErrorProneSemanticKey.errorCodeRuleId
+          then
+            Maybe(diagnostic.getSource).flatMap(src =>
+              ErrorProneSemanticKey.exceptionIdentityFor(rule.displayId, modulePath, Paths.get(src.toUri))
+            )
+          else
+            Maybe(diagnostic.getSource).flatMap(src =>
+              ErrorProneSemanticKey.identityFor(rule.displayId, modulePath, Paths.get(src.toUri), line)
+            )
         if !enabled || !scoped then
           Result.succeed(
             LintFinding(
@@ -549,13 +560,11 @@ object ErrorProneScan:
               line = line,
               rule = rule.displayId,
               message = message,
-              severity = Severity.Warning
+              severity = Severity.Warning,
+              semanticIdentity = identity
             )
           )
         else
-          val identity = Maybe(diagnostic.getSource).flatMap(src =>
-            ErrorProneSemanticKey.identityFor(rule.displayId, modulePath, Paths.get(src.toUri), line)
-          )
           Result.succeed(
             LintFinding(
               file = sourcePath,
