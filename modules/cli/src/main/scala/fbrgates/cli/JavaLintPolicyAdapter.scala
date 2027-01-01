@@ -18,6 +18,9 @@ object JavaLintPolicyAdapter:
         containerMapPostfix = directiveOf(resolved, "mappostfix"),
         pluralExceptions = pluralExceptionsOf(resolved),
         schedulerAccessors = schedulerAccessorsOf(resolved),
+        forbiddenJavaSuffixes = forbiddenJavaSuffixesOf(resolved),
+        forbiddenSerializedSuffixes = forbiddenSerializedSuffixesOf(resolved),
+        auditGroups = auditGroupsOf(resolved),
         subcheckSeverities = subcheckSeveritiesOf(ruleId, resolved)
       )
     }.toMap
@@ -28,8 +31,7 @@ object JavaLintPolicyAdapter:
       .fromOption(resolved.options.get("staticpostfixes"))
       .flatMap {
         case TypedOptionValue.Postfixes(words) => Present(words)
-        case TypedOptionValue.Directive(_)     => Absent
-        case TypedOptionValue.SegmentMap(_)    => Absent
+        case _                                 => Absent
       }
 
   private def directiveOf(resolved: ResolvedRule, key: String): Maybe[String] =
@@ -37,8 +39,7 @@ object JavaLintPolicyAdapter:
       .fromOption(resolved.options.get(key))
       .flatMap {
         case TypedOptionValue.Directive(value) => Present(value)
-        case TypedOptionValue.Postfixes(_)     => Absent
-        case TypedOptionValue.SegmentMap(_)    => Absent
+        case _                                 => Absent
       }
 
   private def pluralExceptionsOf(resolved: ResolvedRule): Maybe[Set[String]] =
@@ -46,8 +47,7 @@ object JavaLintPolicyAdapter:
       .fromOption(resolved.options.get("pluralexceptions"))
       .flatMap {
         case TypedOptionValue.Postfixes(words) => Present(words.map(_.toLowerCase))
-        case TypedOptionValue.Directive(_)     => Absent
-        case TypedOptionValue.SegmentMap(_)    => Absent
+        case _                                 => Absent
       }
 
   private def schedulerAccessorsOf(resolved: ResolvedRule): Maybe[Set[String]] =
@@ -55,8 +55,31 @@ object JavaLintPolicyAdapter:
       .fromOption(resolved.options.get("scheduleraccessors"))
       .flatMap {
         case TypedOptionValue.Postfixes(words) => Present(words)
-        case TypedOptionValue.Directive(_)     => Absent
-        case TypedOptionValue.SegmentMap(_)    => Absent
+        case _                                 => Absent
+      }
+
+  private def forbiddenJavaSuffixesOf(resolved: ResolvedRule): Maybe[Set[String]] =
+    Maybe
+      .fromOption(resolved.options.get("forbiddensuffixes"))
+      .flatMap {
+        case TypedOptionValue.Postfixes(words) => Present(words)
+        case _                                 => Absent
+      }
+
+  private def forbiddenSerializedSuffixesOf(resolved: ResolvedRule): Maybe[Set[String]] =
+    Maybe
+      .fromOption(resolved.options.get("forbiddenserializedsuffixes"))
+      .flatMap {
+        case TypedOptionValue.Postfixes(words) => Present(words)
+        case _                                 => Absent
+      }
+
+  private def auditGroupsOf(resolved: ResolvedRule): Maybe[List[(String, String)]] =
+    Maybe
+      .fromOption(resolved.options.get("auditgroups"))
+      .flatMap {
+        case TypedOptionValue.AuditGroups(groups) => Present(groups)
+        case _                                    => Absent
       }
 
   private def configuredSeverityOf(severity: Severity): ConfiguredSeverity =

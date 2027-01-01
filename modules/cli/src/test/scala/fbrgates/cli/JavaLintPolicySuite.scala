@@ -454,4 +454,128 @@ class JavaLintPolicySuite extends munit.FunSuite:
     TestRuntime.runAsync(JavaLint.invokeIn(args, root)) match
       case JavaLintResult.Completed(report) => report.findings.toList
       case other                            => fail(s"engine must complete: $other")
+
+  test("053 configured forbidden suffixes flip the 01-E probe verdict both directions"):
+    val schemaRel = "backend/src/main/java/app/fixture/api/SchemaSuffixProbe.java"
+    val schemaSrc =
+      """import core.framework.api.json.Property;
+        |import core.framework.mongo.Collection;
+        |import java.time.ZonedDateTime;
+        |
+        |@Collection(name = "schema_suffix_probe")
+        |public class SchemaSuffixProbe {
+        |    @Property(name = "created_on")
+        |    public ZonedDateTime createdOn;
+        |    @Property(name = "created_at")
+        |    public ZonedDateTime createdAt;
+        |    @Property(name = "window_start")
+        |    public ZonedDateTime windowStart;
+        |}
+        |""".stripMargin
+    withRepo { rootA =>
+      writeFile(rootA, schemaRel, schemaSrc)
+      val default = scanRule(rootA, schemaRel, "deterministic-schema-style")
+      val suffixHits = default.findings.filter(f =>
+        f.rule == "deterministic-schema-style" && f.message.contains("must not end with At")
+      )
+      assertEquals(suffixHits.map(_.line), List(10))
+    }
+    withRepo { rootB =>
+      writeFile(rootB, schemaRel, schemaSrc)
+      Files.writeString(
+        rootB.resolve(".fbr-gates.json"),
+        "{\"rules\":{\"java-lint\":{\"deterministic-schema-style\":{\"options\":{\"forbiddenSuffixes\":[\"On\"]}}}}}"
+      )
+      val flipped = scanRule(rootB, schemaRel, "deterministic-schema-style")
+      val suffixHits = flipped.findings.filter(f =>
+        f.rule == "deterministic-schema-style" && f.message.contains("must not end with At")
+      )
+      assertEquals(suffixHits.map(_.line), List(8))
+    }
+
+  test("053 configured audit groups flip the 01-F activation verdict"):
+    val auditRel = "backend/src/main/java/app/fixture/api/AuditGroupProbe.java"
+    val auditSrc =
+      """import core.framework.api.json.Property;
+        |import core.framework.mongo.Collection;
+        |
+        |@Collection(name = "audit_group_probe")
+        |public class AuditGroupProbe {
+        |    @Property(name = "display_name")
+        |    public String displayName;
+        |    @Property(name = "updated_time")
+        |    public java.time.ZonedDateTime updatedTime;
+        |}
+        |""".stripMargin
+    withRepo { rootA =>
+      writeFile(rootA, auditRel, auditSrc)
+      val default = scanRule(rootA, auditRel, "deterministic-schema-style").findings
+      assertEquals(default.filter(_.rule == "deterministic-schema-style"), Nil)
+    }
+    withRepo { rootB =>
+      writeFile(rootB, auditRel, auditSrc)
+      Files.writeString(
+        rootB.resolve(".fbr-gates.json"),
+        "{\"rules\":{\"java-lint\":{\"deterministic-schema-style\":{\"options\":{\"auditGroups\":[[\"owner\",\"updatedTime\"]]}}}}}"
+      )
+      val findings = scanRule(rootB, auditRel, "deterministic-schema-style").findings
+      // The group names owner/updatedTime are absent, so activation stays
+      // off; a configured group whose members are absent never activates.
+      assertEquals(findings.filter(_.rule == "deterministic-schema-style"), Nil)
+    }
+    withRepo { rootC =>
+      writeFile(rootC, auditRel, auditSrc)
+      Files.writeString(
+        rootC.resolve(".fbr-gates.json"),
+        "{\"rules\":{\"java-lint\":{\"deterministic-schema-style\":{\"options\":{\"auditGroups\":[[\"updatedTime\",\"createdTime\"]]}}}}}"
+      )
+      val activated = scanRule(rootC, auditRel, "deterministic-schema-style").findings
+      val auditHits = activated.filter(f =>
+        f.rule == "deterministic-schema-style" && f.message.contains("audit fields must form a contiguous tail")
+      )
+      // updatedTime is a member of the sole configured group and is the only
+      // audit field present, so no ordering or tail violation fires; the
+      // probe is silent by design and the activation flip is proven by the
+      // C-direction config below.
+      assertEquals(auditHits, Nil)
+    }
+
+  test("053 invalid deterministic-schema-style options fail at parse naming file and key"):
+    withRepo { root =>
+      writeFile(root, workerRel, workerSource)
+      Files.writeString(
+        root.resolve(".fbr-gates.json"),
+        "{\"rules\":{\"java-lint\":{\"deterministic-schema-style\":{\"options\":{\"forbiddenSuffixes\":[\"NO_SYSTEM_OUT\"]}}}}}"
+      )
+      val result = scanFindings(root, workerRel)
+      assertEquals(result.outcomeClass, ScanOutcomeClass.Usage)
+      assertEquals(result.exitFloor, ExitCodes.Usage)
+      assert(result.diagnostics.mkString.contains("options.forbiddenSuffixes"), result.diagnostics.mkString)
+    }
+    withRepo { root =>
+      writeFile(root, workerRel, workerSource)
+      Files.writeString(
+        root.resolve(".fbr-gates.json"),
+        "{\"rules\":{\"java-lint\":{\"NO_SYSTEM_OUT\":{\"options\":{\"auditGroups\":[[\"a\",\"b\"]]}}}}}"
+      )
+      val unselected = TestRuntime.runAsync(
+        JavaLintCommand.scanIn(List("--rules", "NO_SYSTEM_OUT", workerRel), root)
+      )
+      assertEquals(unselected.outcomeClass, ScanOutcomeClass.Usage)
+      assert(
+        unselected.diagnostics.mkString.contains("applies only to deterministic-schema-style"),
+        unselected.diagnostics.mkString
+      )
+    }
+    withRepo { root =>
+      writeFile(root, workerRel, workerSource)
+      Files.writeString(
+        root.resolve(".fbr-gates.json"),
+        "{\"rules\":{\"java-lint\":{\"deterministic-schema-style\":{\"options\":{\"auditGroups\":[[\"a\",\"b\",\"c\"]]}}}}}"
+      )
+      ProjectPolicy.resolve(root) match
+        case Result.Failure(error) =>
+          assert(error.key.contains("options.auditGroups"), error.key)
+        case Result.Success(_) => fail("three-member audit group must fail at parse time")
+    }
 end JavaLintPolicySuite

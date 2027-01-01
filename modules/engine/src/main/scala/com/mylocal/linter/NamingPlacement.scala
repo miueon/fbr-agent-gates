@@ -93,13 +93,19 @@ object NamingPlacementRules:
         // the default forbids At/_at and recommends Time/_time). Temporal
         // fields must not end with At (Java name) or _at (serialized name);
         // business names such as windowStart or updatedTimeFrom are allowed.
-        val forbiddenJavaSuffix       = "At"
-        val forbiddenSerializedSuffix = "_at"
+        // 01-F activation: with no configured audit groups the predicate stays
+        // the landed createdTime/updatedTime names; with configured groups the
+        // rule activates when any group member ending in Time is present.
+        val schemaBinding = Maybe.fromOption(context.bindings.get("deterministic-schema-style"))
+        val forbiddenJavaSuffixes =
+          schemaBinding.flatMap(_.forbiddenJavaSuffixes).getOrElse(Set("At"))
+        val forbiddenSerializedSuffixes =
+          schemaBinding.flatMap(_.forbiddenSerializedSuffixes).getOrElse(Set("_at"))
         fields.foreach { field =>
           val temporal = isInstantField(field)
           if temporal then
             field.getVariables.asScala
-              .filter(_.getNameAsString.endsWith(forbiddenJavaSuffix))
+              .filter(variable => forbiddenJavaSuffixes.exists(variable.getNameAsString.endsWith))
               .foreach(variable =>
                 report(variable, "instant-bearing schema field must not end with At; use Time instead")
               )
@@ -113,21 +119,27 @@ object NamingPlacementRules:
                   report(annotation, "DTO @Property name must be snake_case")
                 if (mongoField || column) && !snake(name) then
                   report(annotation, "@Field/@Column name must be snake_case")
-                if temporal && name.endsWith(forbiddenSerializedSuffix) then
+                if temporal && forbiddenSerializedSuffixes.exists(name.endsWith) then
                   report(annotation, "instant-bearing serialized field name must not end with _at; use _time instead")
               }
           }
         }
         // 01-F: audit-tail ordering, active only when an audit time field is
         // present. Present audit fields (createdBy/createdTime/updatedBy/
-        // updatedTime by Java name) must form a contiguous tail of the
-        // non-static fields, creation group before update group; members are
-        // optional and unordered within each group.
-        val auditCreation = Set("createdBy", "createdTime")
-        val auditUpdate   = Set("updatedBy", "updatedTime")
-        val auditNames    = auditCreation ++ auditUpdate
-        val fieldNames    = fields.flatMap(_.getVariables.asScala.map(_.getNameAsString))
-        val hasAuditTime  = fieldNames.exists(name => name == "createdTime" || name == "updatedTime")
+        // updatedTime by Java name, or the configured groups) must form a
+        // contiguous tail of the non-static fields, creation group before
+        // update group; members are optional and unordered within each group.
+        val configuredGroups =
+          schemaBinding
+            .flatMap(_.auditGroups)
+            .getOrElse(List(("createdBy", "createdTime"), ("updatedBy", "updatedTime")))
+        val auditGroups = configuredGroups.map { case (by, time) => Set(by, time) }
+        val auditNames  = auditGroups.flatten.toSet
+        val fieldNames  = fields.flatMap(_.getVariables.asScala.map(_.getNameAsString))
+        val hasAuditTime =
+          if schemaBinding.flatMap(_.auditGroups).isDefined then
+            fieldNames.exists(name => auditNames.contains(name) && name.endsWith("Time"))
+          else fieldNames.exists(name => name == "createdTime" || name == "updatedTime")
         if hasAuditTime then
           val firstAudit = fieldNames.indexWhere(auditNames.contains)
           val lastAudit  = fieldNames.lastIndexWhere(auditNames.contains)
@@ -142,17 +154,30 @@ object NamingPlacementRules:
                 )
               )
           }
-          val creationIndexes = fieldNames.zipWithIndex.collect { case (name, i) if auditCreation.contains(name) => i }
-          val updateIndexes   = fieldNames.zipWithIndex.collect { case (name, i) if auditUpdate.contains(name) => i }
-          if creationIndexes.nonEmpty && updateIndexes.nonEmpty && updateIndexes.min < creationIndexes.max then
-            val offender  = fieldNames(updateIndexes.min)
-            val fieldNode = fields.find(_.getVariables.asScala.exists(_.getNameAsString == offender))
+          val groupIndexes = auditGroups.map { group =>
+            fieldNames.zipWithIndex.collect { case (name, i) if group.contains(name) => i }
+          }
+          val offenderOpt = groupIndexes.indices.find { later =>
+            val earlier = groupIndexes.take(later)
+            groupIndexes(later).exists(laterMin =>
+              earlier.exists { earlierIndexes =>
+                earlierIndexes.exists(earlierMax => laterMin < earlierMax)
+              }
+            )
+          }
+          offenderOpt.foreach { offenderGroup =>
+            val offenderIndexes = groupIndexes(offenderGroup)
+            val offender        = fieldNames(offenderIndexes.min)
+            val fieldNode       = fields.find(_.getVariables.asScala.exists(_.getNameAsString == offender))
+            val groupLabels     = auditGroups.map(_.mkString("/")).mkString(" before ")
             fieldNode.foreach(field =>
               report(
                 field,
-                "audit ordering: creation group (createdBy/createdTime) must precede update group (updatedBy/updatedTime); '" + offender + "' appears before a creation field"
+                "audit ordering: creation group (" + groupLabels + ") must precede update group; '" + offender +
+                  "' appears before an earlier group's field"
               )
             )
+          }
         end if
       end if
       owner.getFields.asScala.toSeq.sliding(2).foreach {

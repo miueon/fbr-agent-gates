@@ -28,6 +28,7 @@ enum TypedOptionValue:
   case Postfixes(words: Set[String])
   case Directive(value: String)
   case SegmentMap(entries: Map[String, String])
+  case AuditGroups(groups: List[(String, String)])
 
 final case class ProjectPolicyError(file: Path, key: String, message: String):
   def render: String = s"fbr-gates: invalid project policy in $file [${key}]: $message"
@@ -204,6 +205,7 @@ object ProjectPolicy:
   private val serviceNamingRuleId                  = "service-owner-naming-grammar"
   private val messageContractRuleId                = "shape-kafka-impl-forbid-message-contract-definitions"
   private val misspelledSegmentRuleId              = "shape-forbid-misspelled-package-segment"
+  private val deterministicSchemaRuleId            = "deterministic-schema-style"
   private val severityDirectiveValues: Set[String] = Set("error", "warning", "off")
 
   private def typedOption(
@@ -285,6 +287,18 @@ object ProjectPolicy:
             )
           )
         else wordListOption(file, key, rawKey, value)
+      case "forbiddensuffixes" | "forbiddenserializedsuffixes" =>
+        if ruleId != deterministicSchemaRuleId then
+          Result.fail(
+            ProjectPolicyError(file, key, s"option '$rawKey' applies only to $deterministicSchemaRuleId")
+          )
+        else suffixListOption(file, key, rawKey, value)
+      case "auditgroups" =>
+        if ruleId != deterministicSchemaRuleId then
+          Result.fail(
+            ProjectPolicyError(file, key, s"option '$rawKey' applies only to $deterministicSchemaRuleId")
+          )
+        else auditGroupsOption(file, key, rawKey, value)
       case "implscope" =>
         if ruleId != messageContractRuleId then
           Result.fail(
@@ -360,6 +374,88 @@ object ProjectPolicy:
         Result.fail(ProjectPolicyError(file, key, s"option '$rawKey' must be an array of strings"))
     end match
   end wordListOption
+
+  private def suffixListOption(
+      file: Path,
+      key: String,
+      rawKey: String,
+      value: Structure.Value
+  ): Result[ProjectPolicyError, TypedOptionValue] =
+    value match
+      case Structure.Value.Sequence(elements) =>
+        val words = elements.toList.map {
+          case Structure.Value.Str(word) => Present(word)
+          case _                         => Absent: Maybe[String]
+        }
+        if words.exists(_.isEmpty) then
+          Result.fail(ProjectPolicyError(file, key, s"option '$rawKey' entries must be strings"))
+        else
+          val vocab = words.flatMap(_.toList).toSet
+          if vocab.exists(word => !word.matches("_?[A-Za-z][A-Za-z0-9]*")) then
+            Result.fail(
+              ProjectPolicyError(file, key, s"option '$rawKey' entries must be suffix-shaped words")
+            )
+          else Result.succeed(TypedOptionValue.Postfixes(vocab))
+      case _ =>
+        Result.fail(ProjectPolicyError(file, key, s"option '$rawKey' must be an array of strings"))
+    end match
+  end suffixListOption
+
+  private def auditGroupsOption(
+      file: Path,
+      key: String,
+      rawKey: String,
+      value: Structure.Value
+  ): Result[ProjectPolicyError, TypedOptionValue] =
+    value match
+      case Structure.Value.Sequence(elements) =>
+        val groups = elements.toList.map {
+          case Structure.Value.Sequence(pair) =>
+            val members = pair.toList.map {
+              case Structure.Value.Str(word) => Present(word)
+              case _                         => Absent: Maybe[String]
+            }
+            if members.exists(_.isEmpty) then Absent: Maybe[(String, String)]
+            else
+              members.flatMap(_.toList) match
+                case List(byName, timeName) => Present((byName, timeName))
+                case _                      => Absent
+              end match
+          case _ => Absent: Maybe[(String, String)]
+        }
+        if groups.exists(_.isEmpty) then
+          Result.fail(
+            ProjectPolicyError(
+              file,
+              key,
+              s"option '$rawKey' entries must be two-string arrays [by, time] of identifier-shaped words"
+            )
+          )
+        else
+          val pairs = groups.flatMap(_.toList)
+          if pairs.isEmpty then
+            Result.fail(
+              ProjectPolicyError(file, key, s"option '$rawKey' must contain at least one audit group")
+            )
+          else
+            val names = pairs.flatMap(pair => List(pair._1, pair._2)).toSet
+            if names.exists(name => !name.matches("[a-z][A-Za-z0-9]*")) then
+              Result.fail(
+                ProjectPolicyError(
+                  file,
+                  key,
+                  s"option '$rawKey' entries must be two-string arrays [by, time] of identifier-shaped words"
+                )
+              )
+            else Result.succeed(TypedOptionValue.AuditGroups(pairs))
+          end if
+        end if
+      case _ =>
+        Result.fail(
+          ProjectPolicyError(file, key, s"option '$rawKey' must be an array of two-string arrays")
+        )
+    end match
+  end auditGroupsOption
 
   private def segmentMapOption(
       file: Path,
@@ -469,7 +565,10 @@ object ProjectPolicy:
           "pathseverity",
           "pluralexceptions",
           "scheduleraccessors",
-          "staticnamespaceseverity"
+          "staticnamespaceseverity",
+          "forbiddensuffixes",
+          "forbiddenserializedsuffixes",
+          "auditgroups"
         )
       case EngineId.ErrorProne => Set("enabled", "severity", "include", "exclude")
 
