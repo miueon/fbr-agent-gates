@@ -33,11 +33,13 @@ object JavaLintKeyProviders:
   val serviceOwnerNamingGrammarRuleId: String  = "service-owner-naming-grammar"
   val containerTypePostfixNamingRuleId: String = "container-type-postfix-naming"
   val sharedResponseDeclarationRuleId: String  = "webservice-shared-response-declaration"
+  val deterministicSchemaStyleRuleId: String   = "deterministic-schema-style"
 
   val capabilities: Map[(EngineId, String), KeyCapability] = Map(
     (EngineId.JavaLint, serviceOwnerNamingGrammarRuleId)  -> KeyCapability.Stable,
     (EngineId.JavaLint, containerTypePostfixNamingRuleId) -> KeyCapability.Stable,
-    (EngineId.JavaLint, sharedResponseDeclarationRuleId)  -> KeyCapability.Stable
+    (EngineId.JavaLint, sharedResponseDeclarationRuleId)  -> KeyCapability.Stable,
+    (EngineId.JavaLint, deterministicSchemaStyleRuleId)   -> KeyCapability.Stable
   )
 
   def enroll(finding: LintFinding, module: String): Result[EnrollmentError, SemanticIdentity] =

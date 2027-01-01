@@ -2,7 +2,7 @@ package fbrgates.cli
 
 import com.mylocal.linter.{JavaLint, JavaLintKeyProviders, JavaLintResult}
 import fbrgates.rules.{EngineId, KeyCapability, Severity}
-import kyo.{Maybe, Present, Result}
+import kyo.{Absent, Maybe, Present, Result}
 
 import java.nio.file.{Files, Path}
 
@@ -577,5 +577,157 @@ class JavaLintPolicySuite extends munit.FunSuite:
         case Result.Failure(error) =>
           assert(error.key.contains("options.auditGroups"), error.key)
         case Result.Success(_) => fail("three-member audit group must fail at parse time")
+    }
+  test("063 deterministic-schema-style 01-E and 01-F arms carry Stable identities independent of line movement"):
+    val probeRel = "backend/src/main/java/app/fixture/api/IdentityProbe.java"
+    val probeSrc =
+      """package app.fixture.api;
+        |
+        |import core.framework.api.json.Property;
+        |import core.framework.mongo.Collection;
+        |import java.time.ZonedDateTime;
+        |
+        |@Collection(name = "identity_probe")
+        |public class IdentityProbe {
+        |    @Property(name = "created_at")
+        |    public ZonedDateTime createdAt;
+        |    @Property(name = "updated_by")
+        |    public String updatedBy;
+        |    @Property(name = "display_name")
+        |    public String displayName;
+        |    @Property(name = "created_by")
+        |    public String createdBy;
+        |    @Property(name = "created_time")
+        |    public ZonedDateTime createdTime;
+        |    @Property(name = "updated_time")
+        |    public ZonedDateTime updatedTime;
+        |}
+        |""".stripMargin
+    def rendered(finding: Finding): List[String] =
+      finding.semanticIdentity match
+        case Present(identity) => identity.components.map(component => component.name + "=" + component.value)
+        case Absent            => Nil
+    def byMessage(root: Path, rel: String, fragment: String): Finding =
+      scanRule(root, rel, "deterministic-schema-style").findings
+        .find(f => f.rule == "deterministic-schema-style" && f.message.contains(fragment))
+        .getOrElse(fail("missing finding containing: " + fragment))
+    withRepo { root =>
+      writeFile(root, probeRel, probeSrc)
+      val javaArm = byMessage(root, probeRel, "must not end with At; use Time instead")
+      assertEquals(
+        rendered(javaArm),
+        List("field=createdAt", "subcheck=01-e-java", "type=app.fixture.api.IdentityProbe")
+      )
+      val serializedArm = byMessage(root, probeRel, "must not end with _at")
+      assertEquals(
+        rendered(serializedArm),
+        List("field=createdAt", "subcheck=01-e-serialized", "type=app.fixture.api.IdentityProbe")
+      )
+      val tailArm = byMessage(root, probeRel, "contiguous tail")
+      assertEquals(
+        rendered(tailArm),
+        List("field=displayName", "subcheck=01-f-tail", "type=app.fixture.api.IdentityProbe")
+      )
+      val orderingArm = byMessage(root, probeRel, "audit ordering")
+      assertEquals(
+        rendered(orderingArm),
+        List("field=updatedBy", "subcheck=01-f-ordering", "type=app.fixture.api.IdentityProbe")
+      )
+      val before = List(javaArm, serializedArm, tailArm, orderingArm).map(_.semanticIdentity)
+      writeFile(root, probeRel, "// shifted\n\n" + probeSrc)
+      val moved = List(
+        byMessage(root, probeRel, "must not end with At; use Time instead").semanticIdentity,
+        byMessage(root, probeRel, "must not end with _at").semanticIdentity,
+        byMessage(root, probeRel, "contiguous tail").semanticIdentity,
+        byMessage(root, probeRel, "audit ordering").semanticIdentity
+      )
+      assertEquals(moved, before)
+      val otherRel = "backend/src/main/java/app/fixture/api/OtherIdentityProbe.java"
+      writeFile(root, otherRel, probeSrc.replace("IdentityProbe", "OtherIdentityProbe"))
+      val otherJava = byMessage(root, otherRel, "must not end with At; use Time instead")
+      assert(otherJava.semanticIdentity != javaArm.semanticIdentity)
+      assertEquals(
+        rendered(otherJava),
+        List("field=createdAt", "subcheck=01-e-java", "type=app.fixture.api.OtherIdentityProbe")
+      )
+    }
+
+  test("063 configured suffixes and audit groups keep the deterministic identity component shape"):
+    val probeRel = "backend/src/main/java/app/fixture/api/ConfiguredIdentityProbe.java"
+    val probeSrc =
+      """package app.fixture.api;
+        |
+        |import core.framework.api.json.Property;
+        |import core.framework.mongo.Collection;
+        |import java.time.ZonedDateTime;
+        |
+        |@Collection(name = "configured_identity_probe")
+        |public class ConfiguredIdentityProbe {
+        |    @Property(name = "created_on")
+        |    public ZonedDateTime createdOn;
+        |    @Property(name = "updated_by")
+        |    public String updatedBy;
+        |    @Property(name = "display_name")
+        |    public String displayName;
+        |    @Property(name = "created_by")
+        |    public String createdBy;
+        |    @Property(name = "created_time")
+        |    public ZonedDateTime createdTime;
+        |    @Property(name = "updated_time")
+        |    public ZonedDateTime updatedTime;
+        |}
+        |""".stripMargin
+    withRepo { root =>
+      writeFile(root, probeRel, probeSrc)
+      Files.writeString(
+        root.resolve(".fbr-gates.json"),
+        "{\"rules\":{\"java-lint\":{\"deterministic-schema-style\":{\"options\":{\"forbiddenSuffixes\":[\"On\"],\"forbiddenSerializedSuffixes\":[\"_on\"],\"auditGroups\":[[\"createdBy\",\"createdTime\"],[\"updatedBy\",\"updatedTime\"]]}}}}}"
+      )
+      val findings = scanRule(root, probeRel, "deterministic-schema-style").findings
+      def components(fragment: String): List[String] =
+        findings
+          .find(f => f.rule == "deterministic-schema-style" && f.message.contains(fragment))
+          .map(f =>
+            f.semanticIdentity match
+              case Present(identity) => identity.components.map(c => c.name + "=" + c.value)
+              case Absent            => Nil
+          )
+          .getOrElse(fail("missing finding containing: " + fragment))
+      assertEquals(
+        components("must not end with At"),
+        List("field=createdOn", "subcheck=01-e-java", "type=app.fixture.api.ConfiguredIdentityProbe")
+      )
+      assertEquals(
+        components("must not end with _at"),
+        List("field=createdOn", "subcheck=01-e-serialized", "type=app.fixture.api.ConfiguredIdentityProbe")
+      )
+      assertEquals(
+        components("contiguous tail"),
+        List("field=displayName", "subcheck=01-f-tail", "type=app.fixture.api.ConfiguredIdentityProbe")
+      )
+    }
+
+  test("063 non-01E/01F deterministic arms remain identity-less"):
+    val probeRel = "backend/src/main/java/app/fixture/api/BadCollectionProbe.java"
+    val probeSrc =
+      """package app.fixture.api;
+        |
+        |import core.framework.api.json.Property;
+        |import core.framework.mongo.Collection;
+        |
+        |@Collection(name = "BadName")
+        |public class BadCollectionProbe {
+        |    @Property(name = "plain_name")
+        |    public String plainName;
+        |}
+        |""".stripMargin
+    withRepo { root =>
+      writeFile(root, probeRel, probeSrc)
+      val findings = scanRule(root, probeRel, "deterministic-schema-style").findings
+      val hits = findings.filter(f =>
+        f.rule == "deterministic-schema-style" && f.message.contains("Mongo collection name must be snake_case")
+      )
+      assertEquals(hits.size, 1)
+      assertEquals(hits.head.semanticIdentity, Absent)
     }
 end JavaLintPolicySuite

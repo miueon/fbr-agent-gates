@@ -591,6 +591,78 @@ class LedgerCensusSuite extends munit.FunSuite:
     assertEquals(assessment.unenrollable, List(unregistered))
     assertEquals(assessment.censusIdentities.entries, Nil)
 
+  test("deterministic-schema-style Absent identities never block completeness and Stable arms enroll by subcheck term"):
+    val absentFinding =
+      Finding(
+        file = "src/SchemaProbe.java",
+        line = 3,
+        span = Absent,
+        rule = "deterministic-schema-style",
+        severity = Severity.Error,
+        engine = EngineId.JavaLint,
+        message = "probe",
+        witness = "probe@deterministic-schema-style",
+        semanticIdentity = Absent
+      )
+    def schemaIdentity(subcheck: String, fieldName: String): SemanticIdentity =
+      SemanticIdentity(
+        EngineId.JavaLint,
+        "deterministic-schema-style",
+        ":adhoc",
+        List(
+          KeyComponent("field", fieldName),
+          KeyComponent("subcheck", subcheck),
+          KeyComponent("type", "app.fixture.api.SchemaProbe")
+        )
+      )
+    val arms = List(
+      schemaIdentity("01-e-java", "createdAt"),
+      schemaIdentity("01-e-serialized", "createdAt"),
+      schemaIdentity("01-f-tail", "displayName"),
+      schemaIdentity("01-f-ordering", "updatedBy")
+    )
+    val absentOnly = assess(
+      List(
+        (EngineId.AstGrep, completed(Nil)),
+        (EngineId.JavaLint, completed(List(absentFinding))),
+        (EngineId.ErrorProne, completed(Nil))
+      ),
+      planWithServiceEnabled(true),
+      baselinePresent = false,
+      baseline = IdentitySet.empty
+    )
+    assert(absentOnly.isComplete, absentOnly.reasons.mkString("; "))
+    assertEquals(absentOnly.reasons, Nil)
+    assertEquals(absentOnly.censusIdentities.entries, Nil)
+    val terms = List("01-e-java", "01-e-serialized", "01-f-tail", "01-f-ordering").map(subcheck =>
+      EnrollTerm(EngineId.JavaLint, "deterministic-schema-style", Present(subcheck))
+    )
+    val enrolled = assessWithTerms(
+      List(
+        (EngineId.AstGrep, completed(Nil)),
+        (EngineId.JavaLint, completed(absentFinding :: arms.map(finding))),
+        (EngineId.ErrorProne, completed(Nil))
+      ),
+      planWithServiceEnabled(true),
+      baselinePresent = false,
+      baseline = IdentitySet.empty,
+      terms
+    )
+    assert(enrolled.isComplete, enrolled.reasons.mkString("; "))
+    assertEquals(enrolled.censusIdentities.entries.toSet, arms.toSet)
+    val tailOnly = assessWithTerms(
+      List(
+        (EngineId.AstGrep, completed(Nil)),
+        (EngineId.JavaLint, completed(arms.map(finding))),
+        (EngineId.ErrorProne, completed(Nil))
+      ),
+      planWithServiceEnabled(true),
+      baselinePresent = false,
+      baseline = IdentitySet.empty,
+      List(EnrollTerm(EngineId.JavaLint, "deterministic-schema-style", Present("01-f-tail")))
+    )
+    assertEquals(tailOnly.censusIdentities.entries, List(schemaIdentity("01-f-tail", "displayName")))
+
   test("disabled baseline rule coverage invalidates prune completeness"):
     val assessment = assess(
       List(

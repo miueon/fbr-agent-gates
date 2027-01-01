@@ -57,8 +57,14 @@ final case class ContainerNamingMatch(
 object NamingPlacementRules:
   val scanDeterministicSchemaStyle: RuleScan = (context, fileIndex, _) =>
     val hits = mutable.ArrayBuffer.empty[LintFinding]
-    def report(node: Node, invariant: String): Unit =
-      hits += LintFinding(context.displayPath, lineOf(node), "deterministic-schema-style", invariant)
+    def report(node: Node, invariant: String, identity: Maybe[SemanticIdentity] = Absent): Unit =
+      hits += LintFinding(
+        context.displayPath,
+        lineOf(node),
+        "deterministic-schema-style",
+        invariant,
+        identity = identity
+      )
     def snake(name: String): Boolean = name.matches("[a-z][a-z0-9]*(?:_[a-z0-9]+)*")
     val unit                         = fileIndex.compilationUnit
     unit.findAll(classOf[ClassOrInterfaceDeclaration]).asScala.foreach { owner =>
@@ -107,7 +113,17 @@ object NamingPlacementRules:
             field.getVariables.asScala
               .filter(variable => forbiddenJavaSuffixes.exists(variable.getNameAsString.endsWith))
               .foreach(variable =>
-                report(variable, "instant-bearing schema field must not end with At; use Time instead")
+                report(
+                  variable,
+                  "instant-bearing schema field must not end with At; use Time instead",
+                  deterministicSchemaIdentity(
+                    context,
+                    fileIndex.packageName,
+                    owner,
+                    variable.getNameAsString,
+                    "01-e-java"
+                  )
+                )
               )
           field.getAnnotations.asScala.foreach { annotation =>
             val property   = frameworkAnnotation(annotation, "core.framework.api.json.Property")
@@ -120,8 +136,23 @@ object NamingPlacementRules:
                 if (mongoField || column) && !snake(name) then
                   report(annotation, "@Field/@Column name must be snake_case")
                 if temporal && forbiddenSerializedSuffixes.exists(name.endsWith) then
-                  report(annotation, "instant-bearing serialized field name must not end with _at; use _time instead")
+                  val serializedIdentity = field.getVariables.asScala.toList match
+                    case variable :: Nil =>
+                      deterministicSchemaIdentity(
+                        context,
+                        fileIndex.packageName,
+                        owner,
+                        variable.getNameAsString,
+                        "01-e-serialized"
+                      )
+                    case _ => Absent
+                  report(
+                    annotation,
+                    "instant-bearing serialized field name must not end with _at; use _time instead",
+                    serializedIdentity
+                  )
               }
+            end if
           }
         }
         // 01-F: audit-tail ordering, active only when an audit time field is
@@ -150,7 +181,8 @@ object NamingPlacementRules:
               fieldNode.foreach(field =>
                 report(
                   field,
-                  "audit fields must form a contiguous tail; business field '" + name + "' is inside the audit tail"
+                  "audit fields must form a contiguous tail; business field '" + name + "' is inside the audit tail",
+                  deterministicSchemaIdentity(context, fileIndex.packageName, owner, name, "01-f-tail")
                 )
               )
           }
@@ -174,7 +206,8 @@ object NamingPlacementRules:
               report(
                 field,
                 "audit ordering: creation group (" + groupLabels + ") must precede update group; '" + offender +
-                  "' appears before an earlier group's field"
+                  "' appears before an earlier group's field",
+                deterministicSchemaIdentity(context, fileIndex.packageName, owner, offender, "01-f-ordering")
               )
             )
           }
@@ -1052,6 +1085,38 @@ object NamingPlacementRules:
       )
     )
   )
+
+  private def deterministicSchemaIdentity(
+      context: JavaLintContext,
+      packageName: String,
+      owner: ClassOrInterfaceDeclaration,
+      fieldName: String,
+      subcheck: String
+  ): Maybe[SemanticIdentity] =
+    val ownerNames   = mutable.ListBuffer.empty[String]
+    var cursor: Node = owner
+    var done         = false
+    while !done do
+      cursor match
+        case declaration: ClassOrInterfaceDeclaration =>
+          ownerNames.prepend(declaration.getNameAsString)
+          cursor.getParentNode.toMaybe match
+            case Present(parent) => cursor = parent
+            case Absent          => done = true
+        case _ => done = true
+    Maybe.when(packageName.nonEmpty && fieldName.nonEmpty && ownerNames.nonEmpty && ownerNames.forall(_.nonEmpty))(
+      SemanticIdentity(
+        engine = EngineId.JavaLint,
+        ruleId = "deterministic-schema-style",
+        module = context.module.path,
+        components = List(
+          KeyComponent("field", fieldName),
+          KeyComponent("subcheck", subcheck),
+          KeyComponent("type", s"$packageName.${ownerNames.mkString(".")}")
+        )
+      )
+    )
+  end deterministicSchemaIdentity
 
   private def isIntLiteralSized(creation: ObjectCreationExpr): Boolean =
     creation.getArgument(0) match
