@@ -349,6 +349,19 @@ class LedgerCensusSuite extends munit.FunSuite:
     assertEquals(diff.added, setBC.entries)
     assertEquals(diff.removed, Nil)
 
+  test("explicit enroll-new admits only term-matching additions to a baseline"):
+    val term      = EnrollTerm(EngineId.JavaLint, "service-owner-naming-grammar", Absent)
+    val otherTerm = EnrollTerm(EngineId.JavaLint, "no-such-rule", Absent)
+    val proposal  = LedgerProposal.proposal(true, setB, setBC, enrollNew = true, enrollTerms = List(term))
+    assertEquals(proposal.entries.toSet, Set(identityB, identityC))
+    val diff = LedgerProposal.diff(setB, setBC, proposal)
+    assertEquals(diff.added, List(identityC))
+    assertEquals(diff.removed, Nil)
+    val noMatch = LedgerProposal.proposal(true, setB, setBC, enrollNew = true, enrollTerms = List(otherTerm))
+    assertEquals(noMatch.entries, List(identityB))
+    val noTerms = LedgerProposal.proposal(true, setB, setBC, enrollNew = true, enrollTerms = Nil)
+    assertEquals(noTerms.entries, List(identityB))
+
   test("with a baseline the proposal only prunes, never enrolls additions"):
     val proposal = LedgerProposal.proposal(true, setB, setBC)
     assertEquals(proposal.entries, List(identityB))

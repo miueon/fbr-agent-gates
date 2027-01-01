@@ -113,9 +113,24 @@ enum VerifyVerdict derives CanEqual:
 
 object LedgerProposal:
 
-  def proposal(baselinePresent: Boolean, baseline: IdentitySet, census: IdentitySet): IdentitySet =
-    if baselinePresent then IdentitySet.withSorted(baseline.entries.filter(census.entries.contains))
-    else census
+  /** With an existing baseline the default proposal is prune-only (`baseline ∩ census`). The explicit `enrollNew` arm
+    * admits census identities matching `enrollTerms` as additions; it is reachable only through
+    * `ledger apply --enroll-new`, never through the read-only census preview.
+    */
+  def proposal(
+      baselinePresent: Boolean,
+      baseline: IdentitySet,
+      census: IdentitySet,
+      enrollNew: Boolean = false,
+      enrollTerms: List[EnrollTerm] = Nil
+  ): IdentitySet =
+    if !baselinePresent then census
+    else if enrollNew then
+      val retained = baseline.entries.filter(census.entries.contains)
+      val additions =
+        census.entries.filter(id => !baseline.entries.contains(id) && enrollTerms.exists(_.matches(id)))
+      IdentitySet.withSorted(retained ++ additions)
+    else IdentitySet.withSorted(baseline.entries.filter(census.entries.contains))
 
   def diff(baseline: IdentitySet, census: IdentitySet, proposal: IdentitySet): LedgerDiff =
     LedgerDiff(
@@ -286,7 +301,13 @@ enum LedgerPriorError derives CanEqual:
 enum LedgerVerb derives CanEqual:
   case Census, Apply, Verify
 
-final case class LedgerArgs(verb: LedgerVerb, format: FormatOption, prior: Maybe[Path], enroll: List[EnrollTerm])
+final case class LedgerArgs(
+    verb: LedgerVerb,
+    format: FormatOption,
+    prior: Maybe[Path],
+    enroll: List[EnrollTerm],
+    enrollNew: Boolean = false
+)
 
 enum EnrollTermError derives CanEqual:
   case Invalid(term: String, detail: String)
@@ -362,7 +383,7 @@ object LedgerCommand:
   def usageLines: List[String] =
     List(
       "Usage: fbr-gates ledger census [--enroll <engine>:<rule>[:<subcheck>]] [--format human|json]",
-      "       fbr-gates ledger apply [--enroll <engine>:<rule>[:<subcheck>]] [--format human|json]",
+      "       fbr-gates ledger apply [--enroll <engine>:<rule>[:<subcheck>]] [--enroll-new] [--format human|json]",
       "       fbr-gates ledger verify --prior <ledger-file> [--enroll <engine>:<rule>[:<subcheck>]] [--format human|json]",
       "",
       "The ratchet ledger lifecycle. Ordinary scans (shape, java-lint, error-prone, all) are",
@@ -384,8 +405,11 @@ object LedgerCommand:
       "apply   Writes exactly the previewed proposal atomically (same-directory temp file",
       "        plus atomic move), and only on a complete census. With no ledger file it",
       "        enrolls the census identities; afterwards it can only prune resolved",
-      "        entries - additions are never enrolled. Re-applying a matching proposal",
-      "        is a byte-identical no-op. Every failure preserves the original bytes.",
+      "        entries - additions are never enrolled unless --enroll-new is passed. With",
+      "        --enroll-new, census identities matching --enroll terms are admitted as",
+      "        additions (the census preview still shows the prune-only proposal).",
+      "        Re-applying a matching proposal is a byte-identical no-op. Every failure",
+      "        preserves the original bytes.",
       "verify  Acceptance comparison against an explicit trusted prior ledger file (for",
       "        example extracted from version control): hand-added entries fail even when a",
       "        matching finding exists, and entries missing from a complete census are",
@@ -449,6 +473,7 @@ object LedgerCommand:
     var format: FormatOption       = FormatOption.Human
     var prior: Maybe[Path]         = Absent
     var enrollTerms: List[String]  = Nil
+    var enrollNew: Boolean         = false
     var rest                       = args
     var failure: Maybe[CliOutcome] = Absent
     while rest.nonEmpty && failure.isEmpty do
@@ -475,6 +500,8 @@ object LedgerCommand:
         Maybe.fromOption(rest.drop(1).headOption) match
           case Present(value) => enrollTerms = enrollTerms :+ value; rest = rest.drop(2)
           case Absent         => failure = Present(CliArgs.usageOutcome("--enroll requires a value")); rest = Nil
+      else if head == "--enroll-new" then
+        enrollNew = true; rest = rest.tail
       else if head.startsWith("--enroll=") then
         enrollTerms = enrollTerms :+ head.substring("--enroll=".length)
         rest = rest.tail
@@ -490,10 +517,13 @@ object LedgerCommand:
           Result.fail(CliArgs.usageOutcome("ledger verify requires --prior <ledger-file> (explicit trusted revision)"))
         else if verb != LedgerVerb.Verify && prior.isDefined then
           Result.fail(CliArgs.usageOutcome("--prior only applies to ledger verify"))
+        else if verb != LedgerVerb.Apply && enrollNew then
+          Result.fail(CliArgs.usageOutcome("--enroll-new only applies to ledger apply"))
         else
           EnrollTerm.parseAll(enrollTerms) match
-            case Result.Failure(error)       => Result.fail(CliArgs.usageOutcome(error.message))
-            case Result.Success(parsedTerms) => Result.succeed(LedgerArgs(verb, format, prior, parsedTerms))
+            case Result.Failure(error) => Result.fail(CliArgs.usageOutcome(error.message))
+            case Result.Success(parsedTerms) =>
+              Result.succeed(LedgerArgs(verb, format, prior, parsedTerms, enrollNew))
   end parseOptions
 
   private def execute(parsed: LedgerArgs, resolved: ResolvedPipeline)(using Frame): CliOutcome < Async =
@@ -512,12 +542,22 @@ object LedgerCommand:
             com.mylocal.linter.JavaLintKeyProviders.capabilities ++ ShapeIdentityAdapter.capabilities ++ com.mylocal.errorprone.ErrorProneSemanticKey.capability,
             parsed.enroll
           )
-        val proposal = LedgerProposal.proposal(baselinePresent, resolved.baseline, assessment.censusIdentities)
-        val diff     = LedgerProposal.diff(resolved.baseline, assessment.censusIdentities, proposal)
+        val previewProposal = LedgerProposal.proposal(baselinePresent, resolved.baseline, assessment.censusIdentities)
+        val applyProposal =
+          if parsed.verb == LedgerVerb.Apply && parsed.enrollNew then
+            LedgerProposal.proposal(
+              baselinePresent,
+              resolved.baseline,
+              assessment.censusIdentities,
+              enrollNew = true,
+              enrollTerms = parsed.enroll
+            )
+          else previewProposal
+        val diff = LedgerProposal.diff(resolved.baseline, assessment.censusIdentities, applyProposal)
         parsed.verb match
-          case LedgerVerb.Census => censusOutcome(parsed, run, baselinePresent, assessment, diff, proposal)
+          case LedgerVerb.Census => censusOutcome(parsed, run, baselinePresent, assessment, diff, previewProposal)
           case LedgerVerb.Apply =>
-            applyOutcome(parsed, run, ledgerPath, baselinePresent, assessment, diff, proposal)
+            applyOutcome(parsed, run, ledgerPath, baselinePresent, assessment, diff, applyProposal)
           case LedgerVerb.Verify =>
             verifyOutcome(parsed, run, assessment, resolved)
   end execute

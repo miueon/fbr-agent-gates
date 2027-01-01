@@ -293,6 +293,7 @@ object ErrorProneScan:
     val compilerOptions =
       baseCompilerOptions ++
         selectedRules.map(rule => s"-Xep:${rule.bugPatternName}:WARN") ++
+        diagnosticCapOptions ++
         Seq(
           "-d",
           outputDirectory.toString,
@@ -350,10 +351,13 @@ object ErrorProneScan:
 
   private val baseCompilerOptions = Seq(
     "-XDcompilePolicy=simple",
-    "--should-stop=ifError=FLOW",
     "-proc:none",
     "-XepDisableAllChecks"
   )
+
+  // javac caps collected diagnostics at 100 warnings and 100 errors by default; raise both so a
+  // large module group does not silently lose later checkers' findings.
+  private val diagnosticCapOptions = Seq("-Xmaxerrs", "100000", "-Xmaxwarns", "100000")
 
   private def joinPath(paths: Seq[Path]): String =
     paths.distinct.map(_.toString).mkString(File.pathSeparator)

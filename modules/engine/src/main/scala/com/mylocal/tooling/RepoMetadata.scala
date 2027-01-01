@@ -31,8 +31,8 @@ final case class ModuleSourceRoots(main: Seq[Path], test: Seq[Path]):
 
   def of(sourceSet: SourceSet): Seq[Path] =
     sourceSet match
-      case SourceSet.Main => main
-      case SourceSet.Test => main ++ test
+      case SourceSet.Main => main ++ test
+      case SourceSet.Test => test
 
   def classify(file: Path): Maybe[SourceSet] =
     val normalized = file.normalize
