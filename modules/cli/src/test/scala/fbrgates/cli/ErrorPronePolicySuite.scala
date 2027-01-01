@@ -235,22 +235,40 @@ class ErrorPronePolicySuite extends munit.FunSuite:
   private def packagedJarForTests(): kyo.Path =
     def fromFile(candidate: java.nio.file.Path): kyo.Maybe[kyo.Path] =
       if Files.isRegularFile(candidate) then Present(kyo.Path(candidate.toString)) else Absent
-    ErrorProneChildLauncher.selfJar match
-      case Present(p) => p
-      case Absent =>
-        val moduleDir = java.nio.file.Paths.get("").toAbsolutePath.normalize()
-        val candidates = List(
-          moduleDir.resolve("modules/cli/target/fbr-gates-0.4.2.jar"),
-          moduleDir.resolve("target/fbr-gates-0.4.2.jar"),
-          moduleDir.getParent.resolve("modules/cli/target/fbr-gates-0.4.2.jar")
-        )
-        candidates.foldLeft[kyo.Maybe[kyo.Path]](Absent) { (acc, candidate) =>
+    def findPackagedJar(root: java.nio.file.Path): kyo.Maybe[kyo.Path] =
+      val jarName = s"fbr-gates-${GateVersion.version}.jar"
+      List(root.resolve(s"modules/cli/target/$jarName"), root.resolve(s"target/$jarName"))
+        .foldLeft[kyo.Maybe[kyo.Path]](Absent) { (acc, candidate) =>
           acc match
             case Present(_) => acc
             case Absent     => fromFile(candidate)
-        } match
+        }
+    def repoRoot: java.nio.file.Path =
+      val cwd    = java.nio.file.Paths.get("").toAbsolutePath.normalize()
+      val parent = cwd.getParent
+      if parent != null && Files.isRegularFile(parent.resolve("scripts/root-bleep.mjs")) then parent else cwd
+    def buildPackagedJar(root: java.nio.file.Path): Unit =
+      val process = new ProcessBuilder("node", "scripts/root-bleep.mjs", "package")
+        .directory(root.toFile)
+        .redirectErrorStream(true)
+        .start()
+      val output   = new String(process.getInputStream.readAllBytes(), StandardCharsets.UTF_8)
+      val exitCode = process.waitFor()
+      if exitCode != 0 then fail(s"packaged jar build failed (exit $exitCode):\n$output")
+    ErrorProneChildLauncher.selfJar match
+      case Present(p) => p
+      case Absent =>
+        val root = repoRoot
+        findPackagedJar(root) match
           case Present(p) => p
-          case Absent     => fail("test requires the packaged jar (just package)")
+          case Absent =>
+            buildPackagedJar(root)
+            findPackagedJar(root) match
+              case Present(p) => p
+              case Absent =>
+                fail(
+                  s"packaged jar build exited 0 but fbr-gates-${GateVersion.version}.jar is still missing under $root"
+                )
   end packagedJarForTests
 
   test("E2/real-child-JVM: tampered payloads are rejected fail-closed in the real child"):

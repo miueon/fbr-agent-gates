@@ -136,6 +136,8 @@ object JavaLint:
     schedulerLambdaJobRule
   )
 
+  def catalogRuleIds: List[String] = rules.map(_.id).toList
+
   def invoke(args: Array[String]): JavaLintResult < Async =
     invokeIn(args, Paths.get("").toAbsolutePath.normalize())
 

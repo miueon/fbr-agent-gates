@@ -1,4 +1,5 @@
 package fbrgates.cli
+import com.mylocal.linter.JavaLint
 import com.mylocal.tooling.{LintFinding, ScanReport}
 import fbrgates.rules.{EngineId, Severity}
 import kyo.Absent
@@ -9,8 +10,11 @@ class JavaLintCommandSuite extends munit.FunSuite:
     val outcome = TestRuntime.runAsync(JavaLintCommand.run(List("--help")))
     assertEquals(outcome.exitCode, ExitCodes.Clean)
     assertEquals(outcome.stderr, Nil)
-    val ruleLines = outcome.stdout.filter(_.startsWith("  - "))
-    assertEquals(ruleLines.size, 95)
+    val ruleLines  = outcome.stdout.filter(_.startsWith("  - "))
+    val catalogIds = JavaLint.catalogRuleIds
+    assertEquals(ruleLines.size, catalogIds.size)
+    assertEquals(ruleLines.distinct.size, ruleLines.size)
+    assert(catalogIds.forall(id => ruleLines.exists(_.contains(id))))
     val text = ruleLines.mkString("\n")
     assert(text.contains("no-fully-qualified-names-in-code"))
     assert(text.contains("NO_SYSTEM_OUT"))
